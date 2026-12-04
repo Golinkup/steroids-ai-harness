@@ -11,6 +11,17 @@ gate plus a 0‑token router**:
 
 No human approval gate, no LLM judge, no network calls for routing.
 
+**Local completion verdict (optional, fail-closed by default).** The gate trusts the
+VM status cache and fails closed when that cache cannot be refreshed (e.g. the gate VM
+is unreachable / its host key is unverified). Set `HARNESS_LOCAL_GATE=1` to decide on a
+purely local verdict instead — ignoring the VM cache, never faking a VM pass: an active,
+queue-*approved* task whose pin sidecar still matches, whose *executed* checks score at or
+above the task threshold, with no unacknowledged prose and, when the task declares them, a
+machine-verified real screenshot and visual parity. Anything missing, edited after approval,
+or below threshold keeps the gate closed. Unset (default) keeps the strict VM path.
+Verified live: an active task pinned at threshold 100 ran its real check (the rater scored
+100 from executed TAP) and the gate opened at **100/100**.
+
 ## Positioning
 
 v0.0.1 is a **way of working**, not just a competitor to one product. The
