@@ -1,3 +1,4 @@
+import { NODE } from '../node-bin.mjs';
 // Staleness rules for the cached VM gate status.
 //
 // A cache older than GATE_TTL_MS must never be reported as a passing gate: a
@@ -61,7 +62,7 @@ export function maybeRefresh(file = GATE_FILE) {
   }
   try {
     writeFileSync(stamp, `${now}\n`);
-    const child = spawn(process.execPath, [REFRESH_SCRIPT], {
+    const child = spawn(NODE, [REFRESH_SCRIPT], {
       detached: true,
       stdio: "ignore",
       env: { ...process.env, HARNESS_GATE_CACHE: file },

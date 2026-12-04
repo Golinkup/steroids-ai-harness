@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { NODE } from './node-bin.mjs';
 // visual-compare.mjs — visual parity between a target and a build.
 //
 //   node visual-compare.mjs --target <url-or-file> --build <url-or-file> \
@@ -95,7 +96,7 @@ function prepareLocal(arg, width, height, dest) {
 
 /** Delegate URL captures to harness-shot.mjs sitting next to this file. */
 function captureUrl(url, label, width, height) {
-  const r = spawnSync(process.execPath, [
+  const r = spawnSync(NODE, [
     SHOT_SCRIPT, "url", url, label, `${width}x${height}`,
   ], { encoding: "utf8", timeout: 180000 });
   let data = null;

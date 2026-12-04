@@ -1,3 +1,4 @@
+import { NODE } from '../../node-bin.mjs';
 // laya-core.mjs — shared Laya router client for harness, OpenCode and Cline
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -16,7 +17,7 @@ export async function ensureServer() {
     if (res.ok) return true;
   } catch {}
   try {
-    const child = spawn(process.execPath, [SERVER], { detached: true, stdio: 'ignore' });
+    const child = spawn(NODE, [SERVER], { detached: true, stdio: 'ignore' });
     child.unref();
   } catch {}
   // Real Laya loads model weights on first start; give it up to 60s, not 3s.
@@ -39,7 +40,7 @@ function logCheckin(kind, payload) {
 
 export async function recallMemory(query, limit = 3) {
   try {
-    const out = spawnSync(process.execPath, [MEMORY, '--query', query, '--limit', String(limit)], { encoding: 'utf8', timeout: 4000 });
+    const out = spawnSync(NODE, [MEMORY, '--query', query, '--limit', String(limit)], { encoding: 'utf8', timeout: 4000 });
     if (out.status === 0) {
       const arr = JSON.parse(out.stdout.trim() || '[]');
       return arr;

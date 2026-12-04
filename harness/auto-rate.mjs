@@ -1,3 +1,4 @@
+import { NODE } from '../node-bin.mjs';
 // auto-rate.mjs — the harness rates the task itself when the session settles.
 //
 // Until now nothing rated the work automatically: the loop nudged on whatever
@@ -338,7 +339,7 @@ async function rateLocked(task, { id, sessionID, runnable, base, rejected, rejec
 
   let raw = null;
   try {
-    const { stdout } = await run(process.execPath, args, { cwd: HOME, timeout: 45000, maxBuffer: 4 * 1024 * 1024 });
+    const { stdout } = await run(NODE, args, { cwd: HOME, timeout: 45000, maxBuffer: 4 * 1024 * 1024 });
     raw = stdout;
   } catch (err) {
     // laya-rate exits 2 when the score is below the gate — that is a rating,

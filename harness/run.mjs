@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { NODE } from '../node-bin.mjs';
 // run.mjs — runs the OpenCode plugins from a shell, which is how Steroids uses
 // them. OpenCode gave them a live session; this gives them a process.
 //
@@ -422,7 +423,7 @@ switch (command) {
       const args = url
         ? [path.join(HOME, "harness-shot.mjs"), "url", url, label, ...sizes]
         : [path.join(HOME, "harness-shot.mjs"), "screen", label, ...sizes];
-      const cap = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 60000 });
+      const cap = spawnSync(NODE, args, { encoding: "utf8", timeout: 60000 });
       try {
         const parsed = JSON.parse(String(cap.stdout || "").trim());
         if (!parsed.path || Number(parsed.bytes) < 100) throw new Error("bad screenshot result");
@@ -491,7 +492,7 @@ switch (command) {
     // the pinned task's parityThreshold. Below it, this command exits 1.
     const activeNow = activeState(sessionID);
     const threshold = Number(flag("threshold") ?? activeNow.task?.parityThreshold ?? 95);
-    const cap = spawnSync(process.execPath, [
+    const cap = spawnSync(NODE, [
       path.join(HOME, "visual-compare.mjs"), "--target", target, "--build", build,
       "--sizes", sizes.join(","), "--label", label,
     ], { encoding: "utf8", timeout: 300000 });
@@ -545,7 +546,7 @@ switch (command) {
     // failure: parity + SIM still work and the gap stays visible in the report.
     let rea = { status: "not_requested", artifact: artifact ?? null };
     if (artifact) {
-      const r = spawnSync(existsSync(REA_NODE) ? REA_NODE : process.execPath, [
+      const r = spawnSync(existsSync(REA_NODE) ? REA_NODE : NODE, [
         path.join(HOME, ".local/bin/rea"), "analyze", artifact, "--format", "json",
         "--filter-output", "subject,provider,coverage,limitations",
       ], {
@@ -563,7 +564,7 @@ switch (command) {
     const args = [path.join(HERE, "run.mjs"), "compare", "--target", target, "--build", build,
       "--sizes", sizes.join(","), "--label", label];
     if (sessionID) args.push("--session", sessionID);
-    const cap = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 300000 });
+    const cap = spawnSync(NODE, args, { encoding: "utf8", timeout: 300000 });
     let parity = null;
     try { parity = JSON.parse(String(cap.stdout || "").trim().split("\n").pop()); } catch { /* reported below */ }
     if (!parity || cap.status !== 0) {

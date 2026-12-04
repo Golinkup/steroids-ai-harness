@@ -1,3 +1,4 @@
+import { NODE } from '../../node-bin.mjs';
 // Auto-wires Laya as an ADVISORY router. It never blocks, approves, or flips "done".
 // before: called on every prompt; advisory injected into the next model call.
 // after: called on session idle; outcome advisory logged for review.
@@ -55,7 +56,7 @@ async function healthy() {
 
 async function ensureServer() {
   if (await healthy()) return;
-  spawn(process.execPath, [SERVER], { detached: true, stdio: 'ignore' }).unref();
+  spawn(NODE, [SERVER], { detached: true, stdio: 'ignore' }).unref();
   for (let i = 0; i < 120; i++) { await sleep(500); if (await healthy()) return; }
 }
 
@@ -68,7 +69,7 @@ function log(row) {
 // the snippets into both the router and the injected advisory.
 function recall(text) {
   try {
-    const r = spawnSync(process.execPath, [new URL('../../memory-recall.mjs', import.meta.url).pathname, '--query', text, '--limit', '3'], {
+    const r = spawnSync(NODE, [new URL('../../memory-recall.mjs', import.meta.url).pathname, '--query', text, '--limit', '3'], {
       encoding: 'utf8', timeout: 600,
     });
     const rows = JSON.parse(String(r.stdout || '[]').trim() || '[]');

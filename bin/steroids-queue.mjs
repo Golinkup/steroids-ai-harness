@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { NODE } from '../node-bin.mjs';
 // steroids-queue.mjs — one task at a time, to 10/10, then the next.
 // Replaces blind 10-minute re-prompting with a FIFO work queue that survives
 // OpenCode restarts (it is a systemd service, not a chat-side timer).
@@ -35,7 +36,6 @@ if (!HARNESS_DIR) {
   process.exit(66);
 }
 const { checkSpec } = await import(pathToFileURL(path.join(HARNESS_DIR, "auto-rate.mjs")).href);
-const NODE = "/usr/bin/node-22";
 const STATE = path.join(HOME, ".local/state/steroids-247");
 const QUEUE = path.join(STATE, "queue.json");
 const HISTORY = path.join(STATE, "queue-history.jsonl");
@@ -127,7 +127,7 @@ function requireHumanTTY(command) {
 
 function pickSession() {
   try {
-    const out = spawnSync(process.execPath, [path.join(HOME, ".steroids/harness/run.mjs"), "sessions"],
+    const out = spawnSync(NODE, [path.join(HOME, ".steroids/harness/run.mjs"), "sessions"],
       { encoding: "utf8", timeout: 10000 }).stdout || "";
     const line = out.split(/\r?\n/).find((l) => /^ses_/.test(l));
     if (line) return line.trim().split(/\s+/)[0];
@@ -290,7 +290,7 @@ function tick() {
     }
     // A ledger row is not the harness gate. Finish only when `run.mjs gate`
     // agrees, so evidence/parity/global checks cannot be skipped by a 100.
-    const gate = spawnSync(process.execPath, [RUN, "gate", "--session", item.sessionID, `--${REQUIRE_TASK_FLAG}`, item.id],
+    const gate = spawnSync(NODE, [RUN, "gate", "--session", item.sessionID, `--${REQUIRE_TASK_FLAG}`, item.id],
       { encoding: "utf8", timeout: 60000 });
     if (gate.status !== 0) {
       const why = String(gate.stdout || gate.stderr || "gate closed").trim().split(/\r?\n/).slice(-2).join(" ").slice(0, 300);

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { NODE } from './node-bin.mjs';
 // laya-rate.mjs — Laya is the rater/decision maker for task completion.
 // Score is deterministic evidence -> 0-100; Laya picks the next action.
 // The connected model never flips "done". No human approval gate.
@@ -25,7 +26,7 @@ async function health() {
 async function ensure() {
   if (await health()) return;
   const { spawn } = await import('node:child_process');
-  spawn(process.execPath, [SERVER], { detached: true, stdio: 'ignore' }).unref();
+  spawn(NODE, [SERVER], { detached: true, stdio: 'ignore' }).unref();
   for (let i = 0; i < 20; i++) { await sleep(150); if (await health()) return; }
   throw new Error(`Laya not reachable on ${PORT}`);
 }
@@ -101,7 +102,7 @@ async function main() {
   } else {
     let shot = arg('--screenshot');
     if (!shot && flag('--auto-shot')) {
-      const cap = spawnSync(process.execPath, [path.join(HOME, 'harness-shot.mjs'), 'screen', 'laya-rate'], { encoding: 'utf8', timeout: 45000 });
+      const cap = spawnSync(NODE, [path.join(HOME, 'harness-shot.mjs'), 'screen', 'laya-rate'], { encoding: 'utf8', timeout: 45000 });
       if (cap.status === 0) {
         try { shot = JSON.parse(cap.stdout.trim()).path; } catch { /* keep going without evidence */ }
       }

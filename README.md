@@ -15,13 +15,20 @@ No human approval gate, no LLM judge, no network calls for routing.
 
 ## Positioning
 
-This is the v0.0.1 line of the harness. Its rivals include **Google's Harness2** and
-other agent harnesses. Where those run a task and forget it, this one **makes
-memory**: every prediction is written before its outcome, keyed by problem, into
-the **SIM ledger** (`sim-ledger.mjs`, CRSI — arXiv:2611.18856). SIM is the record
-the harness reasons over — decisions, evidence, lessons and retries all land
-there, so the next run starts from what the last one learned. No retraining, no
-external memory service.
+v0.0.1 is a **way of working**, not just a competitor to one product. The
+comparison set includes **Google's Harness2**, hosted System-One judges, and the
+usual LLM-as-judge agent loops. No claim is made that one Laya decision is
+magically smarter than theirs. What changes is the loop:
+
+- a real Laya decision model picks the next action in one forward pass;
+- an objective score gate decides when work may stop;
+- **SIM memory** records every prediction before its outcome, keyed by problem.
+
+That last part is the point: where a plain harness runs a task and forgets it,
+this one **makes memory**. The **SIM ledger** (`sim-ledger.mjs`, CRSI —
+arXiv:2611.18856) holds decisions, evidence, lessons and retries, so the next
+run starts from what the last one learned. No retraining, no external memory
+service — that is how it gets smarter over time.
 
 ```bash
 sim report                 # open problems, stale attempts, pending notes
