@@ -115,7 +115,7 @@ plugins/opencode/              canonical source of the six OpenCode plugins
 └── observability.js           decision/observation ledgers
 
 bin/steroids-queue.mjs         task worker: one goal -> 100/100 -> next goal
-evals/                         harness-score.mjs — the scoring module run.mjs imports
+evals/                         harness-score.mjs (scoring core) + the 3 regression suites
 AGENTS.md                      the harness rules, as injected into every agent turn
 ```
 
@@ -133,6 +133,12 @@ cd steroids-ai-harness
 
 To use as the steroids harness on a host, point `run.mjs` at `harness/` and symlink
 `plugins/opencode/*.js` into `~/.steroids/harness/plugins/` (one copy, both harnesses).
+
+Verify the clone (still no `npm install` — stdlib only):
+
+```bash
+node --test evals/*.test.mjs   # 12 tests, 12 pass — glob form; `evals/` alone is broken
+```
 
 ### Host layout
 
@@ -166,13 +172,17 @@ Both were verified to run clean from a fresh clone this way.
   long as those siblings are present. On a host the same files live under
   `~/.steroids/harness/`. Older snapshots used an absolute `$HOME` path, which is
   why some historical notes still mention that failure mode.
-- The **eval suites** (`agent-harness.test.mjs`, `agent-rating.test.mjs`, …) stay in the
-  `steroids` repo, because they import siblings such as `../plugins/enforcement.js` and
-  `../harness-ratings.mjs` that live beside them there. Only the scoring module they
-  share with `run.mjs` — `evals/harness-score.mjs` — is vendored here. Note there are
-  two versions of that file on the authoring host; this one is the live copy that
-  `run.mjs` imports (the older copy in `steroids/harness/evals/` is missing
-  `taskFileFor`, `taskPolicy` and `proofOf`).
+- Older notes said the eval suites stayed in the `steroids` repo because they imported
+  siblings that lived beside them there. That is no longer true: the three suites in
+  `evals/` (`auto-rate-regression`, `evidence-regression`, `scoring-regression`) are
+  self-contained — they import only `./harness-score.mjs` and `../harness/*.mjs`
+  siblings that are in this repo — so they run from a plain clone:
+  `node --test evals/*.test.mjs` → 12 tests, 12 pass, 0 fail (Node v24.22.0).
+  Use the glob form; the directory form `node --test evals/` fails with
+  `MODULE_NOT_FOUND` on Node ≥ 20 (Node treats the directory as a test-file entry).
+- There are two copies of `evals/harness-score.mjs` on the authoring host; this one is
+  the live copy that `run.mjs` imports (the older copy in `steroids/harness/evals/` is
+  missing `taskFileFor`, `taskPolicy` and `proofOf`).
 
 ## Commands
 

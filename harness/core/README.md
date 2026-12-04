@@ -52,6 +52,15 @@ Shared vision core provides provider chain `ollama/moondream → dsweb/deepseek-
 Expected: `moondream:latest` listed with capabilities `completion` and `vision`.
 
 ## Tests
-- `node --test evals/session-scope.test.mjs` 6/6
-- `node --test evals/agent-harness.test.mjs` 22/22
+Run the suites from the repo root with the **glob** form:
+
+- `node --test evals/*.test.mjs` → 12 tests, 12 pass, 0 fail
+  (`evals/auto-rate-regression.test.mjs`, `evals/evidence-regression.test.mjs`,
+  `evals/scoring-regression.test.mjs`)
 - `node ~/.steroids/harness/run.mjs gate` exits 0 when gate open.
+
+**Gotcha (Node ≥ 20, verified on v24.22.0):** the directory form
+`node --test evals/` is broken — Node treats the directory itself as a test-file
+entry and dies with `Cannot find module '.../evals'` (`MODULE_NOT_FOUND`), which
+the runner reports as one failing test named `evals`. Always pass the glob
+(`evals/*.test.mjs`) or explicit file paths.
