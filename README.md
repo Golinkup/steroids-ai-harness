@@ -45,6 +45,7 @@ plugins/opencode/              canonical source of the six OpenCode plugins
 └── observability.js           decision/observation ledgers
 
 bin/steroids-queue.mjs         task worker: one goal -> 100/100 -> next goal
+evals/                         harness-score.mjs — the scoring module run.mjs imports
 AGENTS.md                      the harness rules, as injected into every agent turn
 ```
 
@@ -65,33 +66,43 @@ To use as the steroids harness on a host, point `run.mjs` at `harness/` and syml
 
 ### Host layout
 
-This is a snapshot of a set of tools that run **from the host home directory**, so the
-in-code paths assume the host layout, not the repo layout:
+This is a snapshot of a set of tools that normally run **from the host home directory**.
+The repo adds `evals/harness-score.mjs` so both entry points run from a plain clone;
+on a host the same files live at:
 
 ```
-~/.steroids/harness/          <- harness/  in this repo
-~/.steroids/harness/plugins/  <- harness/plugins/  (symlinks to ~/.config/opencode/plugins/)
-~/bin/steroids-queue.mjs      <- bin/steroids-queue.mjs
+~/.steroids/harness/          <- harness/        in this repo
+~/.steroids/harness/plugins/  <- harness/plugins/ (symlinks to ~/.config/opencode/plugins/)
+~/evals/harness-score.mjs     <- evals/          in this repo
+~/bin/steroids-queue.mjs      <- bin/            in this repo
 ~/.local/state/steroids-247/  <- queue worker state
 ```
 
-Running `node harness/run.mjs ...` straight from the clone therefore resolves its state
-to `~/.steroids/harness/...`, which will not exist until you install it there. To try the
-CLI out of the clone without installing, point `HOME` at a scratch directory:
+`run.mjs` prefers `~/.steroids/harness/...` for its own state, so run it against a
+scratch `HOME` while the real harness is still installed elsewhere:
 
 ```bash
+mkdir -p /tmp/steroids-smoke
 HOME=/tmp/steroids-smoke node harness/run.mjs context
+HOME=/tmp/steroids-smoke node bin/steroids-queue.mjs list
 ```
+
+Both were verified to run clean from a fresh clone this way.
 
 ### Known gaps (snapshot, not the installed harness)
 
-- `harness/plugins/*.js` import `auto-rate.mjs` / `denylist.mjs` by **absolute**
-  path (`~/.steroids/harness/…`), so those two plugins only load once the harness is
-  installed there. The absolute home is baked in upstream too. `run.mjs` itself and
-  `status` work fine from a plain clone.
-- `bin/steroids-queue.mjs` imports `../../evals/harness-score.mjs` from the `steroids`
-  repo's `harness/evals/` directory, which is **not** part of this snapshot — the eval
-  suites stay with the app repo. Copy `evals/` in to run the worker standalone.
+- `harness/plugins/*.js` import `auto-rate.mjs` / `denylist.mjs` by **absolute** host
+  path (`~/.steroids/harness/…`), so those two plugins load only once the harness is
+  installed there. `run.mjs` catches this and prints
+  `[harness] cannot load completion-loop.js: ...` while still working. The absolute
+  home is baked in upstream too.
+- The **eval suites** (`agent-harness.test.mjs`, `agent-rating.test.mjs`, …) stay in the
+  `steroids` repo, because they import siblings such as `../plugins/enforcement.js` and
+  `../harness-ratings.mjs` that live beside them there. Only the scoring module they
+  share with `run.mjs` — `evals/harness-score.mjs` — is vendored here. Note there are
+  two versions of that file on the authoring host; this one is the live copy that
+  `run.mjs` imports (the older copy in `steroids/harness/evals/` is missing
+  `taskFileFor`, `taskPolicy` and `proofOf`).
 
 ## Commands
 

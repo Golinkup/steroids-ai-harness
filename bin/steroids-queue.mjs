@@ -17,10 +17,24 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { activeState, taskFileFor, writeTask, taskFingerprint, taskPolicy, readLedger } from "../evals/harness-score.mjs";
-import { checkSpec } from "../.steroids/harness/auto-rate.mjs";
 
 const HOME = process.env.HOME || "/home/TWIG";
+// This file runs from both ~/bin/steroids-queue.mjs (harness at ~/.steroids/harness/)
+// and straight from a clone (harness at <repo>/harness/), so auto-rate.mjs is resolved
+// at runtime instead of statically imported.
+const HERE = path.dirname(new URL(import.meta.url).pathname);
+const HARNESS_DIR = [
+  process.env.HARNESS_DIR,
+  path.join(HERE, "..", "harness"),
+  path.join(HOME, ".steroids/harness"),
+].find((dir) => dir && fs.existsSync(path.join(dir, "auto-rate.mjs")));
+if (!HARNESS_DIR) {
+  console.error("steroids-queue.mjs: cannot find harness/auto-rate.mjs — set HARNESS_DIR");
+  process.exit(66);
+}
+const { checkSpec } = await import(pathToFileURL(path.join(HARNESS_DIR, "auto-rate.mjs")).href);
 const NODE = "/usr/bin/node-22";
 const STATE = path.join(HOME, ".local/state/steroids-247");
 const QUEUE = path.join(STATE, "queue.json");
