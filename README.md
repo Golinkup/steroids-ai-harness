@@ -35,6 +35,23 @@ sim report                 # open problems, stale attempts, pending notes
 node harness/run.mjs status  # current gate + SIM line
 ```
 
+SIM is also exposed as an **MCP server** named `sim`, so the memory is visible
+inside OpenCode alongside other MCP servers (`opencode mcp list`). Tools:
+`sim_report`, `sim_list`, `sim_inbox`, `sim_note`, `sim_propose`, `sim_record`,
+`sim_audit`. Register it in `~/.config/opencode/opencode.json`:
+
+```jsonc
+{
+  "mcp": {
+    "sim": {
+      "type": "local",
+      "command": ["<node>", "/path/to/steroids-ai-harness/sim-mcp.mjs"],
+      "enabled": true,
+    },
+  },
+}
+```
+
 ## Layout
 
 ```

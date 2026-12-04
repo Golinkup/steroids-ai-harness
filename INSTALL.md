@@ -107,6 +107,14 @@ The launcher pins `LAYA_MODELS=english`, `LAYA_DEFAULT_MODEL=english` and
 installed. Startup waits in `laya-core.mjs` and both `laya-advisor.js` copies
 were raised to 60 seconds so the model has time to load.
 
+## SIM memory as MCP
+
+`sim-mcp.mjs` is a stdio MCP server over `sim-ledger.mjs`. It is registered in
+`~/.config/opencode/opencode.json` as `mcp.servers.sim`, so `opencode mcp list`
+shows `sim connected` next to `rea`. OpenCode then exposes `sim_report`,
+`sim_list`, `sim_inbox`, `sim_note`, `sim_propose`, `sim_record` and `sim_audit`
+as tools. No Python or npm dependency — it spawns the same Node CLI as the shell.
+
 ## Known limits (honest)
 
 - Laya runs from the real open-source checkpoint (`~/laya`, English model), not
