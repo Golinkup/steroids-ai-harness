@@ -10,7 +10,7 @@ import { spawn, spawnSync } from 'node:child_process';
 const HOME = process.env.HOME || '/home/TWIG';
 const PORT = 8766;
 const ENDPOINT = `http://127.0.0.1:${PORT}/v1/systemone`;
-const SERVER = path.join(HOME, '.local/share/laya/server-v2.mjs');
+const SERVER = new URL('../../laya-server.mjs', import.meta.url).pathname;
 const LOG = path.join(HOME, '.laya-checkins.jsonl');
 const KEYS = ['A', 'B', 'C', 'D'];
 const SKILL_OPTIONS = [
@@ -56,7 +56,7 @@ async function healthy() {
 async function ensureServer() {
   if (await healthy()) return;
   spawn(process.execPath, [SERVER], { detached: true, stdio: 'ignore' }).unref();
-  for (let i = 0; i < 12; i++) { await sleep(150); if (await healthy()) return; }
+  for (let i = 0; i < 120; i++) { await sleep(500); if (await healthy()) return; }
 }
 
 function log(row) {
@@ -68,7 +68,7 @@ function log(row) {
 // the snippets into both the router and the injected advisory.
 function recall(text) {
   try {
-    const r = spawnSync(process.execPath, [path.join(HOME, 'memory-recall.mjs'), '--query', text, '--limit', '3'], {
+    const r = spawnSync(process.execPath, [new URL('../../memory-recall.mjs', import.meta.url).pathname, '--query', text, '--limit', '3'], {
       encoding: 'utf8', timeout: 600,
     });
     const rows = JSON.parse(String(r.stdout || '[]').trim() || '[]');
@@ -85,7 +85,7 @@ async function ask(text, options, phase) {
   const res = await fetch(ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ state: { new_message: { text: `${phase}: ${text}` } }, questions: { route: { type: 'choice', criteria } } }),
+    body: JSON.stringify({ state: { new_message: { text: `${phase}: ${text}` } }, questions: { route: { type: 'choice', instructions: 'Choose the best route for this tool call.', criteria } } }),
     signal: AbortSignal.timeout(3000),
   });
   const reply = await res.json();

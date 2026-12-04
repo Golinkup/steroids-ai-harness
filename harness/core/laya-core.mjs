@@ -5,8 +5,8 @@ import path from 'node:path';
 
 const HOME = process.env.HOME || '/home/TWIG';
 const PORT = Number(process.env.LOCAL_JEV_PORT || 8766);
-const SERVER = `${HOME}/.local/share/laya/server-v2.mjs`;
-const MEMORY = `${HOME}/memory-recall.mjs`;
+const SERVER = new globalThis.URL('../../laya-server.mjs', import.meta.url).pathname;
+const MEMORY = new globalThis.URL('../../memory-recall.mjs', import.meta.url).pathname;
 const URL = `http://127.0.0.1:${PORT}/v1/systemone`;
 const CHECKIN = `${HOME}/.laya-checkins.jsonl`;
 
@@ -19,8 +19,9 @@ export async function ensureServer() {
     const child = spawn(process.execPath, [SERVER], { detached: true, stdio: 'ignore' });
     child.unref();
   } catch {}
-  for (let i = 0; i < 20; i++) {
-    await new Promise(r => setTimeout(r, 150));
+  // Real Laya loads model weights on first start; give it up to 60s, not 3s.
+  for (let i = 0; i < 120; i++) {
+    await new Promise(r => setTimeout(r, 500));
     try {
       const res = await fetch(`http://127.0.0.1:${PORT}/health`, { signal: AbortSignal.timeout(1200) });
       if (res.ok) return true;
@@ -93,7 +94,7 @@ export async function askLaya(phase, contextObj, options = {}) {
       body: JSON.stringify({
         state: { new_message: { text: base } },
         questions: {
-          next: { type: 'choice', criteria }
+          next: { type: 'choice', instructions: 'Choose the best next action for this agent.', criteria }
         }
       }),
       signal: AbortSignal.timeout(15000)

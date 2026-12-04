@@ -7,9 +7,9 @@
 
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { createQueueOnce } from '/home/TWIG/harness/queue-once.mjs';
-import { activeState, writeTask } from '/home/TWIG/evals/harness-score.mjs';
-import { rateTask } from '/home/TWIG/.steroids/harness/auto-rate.mjs';
+import { createQueueOnce } from '../../harness/queue-once.mjs';
+import { activeState, writeTask } from '../../evals/harness-score.mjs';
+import { rateTask } from '../../harness/auto-rate.mjs';
 
 const COOLDOWN_MS = 8000;
 const MAX_REPROMPTS = 3;
@@ -24,7 +24,7 @@ const SETTLE_MS = Number(process.env.HARNESS_SETTLE_MS || 5000);
 const MAX_ROUNDS = Number(process.env.HARNESS_MAX_ROUNDS || 8);
 const PLATEAU = Number(process.env.HARNESS_PLATEAU || 3);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const LOG = '/home/TWIG/.opencode-observability.jsonl';
+const LOG = `${process.env.HOME || '/home/TWIG'}/.opencode-observability.jsonl`;
 
 const log = (row) => { try { fs.appendFileSync(LOG, `${JSON.stringify({ ts: new Date().toISOString(), ...row })}\n`); } catch { /* never block */ } };
 const drained = new Map();
@@ -59,7 +59,7 @@ const GATE_TTL_MS = 15 * 60 * 1000;
 
 function vmGateLine() {
   try {
-    const s = JSON.parse(fs.readFileSync('/home/TWIG/vm-loop-status.json', 'utf8'));
+    const s = JSON.parse(fs.readFileSync(`${process.env.HOME || '/home/TWIG'}/vm-loop-status.json`, 'utf8'));
     if (!s.ok) return `VM GATE (${s.vm}): refresh failed — run node ~/vm-gate-status.mjs`;
     const written = Date.parse(s.ts ?? '');
     const ageMs = Number.isFinite(written) ? Math.max(0, Date.now() - written) : Infinity;
@@ -158,7 +158,7 @@ function notifyHumanWait(sessionID, cur) {
   log({ kind: 'loop-waiting-human', sessionID, taskId, waitingOnHuman: names }
   );
   try {
-    execFileSync('/home/TWIG/.local/bin/sim', ['note',
+    execFileSync(`${process.env.HOME || '/home/TWIG'}/.local/bin/sim`, ['note',
       `waiting on a human: ${taskId} has prose checks that cannot be executed: ${names.join('; ')}`],
       { timeout: 5000, stdio: 'ignore' });
   } catch { /* optional */ }
@@ -176,7 +176,7 @@ function notifyPendingHuman(sessionID, cur) {
   pendingNotified.add(key);
   log({ kind: 'loop-pending-human', sessionID, taskId, score: cur.score, pendingHuman: names });
   try {
-    execFileSync('/home/TWIG/.local/bin/sim', ['note',
+    execFileSync(`${process.env.HOME || '/home/TWIG'}/.local/bin/sim`, ['note',
       `pending human: ${taskId} scored ${cur.score}/100 but ${names.length} prose check(s) are unacknowledged: ${names.join('; ')}`],
       { timeout: 5000, stdio: 'ignore' });
   } catch { /* optional */ }
@@ -186,7 +186,7 @@ function recordStuck(sessionID, st, why) {
   const note = `harness loop stopped on ${st.taskId || sessionID} at ${st.scores[st.scores.length - 1]}/100 — ${why}`;
   log({ kind: 'loop-stuck', sessionID, taskId: st.taskId || null, why, rounds: st.count, scores: st.scores.slice(-MAX_ROUNDS) });
   // Teach the next run, not just the log. Best effort: sim may be absent.
-  try { execFileSync('/home/TWIG/.local/bin/sim', ['note', note], { timeout: 5000, stdio: 'ignore' }); } catch { /* optional */ }
+  try { execFileSync(`${process.env.HOME || '/home/TWIG'}/.local/bin/sim`, ['note', note], { timeout: 5000, stdio: 'ignore' }); } catch { /* optional */ }
 }
 
 // Wait out the settle window, run the task's checks, and let laya-rate write the
@@ -358,7 +358,7 @@ export default {
     async function tickIdle() {
       if (closed || ctx.session.live === false) return;
       let tasks;
-      try { tasks = fs.readdirSync('/home/TWIG/HARNESS-TASKS').filter((f) => f.endsWith('.json')); }
+      try { tasks = fs.readdirSync(`${process.env.HOME || '/home/TWIG'}/HARNESS-TASKS`).filter((f) => f.endsWith('.json')); }
       catch { return; }
       for (const file of tasks) {
         const sessionID = file.replace(/\.json$/, '');

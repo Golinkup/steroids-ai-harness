@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 // One denylist for both worlds: paths here, shell text in auto-rate.mjs.
-import { isProtectedPath as isProtected } from '/home/TWIG/.steroids/harness/denylist.mjs';
+import { isProtectedPath as isProtected } from '../../harness/denylist.mjs';
 
 const AUDIT = path.join(process.env.HOME || '/home/TWIG', '.opencode-audit.jsonl');
 

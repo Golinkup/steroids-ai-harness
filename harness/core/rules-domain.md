@@ -8,8 +8,11 @@ Rules for editing this file, inherited from the paper: a line belongs here only
 if something measured backs it. No aspirations, no restated invariants. Cap it
 at ~10 lines — it is injected on every `run.mjs context` call.
 
-- APP: `/home/TWIG/steroids` (pnpm workspace). UI in `packages/ui/src`, dev server `pnpm --filter @steroids/web dev --port 8099 --strictPort`.
-- VERIFY UI: Playwright at 390x844 and 1440x900; measure rects before taking the screenshot.
-- EVIDENCE: `run.mjs evidence --shot <playwright.png>` — the `--url` capture renders blank on this dev server.
-- CHECKS: run from `steroids/` — `npx tsc -p packages/ui/tsconfig.json --noEmit`, `npx oxlint <changed files>`. From `/home/TWIG` both fail (no local node_modules).
-- GATE: `run.mjs gate` reads the VM cache; older than 15 min counts as closed, never as a pass.
+- APP: `/Users/nsukusikepe/steroids-ai-harness` (Node ESM, stdlib only, no build step). Run from here: `node harness/run.mjs <command>`.
+- GATE: `node vm-gate-status.mjs` writes a fresh cache at `~/vm-loop-status.json`; older than 15 min counts as closed, never as a pass.
+- EVIDENCE: `node harness/run.mjs evidence --shot <real.png>` (Pillow verifies a real image). Bare `evidence` uses macOS `screencapture`, which needs Screen Recording permission.
+- PARITY: `node harness/run.mjs compare --target <url-or-file> --build <url-or-file> --sizes 1440x900`; worst width must clear 95 by default.
+- LAYA: local advisory router at `127.0.0.1:8766` (real `laya-serve`, Jev-compatible `/v1/systemone`, running the open-source Laya decision model from `~/laya`). It generates no tokens; its vote is advisory; the score decides.
+- REA: `~/.local/bin/rea` (rea-agents 6.5.0) is used only by `run.mjs craft`; missing REA is a limitation, not a gate.
+- SIM: `~/.local/bin/sim` (this repo's `sim-ledger.mjs`) records CRSI-style predictions before outcomes.
+- CHECKS: `node harness/run.mjs check <path>` exits 2 on secret/credential paths; `node harness/run.mjs probe --a "<cmd>" --b "<cmd>"` decides by numbers.

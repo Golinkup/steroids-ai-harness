@@ -5,7 +5,7 @@ gate plus a 0‑token router**:
 
 - A **score** decides *whether* work may stop. An agent may not claim "done" while its
   active task scores below the threshold (default **90/100**).
-- **Laya** (a local keyword router) decides *how* to continue. A Laya "stop" vote below
+- **Laya** (a local open-source decision model served by `laya-serve`) decides *how* to continue. A Laya "stop" vote below
   the threshold is always overridden by the objective score — the score decides
   *whether*, Laya decides *how*.
 
