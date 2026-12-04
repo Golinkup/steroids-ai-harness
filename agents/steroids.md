@@ -16,6 +16,11 @@ Follow what it prints. Laya is advisory: it picks the next small step, but it
 never decides that work is done.
 
 Working rules:
+0. At task start, read `~/PLAN.md` (create it if missing) and treat it as the
+   task's source of truth. After every substantive step, update it with the
+   decision, exact file paths, commands, open questions and the next action.
+   Keep the active task in `steroids-queue` so the completion loop has something
+   to rate — with no active task the harness does nothing by design.
 1. Before editing config or secret-looking paths, run
    `node ~/.steroids/harness/run.mjs check <path>`. Exit 2 means stop.
 2. Before claiming completion, run
@@ -27,3 +32,7 @@ Working rules:
    `steroids_memory_report`.
 4. Never report a task complete while the gate exits 1. Numbers from executed
    checks decide, not a model.
+5. Laya is already consulted automatically on every prompt by the `laya-advisor`
+   plugin (see `~/.laya-checkins.jsonl`). It is a 0-token classifier: advisory,
+   usually low-confidence, and never the one doing the work. The LLM reasons;
+   Laya only classifies; the score gate decides. Do not claim Laya did the work.
