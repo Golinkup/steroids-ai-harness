@@ -45,8 +45,8 @@ reconstructs those modules locally and links the expected `$HOME` paths here.
 
 **Symlinks created**
 ```
-~/.freebuff/harness                  -> <repo>/harness
-~/bin/freebuff-queue.mjs             -> <repo>/bin/freebuff-queue.mjs
+~/.steroids/harness                  -> <repo>/harness
+~/bin/steroids-queue.mjs             -> <repo>/bin/steroids-queue.mjs
 ~/.local/bin/sim                     -> <repo>/sim-ledger.mjs
 ~/.local/bin/rea                     -> npm global rea
 ~/.local/share/laya/server-v2.mjs    -> <repo>/laya-server.mjs
@@ -69,7 +69,7 @@ node harness/run.mjs gate --session ses_x   # exit 0 when open, 1 when closed
 node harness/run.mjs evidence --session ses_x --shot <real.png>
 node harness/run.mjs compare --session ses_x --target a.png --build b.png --sizes 320x200
 node harness/run.mjs craft --target a.png --build b.png --artifact app.js
-node ~/bin/freebuff-queue.mjs add "goal" --checks "cmd: true"
+node ~/bin/steroids-queue.mjs add "goal" --checks "cmd: true"
 ```
 
 Smoke-tested end to end: gate closed/open transitions, evidence and parity

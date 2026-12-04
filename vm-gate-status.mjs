@@ -2,9 +2,10 @@
 // Refreshes the local cache of the Oracle VM gate status for the OpenCode
 // completion-loop plugin. Run manually or from a cron/timer.
 import fs from 'node:fs';
+import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const OUT = process.env.HARNESS_GATE_CACHE || '/home/TWIG/vm-loop-status.json';
+const OUT = process.env.HARNESS_GATE_CACHE || path.join(process.env.HOME || '/home/TWIG', 'vm-loop-status.json');
 const HOST = process.env.VM_HOST || 'ubuntu@84.12.94.204';
 try {
   const raw = execFileSync('ssh', [

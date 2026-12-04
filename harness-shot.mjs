@@ -55,7 +55,8 @@ function describe(file) {
 
 /** Capture the real screen, then name the file with the dimensions from IHDR. */
 function capturePrimary(stamp, label) {
-  const tmp = path.join(SHOT_DIR, `.capture-${stamp}-${label}-${process.pid}.png`);
+  // macOS screencapture refuses dot-prefixed paths; keep the temp name visible.
+  const tmp = path.join(SHOT_DIR, `capture-${stamp}-${label}-${process.pid}.png`);
   try { fs.unlinkSync(tmp); } catch { /* fresh temp file */ }
   const r = spawnSync("screencapture", ["-x", tmp], { encoding: "utf8", timeout: 60000 });
   let shot;

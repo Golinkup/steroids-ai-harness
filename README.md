@@ -60,6 +60,20 @@ Register it in `~/.config/opencode/opencode.json`:
 }
 ```
 
+## Comparison set (verified 4 Dec 2026)
+
+**No head-to-head benchmark of this harness against the projects below has been run here.** These are primary-source facts, not a ranking, and no claim is made that this harness is "better":
+
+| Project | What it actually does | Primary source |
+|---|---|---|
+| Harness² (`google-research/harness2`) | Recursive agent harnessing with **frozen model weights**: task-level Propose–Probe–Compose plus a persistent improvement harness. Reports gains up to 11.5 pts on WorkBuddy-Bench, 4.5 on JobBench and 11.8 pp LAB partial-pass. Apache-2.0, Python 3.12 + `uv`. | [README](https://github.com/google-research/harness2) · [BENCHMARKS.md](https://github.com/google-research/harness2/blob/main/docs/BENCHMARKS.md) |
+| System-One decision models (TypeSafe **Jev**, open **Laya** via `laya-serve`/Ollama) | Typed choices with calibrated probabilities in one forward pass, **zero generated tokens**; Jev and Laya share the `/v1/systemone` wire format. | [Laya on Ollama](https://ollama.com/library/laya:latest) · [TypeSafe on Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev) |
+| SIM / CRSI (arXiv:2611.18856) | Self-Improvement Memory groups harness edits by recurring problem with rationale, predicted **and** observed outcomes and evaluation context. Reports +2.36 points on average over harness-only continuation across ten coding runs (`p=0.003`). | [arXiv:2611.18856](https://arxiv.org/abs/2611.18856) |
+
+This harness uses the Jev-compatible decision wire format and a local CRSI-style
+SIM ledger, and adds a deterministic score gate. It does **not** ship Harness²'s
+benchmark suite or reproduce its reported gains.
+
 ## Layout
 
 ```
@@ -140,11 +154,11 @@ Both were verified to run clean from a fresh clone this way.
 
 ### Known gaps (snapshot, not the installed harness)
 
-- `harness/plugins/*.js` import `auto-rate.mjs` / `denylist.mjs` by **absolute** host
-  path (`~/.steroids/harness/…`), so those two plugins load only once the harness is
-  installed there. `run.mjs` catches this and prints
-  `[harness] cannot load completion-loop.js: ...` while still working. The absolute
-  home is baked in upstream too.
+- `harness/plugins/*.js` import `auto-rate.mjs` / `denylist.mjs` by **relative** sibling
+  path (`../auto-rate.mjs`, `../denylist.mjs`), so they load from a plain clone as
+  long as those siblings are present. On a host the same files live under
+  `~/.steroids/harness/`. Older snapshots used an absolute `$HOME` path, which is
+  why some historical notes still mention that failure mode.
 - The **eval suites** (`agent-harness.test.mjs`, `agent-rating.test.mjs`, …) stay in the
   `steroids` repo, because they import siblings such as `../plugins/enforcement.js` and
   `../harness-ratings.mjs` that live beside them there. Only the scoring module they

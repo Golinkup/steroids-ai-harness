@@ -15,7 +15,7 @@ import { resolveLib } from "./paths.mjs";
 
 export const GATE_TTL_MS = 15 * 60 * 1000;
 export const REFRESH_THROTTLE_MS = 60 * 1000;
-export const GATE_FILE = process.env.HARNESS_GATE_CACHE || "/home/TWIG/vm-loop-status.json";
+export const GATE_FILE = process.env.HARNESS_GATE_CACHE || path.join(process.env.HOME || "/home/TWIG", "vm-loop-status.json");
 
 const REFRESH_SCRIPT = resolveLib("vm-gate-status.mjs");
 
