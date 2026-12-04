@@ -124,8 +124,13 @@ async function wd(method, route, body) {
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(30000),
   });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok || json.value?.error) throw new Error(json.value?.message || json.message || `WebDriver ${res.status}`);
+  // Read the body as text first: a bare 404 ("no such element") carries no
+  // `value.message`, and dropping it hides the only explanation WebDriver gave.
+  const text = await res.text().catch(() => '');
+  const json = (() => { try { return JSON.parse(text); } catch { return {}; } })();
+  if (!res.ok || json.value?.error) {
+    throw new Error(json.value?.message || json.message || `WebDriver ${res.status} ${method} ${route} — ${text.slice(0, 200)}`);
+  }
   return json.value;
 }
 
@@ -193,17 +198,88 @@ export async function act(sessionId, decision, text = '') {
   return { done: false, action: decision.action, label: decision.label, text };
 }
 
-export async function runBrowserGoal({ goal = '', sessionId, url = '', text = '', maxSteps = 8 } = {}) {
+// A WebDriver `POST /url` answers as soon as navigation *starts*, so a SPA that
+// hydrates after the initial paint reads back with zero interactive elements
+// and `decide()` dies with the useless "no elements to choose from". Poll until
+// the document is complete AND actually has elements; give up on the timeout so
+// a genuinely element-less page still reports honestly instead of hanging.
+export function pageReady(state = {}) {
+  return String(state?.readyState || '') === 'complete' && Number(state?.elements || 0) > 0;
+}
+
+const probePage = (sessionId) => wd('POST', `/session/${sessionId}/execute/sync`, {
+  script: `return { readyState: document.readyState, elements: [...document.querySelectorAll(${JSON.stringify(ELEMENT_SELECTOR)})].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length };`,
+  args: [],
+});
+
+export async function waitForPage(sessionId, { timeoutMs = 15000, pollMs = 250, probe = probePage } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let last = { readyState: '', elements: 0 };
+  for (;;) {
+    try {
+      last = (await probe(sessionId)) || last; // a navigating window can reject; keep polling
+    } catch {}
+    if (pageReady(last)) return { ready: true, waitedMs: timeoutMs - (deadline - Date.now()), ...last };
+    if (Date.now() >= deadline) return { ready: false, waitedMs: timeoutMs, ...last };
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
+}
+
+// `readPage` stamps elements with a transient `data-laya-index`. A live SPA can
+// re-render between the read and the click, and the node WebDriver recorded is
+// then gone ("no such element"). That is a race, not a failure: re-read (which
+// re-stamps) and let Laya choose again from the current DOM.
+export function isStaleElementError(message = '') {
+  return /no such element|stale element reference/i.test(String(message));
+}
+
+const MAX_LOOKUP_RETRIES = 2;
+
+// `deps` lets a test drive the whole loop with fakes — no browser, no Laya, no
+// VM. Defaults are the real functions, so production behaviour is unchanged;
+// this exists only so the DOM-race retry below can be verified for real instead
+// of with a placeholder test that merely asserts the export exists.
+export async function runBrowserGoal({ goal = '', sessionId, url = '', text = '', maxSteps = 8, settleMs = 15000, deps = {} } = {}) {
+  const { wd: navigate = wd, loadSession: load = loadSession, readPage: readOne = readPage, decide: decideAction = decide, act: doAct = act, waitForPage: waitPage = waitForPage } = deps;
   if (!goal) throw new Error('goal is required');
-  if (!sessionId) sessionId = await loadSession();
-  if (url) await wd('POST', `/session/${sessionId}/url`, { url });
+  if (!sessionId) sessionId = await load();
+  if (url) await navigate('POST', `/session/${sessionId}/url`, { url });
+  const wait = async () => waitPage(sessionId, { timeoutMs: settleMs });
+  const read = async () => {
+    let page = await readOne(sessionId);
+    // A click that swaps the SPA view can briefly unmount everything; settle
+    // and retry once instead of crashing with "no elements to choose from".
+    if (!page?.elements?.length) {
+      await wait();
+      page = await readOne(sessionId);
+    }
+    return page;
+  };
   const history = [];
   const steps = [];
+  await wait();
+  let retries = 0;
   for (let i = 0; i < maxSteps; i++) {
-    const page = await readPage(sessionId);
-    const decision = await decide({ goal, elements: page.elements, page: `${page.title}\n${page.url}\n${page.text}`, history });
-    const result = await act(sessionId, decision, text);
-    const step = { step: i + 1, action: decision.action, label: decision.label, confidence: decision.confidence, elapsedMs: decision.elapsedMs, url: page.url, result };
+    let page = await read();
+    if (!page?.elements?.length) {
+      throw new Error(`page has no interactive elements after waiting ${settleMs}ms (url=${page?.url ?? url}, title=${page?.title ?? ''})`);
+    }
+    let decision;
+    let result;
+    for (;;) {
+      decision = await decideAction({ goal, elements: page.elements, page: `${page.title}\n${page.url}\n${page.text}`, history });
+      try {
+        result = await doAct(sessionId, decision, text);
+        break;
+      } catch (error) {
+        if (!isStaleElementError(error.message) || retries >= MAX_LOOKUP_RETRIES) throw error;
+        retries += 1;
+        history.push(`retry ${retries}: "${decision.label}" was replaced in the DOM before the click`);
+        page = await read();
+        if (!page?.elements?.length) throw error;
+      }
+    }
+    const step = { step: i + 1, action: decision.action, label: decision.label, confidence: decision.confidence, elapsedMs: decision.elapsedMs, url: page.url, result, retries };
     steps.push(step);
     history.push(`${decision.action} ${decision.label}`);
     if (result.done || decision.action === 'done') break;
