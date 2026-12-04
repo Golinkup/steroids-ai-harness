@@ -54,6 +54,7 @@ reconstructs those modules locally and links the expected `$HOME` paths here.
 ## Verified commands
 
 ```
+node harness/run.mjs browser --goal "book a flight" --elements /tmp/elements.json  # Laya picks next action
 node harness/run.mjs status                 # one-line state, always 0
 node harness/run.mjs context                # rules + Laya + lessons + gate text
 node harness/run.mjs check README.md        # ALLOW

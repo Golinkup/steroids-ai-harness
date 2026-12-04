@@ -118,6 +118,52 @@ export async function askLaya(phase, contextObj, options = {}) {
   }
 }
 
+// Arbitrary typed choice against the same real Laya server. Unlike askLaya(),
+// the caller supplies the option set — used by the browser decision head,
+// where the options are the page's clickable elements.
+export async function askChoice({
+  stateText = '',
+  instructions = 'Choose the best option.',
+  criteria = {},
+  question = 'next',
+  timeoutMs = 60000,
+} = {}) {
+  await ensureServer();
+  const started = Date.now();
+  try {
+    const res = await fetch(URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        state: { new_message: { text: String(stateText).slice(0, 12000) } },
+        questions: { [question]: { type: 'choice', instructions, criteria } },
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const ans = data.answers?.[question] || {};
+    const confidence = Number(ans.answer_confidence ?? ans.confidence ?? 0);
+    logCheckin('laya-choice', {
+      question, choice: ans.choice, confidence,
+      options: Object.keys(criteria).length, elapsed_ms: Date.now() - started,
+    });
+    return {
+      choice: ans.choice,
+      probabilities: ans.probabilities || {},
+      confidence,
+      model: data.model,
+      routing: data.routing,
+      elapsedMs: Date.now() - started,
+    };
+  } catch (e) {
+    logCheckin('laya-choice-fallback', {
+      question, error: String(e.message), elapsed_ms: Date.now() - started,
+    });
+    return { choice: null, probabilities: {}, confidence: 0, error: String(e.message), elapsedMs: Date.now() - started };
+  }
+}
+
 // Skill routing: light heuristic – fetch skills directory and pick one by keyword.
 const SKILLS_DIR = `${HOME}/.config/opencode/plugins`;
 export async function routeSkill(taskDesc) {

@@ -115,10 +115,36 @@ node harness/run.mjs lessons [--days 30]                         # mine ledgers 
 node harness/run.mjs probe --a "<cmd>" --b "<cmd>"                # contrastive probe, numbers decide
 node harness/run.mjs compare --target <url> --build <url>        # visual parity score
 node harness/run.mjs craft --target <url> --build <url>          # REA -> parity -> CRSI handoff
+node harness/run.mjs browser --goal <text> --elements <file.json> # Laya picks the next browser action
 node harness/run.mjs status                                      # one line, always 0
 
 ~/bin/steroids-queue.mjs add "goal" [--checks a b]               # queue one task; worker runs it to 100/100
 ```
+
+## Browser decision head
+
+Picking the next browser action is a decision, not a generation task. `browser`
+hands the goal, page text, action history and the page's element table to the
+real Laya server as one typed `choice` question, and gets back a single action
+with calibrated probabilities in one forward pass (`output_tokens: 0`).
+
+```bash
+cat > /tmp/elements.json <<'JSON'
+[{"label":"From","role":"textbox","value":""},
+ {"label":"To","role":"textbox","value":""},
+ {"label":"Search flights","role":"button","value":""}]
+JSON
+
+node harness/run.mjs browser --goal 'book a flight to Nairobi' \
+  --elements /tmp/elements.json --page 'Flight search form'
+# {"action":"click","element":3,"label":"Search flights","confidence":0.58,...}
+```
+
+The command **decides only** — it never clicks. The caller owns the browser and
+executes the returned action. This keeps the harness free of browser dependencies
+and works with the English checkpoint alone. The full option list (label, role,
+current value) goes into the choices, not into the state — that is the input
+format that makes a decision head work.
 
 ## How the gate works
 

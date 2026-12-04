@@ -14,6 +14,8 @@
 //   node run.mjs pin --session <id> --task <id> --goal "..." [--checks a b]
 //   node run.mjs craft --target <url> --build <url> [--artifact <path>] [--problem <text>]
 //                                       REA -> parity -> SIM memory handoff, one command
+//   node run.mjs browser --goal <text> --elements <file.json> [--page <text>] [--history <file.json>]
+//                                       Laya picks the next browser action in one forward pass
 //
 // Exit codes are the point: `check` and `gate` are usable in a shell `&&` chain.
 // `gate` fails closed: a VM status cache older than 15 minutes is not a pass.
@@ -774,8 +776,25 @@ switch (command) {
     break;
   }
 
+  case "browser": {
+    const { decide } = await import("./browser-agent.mjs");
+    const elementsFile = flag("elements");
+    const historyFile = flag("history");
+    const input = {
+      goal: flag("goal") || "",
+      page: flag("page") || "",
+      elements: elementsFile ? JSON.parse(readFileSync(elementsFile, "utf8")) : [],
+      history: historyFile ? JSON.parse(readFileSync(historyFile, "utf8")) : [],
+    };
+    if (argv.includes("--stdin")) Object.assign(input, JSON.parse(readFileSync(0, "utf8")));
+    const result = await decide(input);
+    console.log(JSON.stringify(result, null, 2));
+    if (result.action === "error") process.exit(1);
+    break;
+  }
+
   default:
-    console.error("usage: run.mjs <context|check|gate|status|skill|lessons|probe|sessions|pin|evidence|compare|craft>");
+    console.error("usage: run.mjs <context|check|gate|status|skill|lessons|probe|sessions|pin|evidence|compare|craft|browser>");
     process.exit(64);
 }
 
