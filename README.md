@@ -7,9 +7,7 @@ gate plus a 0‑token router**:
 
 - A **score** decides *whether* work may stop. An agent may not claim "done" while its
   active task scores below the threshold (default **90/100**).
-- **Laya** (a local open-source decision model served by `laya-serve`) decides *how* to continue. A Laya "stop" vote below
-  the threshold is always overridden by the objective score — the score decides
-  *whether*, Laya decides *how*.
+- **Laya** — a local, open-source **SystemOne decision model** served by `laya-serve` on the Jev-compatible `/v1/systemone` endpoint — decides *how* to continue: one typed choice with calibrated probabilities in a single forward pass, **zero generated tokens**. A Laya "stop" vote below the threshold is always overridden by the objective score — the score decides *whether*, Laya decides *how*.
 
 No human approval gate, no LLM judge, no network calls for routing.
 
@@ -70,9 +68,7 @@ Register it in `~/.config/opencode/opencode.json`:
 | System-One decision models (TypeSafe **Jev**, open **Laya** via `laya-serve`/Ollama) | Typed choices with calibrated probabilities in one forward pass, **zero generated tokens**; Jev and Laya share the `/v1/systemone` wire format. | [Laya on Ollama](https://ollama.com/library/laya:latest) · [TypeSafe on Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev) |
 | SIM / CRSI (arXiv:2611.18856) | Self-Improvement Memory groups harness edits by recurring problem with rationale, predicted **and** observed outcomes and evaluation context. Reports +2.36 points on average over harness-only continuation across ten coding runs (`p=0.003`). | [arXiv:2611.18856](https://arxiv.org/abs/2611.18856) |
 
-This harness uses the Jev-compatible decision wire format and a local CRSI-style
-SIM ledger, and adds a deterministic score gate. It does **not** ship Harness²'s
-benchmark suite or reproduce its reported gains.
+This harness **runs an open SystemOne decision model (Laya) locally** over the Jev-compatible `/v1/systemone` wire format, and adds a local CRSI-style SIM ledger and a deterministic score gate. It does **not** ship Harness²'s benchmark suite, use a hosted judge, or reproduce their reported gains.
 
 ## Layout
 
