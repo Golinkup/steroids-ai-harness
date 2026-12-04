@@ -20,6 +20,8 @@ node ~/.steroids/harness/run.mjs probe --a "<cmd>" --b "<cmd>" [--name id] [--cw
 node ~/.steroids/harness/run.mjs compare --target <url> --build <url>  # visual parity score; gate enforces it with --require-parity
 node ~/.steroids/harness/run.mjs craft --target <url> --build <url> [--artifact <path>]  # REA -> parity -> CRSI SIM handoff -> HARNESS-CRAFT.json
 node ~/.steroids/harness/run.mjs status                # one line, always 0
+node ~/.steroids/harness/run.mjs browser --execute --goal "<goal>" [--url <url>] [--steps N]
+                                                     # Laya decides + harness clicks; one call, no manual WebDriver
 node ~/bin/steroids-queue.mjs add "goal" [--checks a b]  # queue one task; worker runs it to 100/100 then takes the next
 ```
 
@@ -41,6 +43,11 @@ node ~/bin/steroids-queue.mjs add "goal" [--checks a b]  # queue one task; worke
 5. **`run.mjs context --text "<task>"`** also asks the Laya router for an
    advisory skill route. Advisory only — keep working, do not stop for the
    owner unless the step is destructive or irreversible.
+6. **Browser work always goes through `run.mjs browser --execute`.** Never drive
+   WebDriver/CDP by hand from the agent: the persistent session in
+   `~/.steroids/browser-session.json` is reused, Laya picks the action in one
+   forward pass, and the harness executes it. The agent supplies only the goal
+   and URL; if a call errors, fix the harness transport, not the browser by hand.
 
 ## Ported limits
 

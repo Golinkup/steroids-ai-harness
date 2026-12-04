@@ -5,6 +5,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { importLib } from "./paths.mjs";
+
+// Resolve the repo/host sibling without hardcoding either installation layout.
+// visual-compare is import-safe; its CLI only runs when invoked directly.
+const { scoreImages } = await importLib("visual-compare.mjs");
 
 export const MIN_BYTES = 100;
 export const DEFAULT_HOME = process.env.HOME || "/home/TWIG";
@@ -69,7 +74,7 @@ print(colors)
  * screenshot still on disk -> Laya actually consulted. Any failure closes the
  * gate, the same fail-closed rule used for a stale VM score cache.
  */
-export function evidenceStatus(ev, task, nowMs = Date.now(), fsm = fs, home = DEFAULT_HOME) {
+export function evidenceStatus(ev, task, nowMs = Date.now(), fsm = fs, home = DEFAULT_HOME, imageValidator = imageProofOf) {
   const checks = { record: false, task: false, fresh: false, screenshot: false, realImage: false };
   const fail = (reason) => ({ ok: false, reason, checks });
   if (!ev || typeof ev !== "object") return fail("no evidence record");
@@ -105,6 +110,7 @@ export function evidenceStatus(ev, task, nowMs = Date.now(), fsm = fs, home = DE
     try {
       const st = fsm.statSync(p);
       if (!st.isFile() || st.size < MIN_BYTES) return `screenshot file invalid: ${p}`;
+      if (st.size !== Number(shot.bytes)) return `screenshot changed since evidence was recorded: ${p}`;
     } catch { return `screenshot file gone: ${p}`; }
     return null;
   };
@@ -121,19 +127,18 @@ export function evidenceStatus(ev, task, nowMs = Date.now(), fsm = fs, home = DE
   }
   checks.screenshot = true;
 
-  // A real, non-uniform image is the evidence; Laya's sentence was constant
-  // and proved nothing. Each recorded shot must carry its own image proof.
-  const proofs = Array.isArray(ev.imageProofs) && ev.imageProofs.length ? ev.imageProofs : [];
-  if (!proofs.length) {
-    const single = ev.imageProof || (ev.screenshot?.proof ?? null);
-    if (single) proofs.push(single);
-  }
-  if (!proofs.length) return fail("no image proof — screenshot was not decoded");
-  if (proofs.length !== uniq.length) return fail(`image proof count ${proofs.length} != screenshot count ${uniq.length}`);
-  for (const proof of proofs) {
+  // Never trust imageProofs embedded in a mutable evidence record. Decode every
+  // current file again; the optional validator keeps unit tests hermetic.
+  const proofs = [];
+  for (const shot of uniq) {
+    const p = path.isAbsolute(shot.path ?? "") ? shot.path : path.join(home, shot.path ?? "");
+    let proof;
+    try { proof = imageValidator(p, home); }
+    catch (error) { return fail(`screenshot validation failed: ${error?.message ?? error}`); }
     if (!proof?.ok || proof.decodable !== true || Number(proof.colors) < 2) {
       return fail(`screenshot is not a real image: ${proof?.reason || "no proof"}`);
     }
+    proofs.push(proof);
   }
   checks.realImage = true;
 
@@ -148,7 +153,7 @@ export function evidenceStatus(ev, task, nowMs = Date.now(), fsm = fs, home = DE
  * Parity verdict from visual-compare.mjs: fresh, right task, every compared
  * width has both files, and the worst-width similarity clears the threshold.
  */
-export function parityStatus(rec, task, nowMs = Date.now(), fsm = fs) {
+export function parityStatus(rec, task, nowMs = Date.now(), fsm = fs, pairScorer = scoreImages) {
   const checks = { record: false, task: false, fresh: false, shots: false, score: false };
   const fail = (reason) => ({ ok: false, reason, checks });
   if (!rec || typeof rec !== "object") return fail("no visual comparison record");
@@ -171,6 +176,7 @@ export function parityStatus(rec, task, nowMs = Date.now(), fsm = fs) {
   checks.fresh = true;
   const widths = Array.isArray(rec.widths) ? rec.widths : [];
   if (!widths.length) return fail("visual comparison has no widths");
+  const actualScores = [];
   for (const w of widths) {
     for (const p of [w.targetPath, w.buildPath]) {
       try {
@@ -178,13 +184,24 @@ export function parityStatus(rec, task, nowMs = Date.now(), fsm = fs) {
         if (!st.isFile() || st.size < MIN_BYTES) return fail(`comparison image invalid: ${p}`);
       } catch { return fail(`comparison image gone: ${p}`); }
     }
+    let actual;
+    try { actual = pairScorer({ path: w.targetPath }, { path: w.buildPath }); }
+    catch (error) { return fail(`visual comparison failed: ${error?.message ?? error}`); }
+    if (!Number.isFinite(actual) || actual < 0 || actual > 100) {
+      return fail(`visual parity could not be recomputed for ${w.targetPath} and ${w.buildPath}`);
+    }
+    if (Number(w.similarity) !== actual) {
+      return fail(`recorded width parity ${Number(w.similarity)} does not match recomputed ${actual}`);
+    }
+    actualScores.push(actual);
   }
   checks.shots = true;
   const threshold = Number(task?.parityThreshold ?? 95);
-  const score = Number(rec.score);
-  if (!Number.isFinite(score) || score < threshold) {
-    return fail(`visual parity ${Number.isFinite(score) ? score : "?"}/${threshold} below threshold`);
+  const score = Math.min(...actualScores);
+  if (Number(rec.score) !== score) {
+    return fail(`recorded visual parity ${Number(rec.score)} does not match recomputed ${score}`);
   }
+  if (score < threshold) return fail(`visual parity ${score}/${threshold} below threshold`);
   checks.score = true;
   return {
     ok: true,

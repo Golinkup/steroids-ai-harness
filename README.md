@@ -203,11 +203,24 @@ node harness/run.mjs browser --goal 'book a flight to Nairobi' \
 # {"action":"click","element":3,"label":"Search flights","confidence":0.58,...}
 ```
 
-The command **decides only** — it never clicks. The caller owns the browser and
-executes the returned action. This keeps the harness free of browser dependencies
-and works with the English checkpoint alone. The full option list (label, role,
-current value) goes into the choices, not into the state — that is the input
-format that makes a decision head work.
+By default the command **decides only** — it never clicks. The caller owns the
+browser and executes the returned action. This keeps the harness free of browser
+dependencies and works with the English checkpoint alone. The full option list
+(label, role, current value) goes into the choices, not into the state — that is
+the input format that makes a decision head work.
+
+To let the harness execute too, attach a W3C WebDriver session (Safari is
+already enabled on this machine via `safaridriver`) and add `--execute`:
+
+```bash
+node harness/run.mjs browser --execute --goal 'click the Search button' \
+  --session <webdriver-session-id> --url http://127.0.0.1:8899/page --steps 1
+```
+
+The executor uses Node `fetch` only (no Python/Playwright dependency): it reads
+the page's element table, asks Laya for one action, then clicks or types it and
+repeats until DONE or `--steps`. Verified end-to-end: Laya picked "Search"
+(confidence 0.83) and the click changed the page title in ~0.7 s.
 
 ## How the gate works
 

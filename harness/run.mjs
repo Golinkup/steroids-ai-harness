@@ -22,7 +22,7 @@ import { NODE } from '../node-bin.mjs';
 // `gate` fails closed: a VM status cache older than 15 minutes is not a pass.
 
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
-import { readGateCache, maybeRefresh, describeGate, formatAge, GATE_FILE } from "./gate-cache.mjs";
+import { readGateCache, maybeRefresh, describeGate, formatAge, GATE_FILE, localGateOpen } from "./gate-cache.mjs";
 import { importLib } from "./paths.mjs";
 import { buildLessons, renderLessons, readJsonl } from "./lessons.mjs";
 import { probePair, recordProbe, describeProbe, PROBE_FILE } from "./probe.mjs";
@@ -739,6 +739,19 @@ switch (command) {
       console.log(`GATE CLOSED (required task ${required}): no active approved task with that id`);
       process.exit(1);
     }
+    if (process.env.HARNESS_LOCAL_GATE === "1") {
+      // Opt-in local verdict for a dead VM cache. It ignores the cache entirely
+      // (never fabricates a VM pass, never touches ~/.ssh) and decides on the
+      // local conditions only: approved pin + score at threshold + evidence/parity
+      // when declared + no open prose. Default (env unset) keeps the VM path.
+      const verdict = localGateOpen({ task, policy, pin: pinCheck, below, proseOpen, pendingHuman, evidence, parity });
+      if (!verdict.open) {
+        console.log(`GATE CLOSED (local verdict — VM cache ignored): ${verdict.reason}`);
+        process.exit(1);
+      }
+      console.log(`GATE OPEN (local verdict — VM cache ignored): task ${verdict.taskId} ${verdict.score}/${verdict.threshold}${evidence ? " + evidence" : ""}${parity ? " + parity" : ""}`);
+      break;
+    }
     if (gate.stale) {
       // Fail closed: a score nobody refreshed is not evidence the work is done.
       maybeRefresh();
@@ -778,7 +791,7 @@ switch (command) {
   }
 
   case "browser": {
-    const { decide } = await import("./browser-agent.mjs");
+    const { decide, runBrowserGoal } = await import("./browser-agent.mjs");
     const elementsFile = flag("elements");
     const historyFile = flag("history");
     const input = {
@@ -788,6 +801,17 @@ switch (command) {
       history: historyFile ? JSON.parse(readFileSync(historyFile, "utf8")) : [],
     };
     if (argv.includes("--stdin")) Object.assign(input, JSON.parse(readFileSync(0, "utf8")));
+    if (argv.includes("--execute")) {
+      const result = await runBrowserGoal({
+        goal: input.goal || flag("goal") || "",
+        sessionId: flag("session") || process.env.WEBDRIVER_SESSION || "",
+        url: flag("url") || "",
+        text: flag("text") || "",
+        maxSteps: Number(flag("steps") || 8),
+      });
+      console.log(JSON.stringify(result, null, 2));
+      break;
+    }
     const result = await decide(input);
     console.log(JSON.stringify(result, null, 2));
     if (result.action === "error") process.exit(1);

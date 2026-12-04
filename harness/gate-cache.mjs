@@ -43,8 +43,12 @@ export function readGateCache(file = GATE_FILE) {
   if (!Number.isFinite(written)) {
     return { state, ageSeconds: null, stale: true, missing: true, file };
   }
-  const ageSeconds = Math.max(0, Math.round((Date.now() - written) / 1000));
-  return { state, ageSeconds, stale: ageSeconds * 1000 > GATE_TTL_MS, missing: false, file };
+  const ageMs = Date.now() - written;
+  if (ageMs < -60_000) {
+    return { state, ageSeconds: 0, stale: true, missing: false, future: true, file };
+  }
+  const ageSeconds = Math.max(0, Math.round(ageMs / 1000));
+  return { state, ageSeconds, stale: ageMs > GATE_TTL_MS, missing: false, future: false, file };
 }
 
 /**
@@ -83,6 +87,12 @@ export function describeGate(cache) {
   if (state.ok === false) {
     return { text: `VM GATE (${state.vm}): refresh failed — ${state.error ?? "unknown"}`, stale: true };
   }
+  if (cache.future) {
+    return {
+      text: `VM GATE (${state.vm}): FUTURE timestamp — cached ${state.score}/${state.threshold} is NOT trusted; refresh queued`,
+      stale: true,
+    };
+  }
   if (stale) {
     return {
       text: `VM GATE (${state.vm}): STALE ${formatAge(ageSeconds)} old — cached ${state.score}/${state.threshold} is NOT trusted; refresh queued`,
@@ -92,5 +102,33 @@ export function describeGate(cache) {
   return {
     text: `VM GATE (${state.vm}): ${state.status} score=${state.score}/${state.threshold} complete=${state.complete} next=${state.nextAction} (cached ${formatAge(ageSeconds)} ago)`,
     stale: false,
+  };
+}
+
+/**
+ * Local, token-free completion verdict used only by `HARNESS_LOCAL_GATE=1`.
+ * It is the SAME set of local conditions `run.mjs gate` enforces after the VM
+ * score: an active, approved (pin ok) task at or above its threshold, no open
+ * prose, and — when the task declares them — machine-verified evidence and
+ * visual parity. The VM cache is deliberately NOT consulted here. This never
+ * invents a VM pass; it just refuses to let a dead cache block real local work.
+ * Fail-closed: anything missing, changed-after-approval, or below the threshold
+ * keeps the gate closed.
+ */
+export function localGateOpen(parts = {}) {
+  const { task, policy = {}, pin, below, proseOpen, evidence, parity } = parts;
+  if (!task?.active) return { open: false, reason: "no active task" };
+  if (!pin?.pinned) return { open: false, reason: "task is not approved (no valid pin sidecar)" };
+  if (pin.ok !== true) return { open: false, reason: pin.reason || "pin does not match the approved task" };
+  if (below) return { open: false, reason: `task ${task.task?.id} ${task.score}/${policy.threshold} below threshold` };
+  if (proseOpen) {
+    const n = Array.isArray(parts.pendingHuman) ? parts.pendingHuman.length : "";
+    return { open: false, reason: `${n} prose check(s) need acknowledgement` };
+  }
+  if (evidence && evidence.ok !== true) return { open: false, reason: `evidence ${evidence.reason}` };
+  if (parity && parity.ok !== true) return { open: false, reason: `parity ${parity.reason}` };
+  return {
+    open: true, taskId: task.task?.id, score: task.score, threshold: policy.threshold,
+    evidenceOk: !evidence || evidence.ok, parityOk: !parity || parity.ok,
   };
 }

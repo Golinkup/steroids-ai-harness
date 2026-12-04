@@ -36,6 +36,15 @@ function arg(name, fallback = null) {
   return i >= 0 ? (process.argv[i + 1] ?? fallback) : fallback;
 }
 const flag = (name) => process.argv.includes(name);
+// Execution provenance for the auto-rater path. These three were referenced
+// when building the ledger row below but were never read from argv, so every
+// checked task threw a ReferenceError (`autoRate is not defined`) and no
+// executed `node --test` output could ever reach a score. Read them here, next
+// to the other argument parsing, so the auto-rate row carries its fingerprint
+// and check count instead of crashing the rater.
+const autoRate = flag("--auto-rate");
+const executionFingerprint = arg("--task-fingerprint", "");
+const checkCount = Number(arg("--check-count", "0")) || 0;
 const split = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
 
 async function askLaya(evidenceText) {
@@ -84,6 +93,7 @@ async function main() {
   const taskId = arg('--task', 'harness-eval-suite');
   const sessionID = arg('--session', null);
   const suiteFile = arg('--suite-file');
+  const suppressMainRow = flag('--no-main-row');
   let rows = [];
   let score;
   let evidenceText;
@@ -178,7 +188,8 @@ async function main() {
   const row = {
     ...(sessionID ? { sessionID } : {}),
     taskId, score, threshold: THRESHOLD, complete, decision,
-    source: suiteFile ? 'suite-file' : 'laya-router+deterministic-evidence',
+    source: suiteFile ? (autoRate ? 'auto-rate' : 'suite-file') : 'laya-router+deterministic-evidence',
+    ...(autoRate ? { taskFingerprint: executionFingerprint, checkCount } : {}),
     ...(process.argv.includes('--skills') || process.argv.includes('--skills-expected')
       ? { skills: skillsForRow }
       : {}),

@@ -42,7 +42,7 @@ import { blockedCommandReason } from "./denylist.mjs";
 
 // ../.. consumers: evals/ and the rater script live beside the harness on a host,
 // beside harness/ here. Resolved, not imported, so both layouts work.
-const { HOME, TASK_DIR, taskFingerprint, taskPolicy } =
+const { HOME, TASK_DIR, taskFingerprint, taskPolicy, LEDGER_FILE } =
   await importLib("evals/harness-score.mjs");
 
 const run = promisify(execFile);
@@ -302,7 +302,7 @@ export async function rateTask(task, { sessionID = null, taskId = null } = {}) {
 
   try {
     return await rateLocked(task, {
-      id, sessionID, runnable, base, rejected, rejectedResults,
+      id, sessionID, runnable, base, rejected, rejectedResults, fingerprint: actual,
       cwd: task?.workdir ? path.resolve(HOME, String(task.workdir)) : HOME,
     });
   } finally {
@@ -310,7 +310,7 @@ export async function rateTask(task, { sessionID = null, taskId = null } = {}) {
   }
 }
 
-async function rateLocked(task, { id, sessionID, runnable, base, rejected, rejectedResults, cwd }) {
+async function rateLocked(task, { id, sessionID, runnable, base, rejected, rejectedResults, fingerprint, cwd }) {
   const results = [];
   for (const spec of runnable) results.push(await execute(spec, cwd, sessionID, id));
   results.push(...(rejectedResults || []));
@@ -322,7 +322,10 @@ async function rateLocked(task, { id, sessionID, runnable, base, rejected, rejec
   fs.writeFileSync(tmp, tap);
   fs.renameSync(tmp, tapPath); // atomic: a concurrent reader never sees half a TAP
 
-  const args = [RATE, "--task", id, "--suite-file", tapPath, "--json"];
+  const args = [
+    RATE, "--task", id, "--suite-file", tapPath, "--json",
+    "--auto-rate", "--task-fingerprint", fingerprint, "--check-count", String(results.length),
+  ];
   if (sessionID) args.push("--session", sessionID);
 
   const passed = results.filter((r) => r.pass).length;

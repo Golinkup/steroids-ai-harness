@@ -187,6 +187,23 @@ export function taskFingerprint(goal = '', checks = [], extra = {}) {
     .digest('hex').slice(0, 32);
 }
 
+// Only auto-rate writes this provenance. Re-read its TAP so a ledger row alone,
+// or a row whose artifact changed afterwards, cannot complete a checked task.
+function validExecutedSuite(row, fingerprint) {
+  if (row?.source !== 'auto-rate' || row.taskFingerprint !== fingerprint) return false;
+  if (!Number.isInteger(row.checkCount) || row.checkCount < 1) return false;
+  if (typeof row.suiteFile !== 'string' || typeof row.suiteSha256 !== 'string') return false;
+  try {
+    const tap = fs.readFileSync(row.suiteFile, 'utf8');
+    const actual = crypto.createHash('sha256').update(tap).digest('hex');
+    if (actual !== row.suiteSha256) return false;
+    const cases = parseTap(tap);
+    return cases.length === row.checkCount && scoreSuite(cases).minimum === Number(row.score);
+  } catch {
+    return false;
+  }
+}
+
 // Optional sessionID scopes the gate to one OpenCode tab. A task without
 // sessionID keeps the legacy global behaviour, so all existing callers work.
 // A per-tab task file (HARNESS-TASKS/<sessionID>.json) wins over the shared one,
@@ -208,8 +225,16 @@ export function activeState(sessionID = null) {
     try { process.kill(r.pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
   };
   const settled = rows.filter((r) => !liveProvisional(r));
+  // Generic --suite-file rows are useful for eval reports, but they are not
+  // execution evidence for a checked task. Only the auto-rater's provenance and
+  // the current goal/checks/workdir/policy fingerprint may satisfy this path.
+  const fingerprint = checked
+    ? taskFingerprint(task.goal, task.checks, { workdir: task.workdir, ...taskPolicy(task) })
+    : null;
   const latest = checked
-    ? (rows.filter((r) => r.source === 'suite-file').pop() ?? null)
+    ? (rows.filter((r) => r.source === 'auto-rate'
+      && r.taskFingerprint === fingerprint
+      && Number.isInteger(r.checkCount) && r.checkCount > 0).pop() ?? null)
     : (settled[settled.length - 1] ?? latestFor(task.id, LEDGER_FILE, task.sessionID || null));
   const score = latest?.score ?? 0;
   return { active: true, task, score, threshold: task.threshold ?? THRESHOLD, below: score < (task.threshold ?? THRESHOLD), latest };
@@ -236,9 +261,27 @@ export function parseProof(text = '') {
     if (ok || bad) { passed = ok; failed = bad; }
   }
   if (passed === null) {
-    const tests = /\btests="(\d+)"/.exec(s);
-    const fails = /\bfailures="(\d+)"/.exec(s) || /\berrors="(\d+)"/.exec(s);
-    if (tests) { passed = Number(tests[1]); failed = fails ? Number(fails[1]) : 0; }
+    const suites = [...s.matchAll(/<testsuite\b[^>]*>/gi)];
+    if (suites.length) {
+      let tests = 0;
+      let unsuccessful = 0;
+      let skipped = 0;
+      for (const [tag] of suites) {
+        // JUnit attributes are usually double-quoted, but some tools emit
+        // single quotes; accept both so a valid log is not read as empty.
+        const attr = (name) => Number(new RegExp(`\\b${name}=["'](\\d+)["']`, 'i').exec(tag)?.[1] || 0);
+        tests += attr('tests');
+        unsuccessful += attr('failures') + attr('errors');
+        // `skipped` and `disabled` name the same thing across JUnit flavours;
+        // take the larger rather than the sum, so a suite that reports both is
+        // not double-subtracted (which could report passing tests as failures).
+        skipped += Math.max(attr('skipped'), attr('disabled'));
+      }
+      passed = Math.max(0, tests - unsuccessful - skipped);
+      failed = unsuccessful;
+      const total = tests;
+      return { passed, failed, total };
+    }
   }
   if (passed === null) {
     const p = /\b(\d+)\s+passing\b/.exec(s);

@@ -5,6 +5,7 @@ harness/vision-cache/
 *.log
 *.log.*
 skill-trace.jsonl
+state/
 
 # deps
 node_modules/

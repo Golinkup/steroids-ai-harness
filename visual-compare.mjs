@@ -13,7 +13,7 @@ import { NODE } from './node-bin.mjs';
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HOME = process.env.HOME;
 const SHOT_DIR = path.join(HOME || "", "HARNESS-SHOTS");
@@ -122,7 +122,7 @@ print(round(100.0 * (1.0 - mean / 255.0)))
 `;
 
 /** Pixel similarity, or null when Pillow cannot decode the pair. */
-function scoreImages(target, build) {
+export function scoreImages(target, build) {
   const r = spawnSync("python3", ["-c", SCORE_PY, target.path, build.path], {
     encoding: "utf8", timeout: 60000,
   });
@@ -203,8 +203,11 @@ function main() {
   })}\n`);
 }
 
-try {
-  main();
-} catch (e) {
-  fail(e?.message ?? String(e));
+const isCLI = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isCLI) {
+  try {
+    main();
+  } catch (e) {
+    fail(e?.message ?? String(e));
+  }
 }
