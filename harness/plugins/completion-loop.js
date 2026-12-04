@@ -1,0 +1,392 @@
+// completion-loop.js — no model may claim done while a task is rated < 90/100.
+//
+// Laya is the rater/decision maker (see ~/laya-rate.mjs). This plugin enforces
+// the gate: it injects it into every model call and starts a new turn when the
+// session finishes a step with the active task still below threshold.
+// Model-agnostic: it hooks OpenCode, not a specific model.
+
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createQueueOnce } from '/home/TWIG/harness/queue-once.mjs';
+import { activeState, writeTask } from '/home/TWIG/evals/harness-score.mjs';
+import { rateTask } from '/home/TWIG/.freebuff/harness/auto-rate.mjs';
+
+const COOLDOWN_MS = 8000;
+const MAX_REPROMPTS = 3;
+const PENDING_TTL_MS = 60000;
+// ctx.session.wait() stops resolving after an OpenCode reload in this build.
+// A timer keeps the loop alive; lastActiveAt stops it nagging a busy tab.
+const POLL_MS = Number(process.env.HARNESS_POLL_MS || 60000);
+const IDLE_MS = Number(process.env.HARNESS_IDLE_MS || 25000);
+// Settle -> rate -> nudge. The harness runs the task's checks itself once the
+// session goes quiet, so a nudge is never based on a score the model supplied.
+const SETTLE_MS = Number(process.env.HARNESS_SETTLE_MS || 5000);
+const MAX_ROUNDS = Number(process.env.HARNESS_MAX_ROUNDS || 8);
+const PLATEAU = Number(process.env.HARNESS_PLATEAU || 3);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const LOG = '/home/TWIG/.opencode-observability.jsonl';
+
+const log = (row) => { try { fs.appendFileSync(LOG, `${JSON.stringify({ ts: new Date().toISOString(), ...row })}\n`); } catch { /* never block */ } };
+const drained = new Map();
+let activeQueue = null;
+function drainQueue(sessionID, score) {
+  const key = `${sessionID}:${score}`;
+  if (drained.get(sessionID) === key) return;
+  drained.set(sessionID, key);
+  try {
+    const out = execFileSync('opencode', ['api', 'GET', `/api/session/${sessionID}/inbox`], { encoding: 'utf8', timeout: 5000 });
+    const data = JSON.parse(out).data || [];
+    for (const msg of data) {
+      if (msg.delivery === 'queue' && String(msg.payload?.text || '').startsWith('CONTINUATION')) {
+        execFileSync('opencode', ['api', 'DELETE', `/api/session/${sessionID}/inbox/${msg.id}`], { stdio: 'ignore', timeout: 5000 });
+      }
+    }
+    log({ kind: 'loop-queue-drained', sessionID, score });
+  } catch { /* best effort */ }
+}
+
+// A task can be scoped to one OpenCode session. Without sessionID the gate
+// stays global (legacy behaviour). This lets five tabs run independent loops.
+function scopedState(sessionID) {
+  // activeState(sessionID) prefers a per-session task file over the global one.
+  const s = activeState(sessionID);
+  if (!s.active || !s.task?.sessionID) return s;
+  return (sessionID && s.task.sessionID === sessionID) ? s : { active: false };
+}
+
+// Keep in sync with .freebuff/harness/gate-cache.mjs GATE_TTL_MS.
+const GATE_TTL_MS = 15 * 60 * 1000;
+
+function vmGateLine() {
+  try {
+    const s = JSON.parse(fs.readFileSync('/home/TWIG/vm-loop-status.json', 'utf8'));
+    if (!s.ok) return `VM GATE (${s.vm}): refresh failed — run node ~/vm-gate-status.mjs`;
+    const written = Date.parse(s.ts ?? '');
+    const ageMs = Number.isFinite(written) ? Math.max(0, Date.now() - written) : Infinity;
+    const ageMin = Math.round(ageMs / 60000);
+    // A stale cache is not a passing gate: say so instead of printing the score.
+    if (ageMs > GATE_TTL_MS) {
+      return `VM GATE (${s.vm}): STALE ${ageMin}m old — cached ${s.score}/${s.threshold} is NOT trusted; run node ~/vm-gate-status.mjs`;
+    }
+    return `VM GATE (${s.vm}): ${s.status} score=${s.score}/${s.threshold} complete=${s.complete} next=${s.nextAction} (cached ${ageMin}m ago)`;
+  } catch { return 'VM GATE: no status cache — run node ~/vm-gate-status.mjs'; }
+}
+log({ kind: 'plugin-loaded', id: 'completion-loop', version: 'queue-once-1' });
+
+export function gateText(s, failures = [], waitingOnHuman = []) {
+  const d = s.latest?.decision || 'fix failing checks and rerun';
+  const wantsShot = /screenshot/i.test(d);
+  const checked = Array.isArray(s.task?.checks) && s.task.checks.length > 0;
+  const next = checked
+    ? 'The harness rates this task itself when you stop; run the failing checks and fix them; do not run laya-rate.'
+    : wantsShot
+      ? 'Capture REAL screenshot evidence now: node ~/harness-shot.mjs screen <label> (or: node ~/harness-shot.mjs url <url> <label>). Then rate with: node ~/laya-rate.mjs --task <id> --require-screenshot --screenshot <path> --passed <n> --total <n>.'
+      : 'Keep working: run the checks, fix what failed, and rerun laya-rate.mjs with the new evidence.';
+  return [
+    `COMPLETION LOOP ACTIVE — ${s.task.id} is rated ${s.score}/100; the gate is ${s.threshold}/100.`,
+    'NOT DONE. Do not claim completion, do not summarize as finished, do not stop.',
+    `Laya's next action: ${d}.`,
+    next,
+    'Screenshots are required whenever Laya asks for them or the task needs visual verification; do not claim visual work is done without one.',
+    'Only when the ledger shows >= 90 for this task may you report it complete.',
+    ...(failures.length
+      ? [`The harness ran the task's checks and these failed: ${failures.slice(0, 8).join('; ')}.`]
+      : []),
+    ...(waitingOnHuman.length
+      ? [`Waiting on a human (prose checks, not counted either way): ${waitingOnHuman.slice(0, 5).join('; ')}. A human must rewrite them as 'cmd: <shell>' or mark the task done by hand.`]
+      : []),
+    ...(s.autoRate?.rejected?.length
+      ? [`Rejected checks (counted as failures, never executed): ${s.autoRate.rejected.map((r) => `${r.name} (${r.why})`).slice(0, 5).join('; ')}.`]
+      : []),
+    ...(Array.isArray(s.task?.memory) && s.task.memory.length
+      ? [`Prior attempts already missed (do not repeat): ${s.task.memory.join('; ')}.`]
+      : []),
+  ].join(' ');
+}
+
+// Round bookkeeping: stop the loop when it is not converging instead of
+// nudging forever or silently giving up.
+const rounds = new Map();
+const ratingNow = new Set();
+const lastRatedAt = new Map();
+const MIN_RERATE_MS = Number(process.env.HARNESS_MIN_RERATE_MS || 5 * 60 * 1000);
+
+// The suite minimum is all-or-nothing: a task with 6 checks scores 0 whether 0
+// or 5 pass. Stopping on an unchanged score therefore killed an agent that was
+// fixing one check per round. Progress is now "the failing set shrank", and the
+// loop only gives up when the SAME set fails with the SAME output for PLATEAU
+// rounds (or the round cap is hit).
+export function noteRound(sessionID, taskId, score, detail = {}) {
+  const st = rounds.get(sessionID) || { taskId, count: 0, scores: [], same: 0, lastKey: null };
+  st.taskId = taskId || st.taskId;
+  st.count += 1;
+  st.scores.push(score);
+  const failed = Array.isArray(detail.failures) ? detail.failures.length : null;
+  // A rater error has no failing set, but it must still be stoppable: key it
+  // by the reason so an identical error cannot loop forever.
+  const key = detail.failureKey ?? (detail.error ? `error:${detail.reason || ''}` : null);
+  const shrank = failed !== null && st.failed !== null && st.failed !== undefined && failed < st.failed;
+  st.same = shrank ? 1 : (key && key === st.lastKey ? (st.same || 1) + 1 : 1);
+  st.lastKey = key;
+  st.failed = failed;
+  st.passed = Number.isFinite(detail.passed) ? detail.passed : st.passed;
+  st.total = Number.isFinite(detail.total) ? detail.total : st.total;
+  rounds.set(sessionID, st);
+  return st;
+}
+
+export function stuckReason(st) {
+  if (st.same >= PLATEAU) {
+    return `the same ${st.failed ?? 0} check(s) failed with the same output for ${st.same} rounds`;
+  }
+  if (st.count >= MAX_ROUNDS) {
+    return `round cap ${MAX_ROUNDS} reached${st.total ? ` (last ${st.passed ?? 0}/${st.total} checks passing)` : ''}`;
+  }
+  return null;
+}
+
+// A prose check cannot be executed, so the loop cannot converge on it. Tell
+// the human once per task and stay quiet; the gate text still shows on every
+// model call. This is why prose checks no longer zero the suite minimum.
+const humanWaits = new Set();
+function notifyHumanWait(sessionID, cur) {
+  const taskId = cur.task?.id || sessionID;
+  const key = `${sessionID}:${taskId}:${(cur.autoRate?.waitingOnHuman || []).join(',')}`;
+  if (humanWaits.has(key)) return;
+  humanWaits.add(key);
+  const names = cur.autoRate?.waitingOnHuman || [];
+  log({ kind: 'loop-waiting-human', sessionID, taskId, waitingOnHuman: names }
+  );
+  try {
+    execFileSync('/home/TWIG/.local/bin/sim', ['note',
+      `waiting on a human: ${taskId} has prose checks that cannot be executed: ${names.join('; ')}`],
+      { timeout: 5000, stdio: 'ignore' });
+  } catch { /* optional */ }
+}
+
+// Machine checks passed but prose steps are unacknowledged. Keep the score,
+// say it once, and do not drain: the queue item and the gate both stay open
+// until a human runs `freebuff-queue.mjs ack <id>`.
+const pendingNotified = new Set();
+function notifyPendingHuman(sessionID, cur) {
+  const taskId = cur.task?.id || sessionID;
+  const names = cur.pendingHuman || cur.task?.pendingHuman || [];
+  const key = `${sessionID}:${taskId}:${names.join(',')}`;
+  if (pendingNotified.has(key)) return;
+  pendingNotified.add(key);
+  log({ kind: 'loop-pending-human', sessionID, taskId, score: cur.score, pendingHuman: names });
+  try {
+    execFileSync('/home/TWIG/.local/bin/sim', ['note',
+      `pending human: ${taskId} scored ${cur.score}/100 but ${names.length} prose check(s) are unacknowledged: ${names.join('; ')}`],
+      { timeout: 5000, stdio: 'ignore' });
+  } catch { /* optional */ }
+}
+
+function recordStuck(sessionID, st, why) {
+  const note = `harness loop stopped on ${st.taskId || sessionID} at ${st.scores[st.scores.length - 1]}/100 — ${why}`;
+  log({ kind: 'loop-stuck', sessionID, taskId: st.taskId || null, why, rounds: st.count, scores: st.scores.slice(-MAX_ROUNDS) });
+  // Teach the next run, not just the log. Best effort: sim may be absent.
+  try { execFileSync('/home/TWIG/.local/bin/sim', ['note', note], { timeout: 5000, stdio: 'ignore' }); } catch { /* optional */ }
+}
+
+// Wait out the settle window, run the task's checks, and let laya-rate write the
+// new row. Returns the fresh state plus whatever the rater produced.
+export async function settleAndRate(sessionID, { since = 0 } = {}) {
+  const before = scopedState(sessionID);
+  if (!before.active) return before;
+  // Per-session in-flight guard: the idle timer and the session watcher both
+  // call this, and a second run would execute side-effecting checks twice.
+  if (ratingNow.has(sessionID)) return { ...before, inFlight: true };
+  // A passing ledger row only stops the loop if it was written during this
+  // turn. An old 100 is not evidence for new work.
+  const rowTs = Date.parse(before.latest?.ts || '');
+  const rowFresh = Number.isFinite(rowTs) && rowTs >= since;
+  // A checked task is always rated from its own checks at settle. Taking the
+  // early return would let a hand-made 100 row skip them entirely.
+  const hasChecks = Array.isArray(before.task?.checks) && before.task.checks.length > 0;
+  if (!hasChecks && !before.below && rowFresh) return { ...before, pendingHuman: before.task?.pendingHuman || [] };
+  ratingNow.add(sessionID);
+  try {
+    await sleep(Number(process.env.HARNESS_SETTLE_MS || SETTLE_MS));
+    const after = scopedState(sessionID);
+    if (!after.active) return after;
+    const r = await rateTask(after.task, { sessionID, taskId: after.task.id });
+    if (r.rated) lastRatedAt.set(sessionID, Date.now());
+    log({
+      kind: 'loop-autorate', sessionID, taskId: after.task.id,
+      rated: r.rated === true, error: r.error === true, score: r.score ?? null,
+      passed: r.passed ?? null, total: r.total ?? null,
+      failures: (r.failures || []).length, waitingOnHuman: (r.waitingOnHuman || []).length,
+      reason: r.reason || null,
+    });
+    // Persist the pending-human verdict on the task so it survives the next
+    // settle (which would otherwise see a passing row and drain the queue).
+    // Re-read immediately before writing: `after.task` was loaded before the
+    // (possibly minutes-long) rating, and a human ack written meanwhile must
+    // not be clobbered by a stale copy.
+    if (r.rated) {
+      try {
+        const freshTask = scopedState(sessionID)?.task || after.task;
+        const have = Array.isArray(freshTask.pendingHuman) ? freshTask.pendingHuman : [];
+        let want = [...(r.pendingHuman || [])];
+        // A human ack during the rating wins: keep prose acknowledged and
+        // never re-open it just because the rater saw prose earlier.
+        if (freshTask.proseAcknowledged === true) want = [];
+        if (want.length && want.join('|') !== have.join('|')) writeTask({ ...freshTask, pendingHuman: want }, freshTask.taskFile);
+        else if (!want.length && have.length) writeTask({ ...freshTask, pendingHuman: undefined }, freshTask.taskFile);
+      } catch { /* task file best effort */ }
+    }
+    const fresh = scopedState(sessionID);
+    if (!r.rated && r.error && !r.unchecked) {
+      // Fail closed (Claude review item 4): a rating that could not be
+      // recomputed is never a pass, even if the last row in the ledger is 100.
+      const ts = Date.parse(fresh.latest?.ts || '');
+      const newer = Number.isFinite(ts) && ts >= since;
+      if (!newer) return { ...fresh, below: true, staleRating: true, autoRate: r };
+    }
+    return { ...fresh, pendingHuman: r.pendingHuman || [], autoRate: r };
+  } catch (err) {
+    log({ kind: 'loop-autorate-error', sessionID, message: String(err?.message ?? err).slice(0, 200) });
+    return before;
+  } finally {
+    ratingNow.delete(sessionID);
+  }
+}
+
+export default {
+  id: 'completion-loop',
+  async setup(ctx) {
+    const watchers = new Map();
+    const lastActiveAt = new Map();
+    let closed = false;
+
+    const queue = activeQueue = createQueueOnce({
+      ctx,
+      log,
+      cooldownMs: COOLDOWN_MS,
+      maxReprompts: MAX_REPROMPTS,
+      pendingTtlMs: PENDING_TTL_MS,
+    });
+    const kick = (sessionID, cur, failures = [], waitingOnHuman = []) =>
+      queue.kick(sessionID, cur, `CONTINUATION (Laya gate ${cur.score}/${cur.threshold}): ${gateText(cur, failures, waitingOnHuman)}`);
+
+    await ctx.session.hook('context', (event) => {
+      event.system.push({ type: 'text', text: vmGateLine() });
+      const s = scopedState(event.sessionID);
+      if (s.active && !s.below && event.sessionID) {
+        drainQueue(event.sessionID, s.score);
+        queue.drain(event.sessionID);
+      }
+      if (!s.active || !s.below) return;
+      const sessionID = event.sessionID;
+      if (!sessionID) return;
+      lastActiveAt.set(sessionID, Date.now());
+
+      // A CLI harness process has no tab to prompt. Starting the watcher there
+      // spins on ctx.session.wait() (it resolves immediately) and queues
+      // CONTINUATIONs nobody consumes — the flood. Gate text still prints.
+      const live = ctx.session.live !== false;
+      if (!live) { event.system.push({ type: 'text', text: gateText(s) }); return; }
+
+      // One waiter per session, started the first time the gate is injected.
+      if (!watchers.has(sessionID)) {
+        watchers.set(sessionID, true);
+        void (async () => {
+          let failures = 0;
+          let lastTurnAt = 0;
+          while (!closed) {
+            // One hard floor for the whole loop. Several `continue` paths
+            // (pending human, unchecked, stuck) skip the bottom-of-loop sleep;
+            // with a wait() that resolves instantly that is the flood bug again.
+            const gap = 500 - (Date.now() - lastTurnAt);
+            if (gap > 0) await sleep(gap);
+            lastTurnAt = Date.now();
+            try {
+              await ctx.session.wait({ sessionID });
+              failures = 0;
+              // Settle, then rate with the harness's own checks before nudging.
+              const cur = await settleAndRate(sessionID, { since: lastActiveAt.get(sessionID) || 0 });
+              // Another settle already owns this session: do not double-run.
+              if (cur.inFlight) { await new Promise((r) => setTimeout(r, 500)); continue; }
+              if (!cur.active) { queue.drain(sessionID); rounds.delete(sessionID); continue; }
+              // Passed the checks, waiting on a human: keep the item and gate open.
+              if (cur.pendingHuman?.length || cur.task?.pendingHuman?.length) {
+                notifyPendingHuman(sessionID, cur);
+                continue;
+              }
+              if (!cur.below) {
+                queue.drain(sessionID);
+                rounds.delete(sessionID);
+                continue;
+              }
+              // A task with no checks is rated elsewhere (autoloop); keep the
+              // old nudge behaviour and do not count it as a failed round.
+              if (cur.autoRate?.unchecked) { kick(sessionID, cur); continue; }
+              // Prose checks are neither pass nor fail: a human has to act, so
+              // say it once and stop nudging instead of burning the round cap.
+              if (cur.autoRate?.waitingOnHuman?.length && !cur.autoRate?.rated) {
+                notifyHumanWait(sessionID, cur);
+                continue;
+              }
+              const st = noteRound(sessionID, cur.task?.id, cur.score, cur.autoRate || {});
+              const why = stuckReason(st);
+              if (why) {
+                recordStuck(sessionID, st, why);
+                queue.drain(sessionID);
+                continue;
+              }
+              kick(sessionID, cur, cur.autoRate?.failures || [], cur.autoRate?.waitingOnHuman || []);
+              // Never spin if wait() resolves without a real completion.
+              await new Promise((r) => setTimeout(r, 500));
+            } catch {
+              // A rejected wait can resolve immediately; sleep so the watcher
+              // cannot busy-spin until the plugin is unloaded.
+              failures += 1;
+              if (failures >= 5) break;
+              await new Promise((r) => setTimeout(r, 1000));
+            }
+          }
+        })();
+      }
+      event.system.push({ type: 'text', text: gateText(s) });
+    });
+
+    // Timer fallback: works even when ctx.session.wait() stops resolving after
+    // an OpenCode reload. Only nudge a tab that has been quiet for IDLE_MS.
+    const timer = setInterval(() => { void tickIdle(); }, POLL_MS);
+
+    async function tickIdle() {
+      if (closed || ctx.session.live === false) return;
+      let tasks;
+      try { tasks = fs.readdirSync('/home/TWIG/HARNESS-TASKS').filter((f) => f.endsWith('.json')); }
+      catch { return; }
+      for (const file of tasks) {
+        const sessionID = file.replace(/\.json$/, '');
+        const cur = scopedState(sessionID);
+        if (!cur.active || !cur.below) continue;
+        if (Date.now() - (lastActiveAt.get(sessionID) || 0) < IDLE_MS) continue;
+        // First pass has no context event; start the clock, then act next tick.
+        if (!lastActiveAt.has(sessionID)) { lastActiveAt.set(sessionID, Date.now()); continue; }
+        // Do not re-rate an idle tab every poll: one rating per 5 minutes is
+        // enough for a session that has not moved.
+        if (Date.now() - (lastRatedAt.get(sessionID) || 0) < MIN_RERATE_MS) { kick(sessionID, cur); continue; }
+        // Same settle -> rate -> nudge path as the watcher, so an idle tab is
+        // rated by the harness too.
+        const rated = await settleAndRate(sessionID, { since: lastActiveAt.get(sessionID) || 0 });
+        if (rated.inFlight) continue;
+        if (!rated.active) { queue.drain(sessionID); rounds.delete(sessionID); continue; }
+        if (rated.pendingHuman?.length || rated.task?.pendingHuman?.length) { notifyPendingHuman(sessionID, rated); continue; }
+        if (!rated.below) { queue.drain(sessionID); rounds.delete(sessionID); continue; }
+        if (rated.autoRate?.unchecked) { kick(sessionID, rated); continue; }
+        if (rated.autoRate?.waitingOnHuman?.length && !rated.autoRate?.rated) { notifyHumanWait(sessionID, rated); continue; }
+        const st = noteRound(sessionID, rated.task?.id, rated.score, rated.autoRate || {});
+        const why = stuckReason(st);
+        if (why) { recordStuck(sessionID, st, why); queue.drain(sessionID); continue; }
+        kick(sessionID, rated, rated.autoRate?.failures || [], rated.autoRate?.waitingOnHuman || []);
+      }
+    }
+    timer.unref?.();
+
+    return () => { closed = true; clearInterval(timer); };
+  },
+};

@@ -1,0 +1,20 @@
+# runtime state (generated on the host, never committed)
+harness/state/
+harness/hook-debug/
+harness/vision-cache/
+*.log
+*.log.*
+skill-trace.jsonl
+
+# deps
+node_modules/
+
+# local / editor
+.DS_Store
+*.local
+.env
+.env.*
+
+# evidence scratch
+shots/
+screenshots/
