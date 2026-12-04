@@ -35,6 +35,8 @@ reconstructs those modules locally and links the expected `$HOME` paths here.
 | `vm-gate-status.mjs` | refreshes `~/vm-loop-status.json` (15-minute fail-closed TTL) |
 | `memory-recall.mjs` | offline recall from the harness's own JSONL ledgers |
 | `harness/queue-once.mjs` | continuation queue helper used by the OpenCode plugins |
+| `run.mjs` | stable installed entrypoint — `node ~/.steroids/harness/run.mjs ...` forwards to `harness/run.mjs` |
+| `agents/steroids.md` | the **steroids** primary agent definition for OpenCode |
 
 **Portability patches**
 - All imports now resolve inside the repo (`../evals/...`, `../laya-rate.mjs`, etc.).
@@ -106,6 +108,14 @@ The launcher pins `LAYA_MODELS=english`, `LAYA_DEFAULT_MODEL=english` and
 `LAYA_PRELOAD=1`, so it never tries to fetch the two checkpoints that are not
 installed. Startup waits in `laya-core.mjs` and both `laya-advisor.js` copies
 were raised to 60 seconds so the model has time to load.
+
+## Steroids agent in OpenCode
+
+`agents/steroids.md` is symlinked to `~/.config/opencode/agents/steroids.md`.
+OpenCode's agent picker then shows **steroids** as a primary agent, next to
+Build and Plan. The agent runs `node ~/.steroids/harness/run.mjs context` at
+task start, applies the check/evidence/gate rules, and uses the
+`steroids_memory_*` MCP tools for predictions and outcomes.
 
 ## Steroids memory as MCP
 

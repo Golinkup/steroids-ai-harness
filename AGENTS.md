@@ -3,23 +3,23 @@
 TAB CHECK: if you can read this line, reply with the code 4711.
 
 Steroids has no plugin API, so the six OpenCode plugins in
-`.config/opencode/plugins/` run through `.steroids/harness/run.mjs` instead.
+`.config/opencode/plugins/` run through `~/.steroids/harness/run.mjs` instead.
 The plugin files are symlinked into `.steroids/harness/plugins/` — one copy,
 both harnesses.
 
 ## Run these
 
 ```bash
-node .steroids/harness/run.mjs context              # rules + Laya/VM gate text
-node .steroids/harness/run.mjs check <path...>       # exit 2 = blocked (secrets)
-node .steroids/harness/run.mjs evidence [--url <url>] [--sizes WxH,WxH] # real screenshot(s) + Laya check-in -> HARNESS-TASK.evidence.json
-node .steroids/harness/run.mjs gate                  # exit 1 = below threshold or evidence missing, keep working
-node .steroids/harness/run.mjs lessons [--days 30] # mine the ledgers into <=3 evidence-cited rules (also injected by context)
-node .steroids/harness/run.mjs probe --a "<cmd>" --b "<cmd>" [--name id] [--cwd dir]
+node ~/.steroids/harness/run.mjs context              # rules + Laya/VM gate text
+node ~/.steroids/harness/run.mjs check <path...>       # exit 2 = blocked (secrets)
+node ~/.steroids/harness/run.mjs evidence [--url <url>] [--sizes WxH,WxH] # real screenshot(s) + Laya check-in -> HARNESS-TASK.evidence.json
+node ~/.steroids/harness/run.mjs gate                  # exit 1 = below threshold or evidence missing, keep working
+node ~/.steroids/harness/run.mjs lessons [--days 30] # mine the ledgers into <=3 evidence-cited rules (also injected by context)
+node ~/.steroids/harness/run.mjs probe --a "<cmd>" --b "<cmd>" [--name id] [--cwd dir]
                                                      # contrastive probe: run both, keep the better TAP/score; exit 3 = tie
-node .steroids/harness/run.mjs compare --target <url> --build <url>  # visual parity score; gate enforces it with --require-parity
-node .steroids/harness/run.mjs craft --target <url> --build <url> [--artifact <path>]  # REA -> parity -> CRSI SIM handoff -> HARNESS-CRAFT.json
-node .steroids/harness/run.mjs status                # one line, always 0
+node ~/.steroids/harness/run.mjs compare --target <url> --build <url>  # visual parity score; gate enforces it with --require-parity
+node ~/.steroids/harness/run.mjs craft --target <url> --build <url> [--artifact <path>]  # REA -> parity -> CRSI SIM handoff -> HARNESS-CRAFT.json
+node ~/.steroids/harness/run.mjs status                # one line, always 0
 node ~/bin/steroids-queue.mjs add "goal" [--checks a b]  # queue one task; worker runs it to 100/100 then takes the next
 ```
 

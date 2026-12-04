@@ -35,6 +35,10 @@ sim report                 # open problems, stale attempts, pending notes
 node harness/run.mjs status  # current gate + SIM line
 ```
 
+The install also adds a **`steroids` primary agent** to OpenCode's agent picker,
+next to Build and Plan. It runs the harness at task start and uses the memory
+tools below.
+
 The harness also exposes its memory as an **MCP server** named `steroids`, so
 the harness and its memory are visible inside OpenCode alongside other MCP
 servers (`opencode mcp list`). Tools: `steroids_memory_report`,
