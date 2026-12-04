@@ -226,18 +226,27 @@ dependencies and works with the English checkpoint alone. The full option list
 (label, role, current value) goes into the choices, not into the state — that is
 the input format that makes a decision head work.
 
-To let the harness execute too, attach a W3C WebDriver session (Safari is
-already enabled on this machine via `safaridriver`) and add `--execute`:
+To let the harness execute too, attach a W3C WebDriver session and add
+`--execute`. This needs a running WebDriver endpoint (`safaridriver` listening
+on `127.0.0.1:4444`, or any W3C endpoint via `WEBDRIVER_URL`); the command
+reuses a persistent session from `~/.steroids/browser-session.json`, so once a
+session is up an agent runs one command with no manual WebDriver setup:
 
 ```bash
 node harness/run.mjs browser --execute --goal 'click the Search button' \
-  --session <webdriver-session-id> --url http://127.0.0.1:8899/page --steps 1
+  --url http://127.0.0.1:8899/page --steps 1   # add --session <id> to pin one
 ```
 
 The executor uses Node `fetch` only (no Python/Playwright dependency): it reads
 the page's element table, asks Laya for one action, then clicks or types it and
-repeats until DONE or `--steps`. Verified end-to-end: Laya picked "Search"
-(confidence 0.83) and the click changed the page title in ~0.7 s.
+repeats until DONE or `--steps`, poll-waiting for SPA hydration and re-reading
+once on a DOM-race before each click.
+
+Verified against the live Laya server: the **decision head** is end-to-end — a
+synthetic element table returned `{action:"click", element:1 "Search flights",
+confidence:0.44, model:"laya-rl-agent"}` in a single forward pass. The physical
+`--execute` click additionally needs a live WebDriver session, which is not
+running by default, so it is not exercised here.
 
 ## How the gate works
 
