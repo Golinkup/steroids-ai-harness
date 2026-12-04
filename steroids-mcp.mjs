@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// sim-mcp.mjs — expose SIM memory (CRSI ledger) as an MCP server.
+// steroids-mcp.mjs — expose SIM memory (CRSI ledger) as an MCP server.
 //
 // SIM normally lives in the shell (`sim report`, `sim note`, ...). This small
 // stdio server lets OpenCode see and use the same memory as tools, alongside
@@ -14,22 +14,22 @@ const SIM = fileURLToPath(new URL('./sim-ledger.mjs', import.meta.url));
 
 const tools = [
   {
-    name: 'sim_report',
+    name: 'steroids_memory_report',
     description: 'SIM memory status: open problems, stale attempts, pending notes.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
-    name: 'sim_list',
+    name: 'steroids_memory_list',
     description: 'List SIM problems with attempt counts.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
-    name: 'sim_inbox',
+    name: 'steroids_memory_inbox',
     description: 'List pending SIM notes not yet promoted to problems.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
-    name: 'sim_note',
+    name: 'steroids_memory_note',
     description: 'Write a note into the SIM inbox.',
     inputSchema: {
       type: 'object',
@@ -38,7 +38,7 @@ const tools = [
     },
   },
   {
-    name: 'sim_propose',
+    name: 'steroids_memory_propose',
     description: 'Commit a prediction BEFORE its outcome (the CRSI step that makes SIM memory).',
     inputSchema: {
       type: 'object',
@@ -55,7 +55,7 @@ const tools = [
     },
   },
   {
-    name: 'sim_record',
+    name: 'steroids_memory_record',
     description: 'Record the observed outcome of a proposed attempt.',
     inputSchema: {
       type: 'object',
@@ -70,7 +70,7 @@ const tools = [
     },
   },
   {
-    name: 'sim_audit',
+    name: 'steroids_memory_audit',
     description: 'Full SIM audit: problems, predictions and observations.',
     inputSchema: { type: 'object', properties: {} },
   },
@@ -85,12 +85,12 @@ function runSim(args) {
 function callTool(name, a = {}) {
   const args = [];
   switch (name) {
-    case 'sim_report': args.push('report'); break;
-    case 'sim_list': args.push('list'); break;
-    case 'sim_inbox': args.push('inbox'); break;
-    case 'sim_audit': args.push('audit'); break;
-    case 'sim_note': args.push('note', String(a.text ?? '')); break;
-    case 'sim_propose':
+    case 'steroids_memory_report': args.push('report'); break;
+    case 'steroids_memory_list': args.push('list'); break;
+    case 'steroids_memory_inbox': args.push('inbox'); break;
+    case 'steroids_memory_audit': args.push('audit'); break;
+    case 'steroids_memory_note': args.push('note', String(a.text ?? '')); break;
+    case 'steroids_memory_propose':
       args.push('propose', '--problem', String(a.problem ?? ''),
         '--what', String(a.what ?? ''), '--predict', String(a.predict ?? ''));
       for (const [flag, value] of [
@@ -98,7 +98,7 @@ function callTool(name, a = {}) {
         ['--file', a.file], ['--evidence', a.evidence],
       ]) if (value !== undefined && value !== '') args.push(flag, String(value));
       break;
-    case 'sim_record':
+    case 'steroids_memory_record':
       args.push('record', String(a.attempt ?? ''));
       if (a.fixed) args.push('--fixed', String(a.fixed));
       if (a.missed) args.push('--missed', String(a.missed));
@@ -125,7 +125,7 @@ rl.on('line', (line) => {
       result: {
         protocolVersion: params.protocolVersion || '2025-06-18',
         capabilities: { tools: {} },
-        serverInfo: { name: 'steroids-sim', version: '0.0.1' },
+        serverInfo: { name: 'steroids-ai-harness', version: '0.0.1' },
       },
     });
     return;
