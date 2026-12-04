@@ -1,5 +1,7 @@
 # Steroids AI Harness
 
+**Version: v0.0.1**
+
 The agent harness that drives the Steroids builds. It is a **deterministic completion
 gate plus a 0‑token router**:
 
@@ -10,6 +12,21 @@ gate plus a 0‑token router**:
   *whether*, Laya decides *how*.
 
 No human approval gate, no LLM judge, no network calls for routing.
+
+## Positioning
+
+This is the v0.0.1 line of the harness. Its rivals include **Google's Harness2** and
+other agent harnesses. Where those run a task and forget it, this one **makes
+memory**: every prediction is written before its outcome, keyed by problem, into
+the **SIM ledger** (`sim-ledger.mjs`, CRSI — arXiv:2611.18856). SIM is the record
+the harness reasons over — decisions, evidence, lessons and retries all land
+there, so the next run starts from what the last one learned. No retraining, no
+external memory service.
+
+```bash
+sim report                 # open problems, stale attempts, pending notes
+node harness/run.mjs status  # current gate + SIM line
+```
 
 ## Layout
 
