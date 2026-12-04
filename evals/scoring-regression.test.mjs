@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseProof, proofOf } from './harness-score.mjs';
+import { parseProof, proofOf, taskFingerprint } from './harness-score.mjs';
 import { readGateCache, describeGate, localGateOpen } from '../harness/gate-cache.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -119,4 +119,34 @@ test('localGateOpen opens only for a green approved task and fails closed', () =
   assert.equal(localGateOpen({ ...green, evidence: { ok: false, reason: 'gone' } }).reason, 'evidence gone');
   assert.equal(localGateOpen({ ...green, parity: { ok: true } }).open, true); // declared-but-passing stays open
   assert.equal(localGateOpen({ task: { active: false } }).reason, 'no active task');
+});
+
+test('taskFingerprint is deterministic and object-check key-order independent', () => {
+  assert.equal(
+    taskFingerprint('ship it', ['cmd: node --test x.test.mjs'], { workdir: '/repo' }),
+    taskFingerprint('ship it', ['cmd: node --test x.test.mjs'], { workdir: '/repo' }),
+  );
+  // A check written with keys reordered is the same check, so it must hash the
+  // same — otherwise a cosmetic reorder looks like a post-approval edit.
+  const fp1 = taskFingerprint('g', [{ cmd: 'node x', name: 'n', timeoutMs: 5 }], '/repo');
+  const fp2 = taskFingerprint('g', [{ name: 'n', timeoutMs: 5, cmd: 'node x' }], '/repo');
+  assert.equal(fp1, fp2);
+  // The string shorthand and { workdir } form produce the same fingerprint.
+  assert.equal(taskFingerprint('g', ['cmd: npm test'], '/a'), taskFingerprint('g', ['cmd: npm test'], { workdir: '/a' }));
+});
+
+test('taskFingerprint makes workdir + policy + checks part of the approval identity', () => {
+  const base = ['cmd: npm test'];
+  // workdir decides which `npm test` resolves; it MUST change the identity so a
+  // pinned task cannot silently re-point its run dir (the queue-4 zombie trap).
+  assert.notEqual(taskFingerprint('g', base, '/a'), taskFingerprint('g', base, '/b'));
+  // The four policy fields decide "what counts as done"; they are approved too.
+  assert.notEqual(taskFingerprint('g', base, { workdir: '/a', requireEvidence: true }), taskFingerprint('g', base, { workdir: '/a' }));
+  assert.notEqual(taskFingerprint('g', base, { workdir: '/a', threshold: 100 }), taskFingerprint('g', base, { workdir: '/a', threshold: 90 }));
+  // A different check command is a different task.
+  assert.notEqual(taskFingerprint('g', base, '/a'), taskFingerprint('g', ['cmd: npm run build'], '/a'));
+});
+
+test('taskFingerprint trims the goal whitespace', () => {
+  assert.equal(taskFingerprint(' do it ', [], ''), taskFingerprint('do it', [], ''));
 });
