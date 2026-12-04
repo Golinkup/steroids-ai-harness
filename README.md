@@ -14,7 +14,7 @@ No human approval gate, no LLM judge, no network calls for routing.
 ## Layout
 
 ```
-harness/                       freebuff harness CLI (node .mjs, stdlib only)
+harness/                       steroids harness CLI (node .mjs, stdlib only)
 ├── run.mjs                    main entrypoint: context / check / evidence / gate / lessons / probe / compare / craft / status
 ├── gate-cache.mjs             score cache for the gate
 ├── evidence.mjs               screenshot + evidence writer
@@ -44,7 +44,7 @@ plugins/opencode/              canonical source of the six OpenCode plugins
 ├── context-hygiene.js         small-set-of-high-signal-facts injection
 └── observability.js           decision/observation ledgers
 
-bin/freebuff-queue.mjs         task worker: one goal -> 100/100 -> next goal
+bin/steroids-queue.mjs         task worker: one goal -> 100/100 -> next goal
 AGENTS.md                      the harness rules, as injected into every agent turn
 ```
 
@@ -60,8 +60,38 @@ git clone https://github.com/Golinkup/steroids-ai-harness.git
 cd steroids-ai-harness
 ```
 
-To use as the freebuff harness on a host, point `run.mjs` at `harness/` and symlink
-`plugins/opencode/*.js` into `~/.freebuff/harness/plugins/` (one copy, both harnesses).
+To use as the steroids harness on a host, point `run.mjs` at `harness/` and symlink
+`plugins/opencode/*.js` into `~/.steroids/harness/plugins/` (one copy, both harnesses).
+
+### Host layout
+
+This is a snapshot of a set of tools that run **from the host home directory**, so the
+in-code paths assume the host layout, not the repo layout:
+
+```
+~/.steroids/harness/          <- harness/  in this repo
+~/.steroids/harness/plugins/  <- harness/plugins/  (symlinks to ~/.config/opencode/plugins/)
+~/bin/steroids-queue.mjs      <- bin/steroids-queue.mjs
+~/.local/state/steroids-247/  <- queue worker state
+```
+
+Running `node harness/run.mjs ...` straight from the clone therefore resolves its state
+to `~/.steroids/harness/...`, which will not exist until you install it there. To try the
+CLI out of the clone without installing, point `HOME` at a scratch directory:
+
+```bash
+HOME=/tmp/steroids-smoke node harness/run.mjs context
+```
+
+### Known gaps (snapshot, not the installed harness)
+
+- `harness/plugins/*.js` import `auto-rate.mjs` / `denylist.mjs` by **absolute**
+  path (`~/.steroids/harness/…`), so those two plugins only load once the harness is
+  installed there. The absolute home is baked in upstream too. `run.mjs` itself and
+  `status` work fine from a plain clone.
+- `bin/steroids-queue.mjs` imports `../../evals/harness-score.mjs` from the `steroids`
+  repo's `harness/evals/` directory, which is **not** part of this snapshot — the eval
+  suites stay with the app repo. Copy `evals/` in to run the worker standalone.
 
 ## Commands
 
@@ -76,7 +106,7 @@ node harness/run.mjs compare --target <url> --build <url>        # visual parity
 node harness/run.mjs craft --target <url> --build <url>          # REA -> parity -> CRSI handoff
 node harness/run.mjs status                                      # one line, always 0
 
-~/bin/freebuff-queue.mjs add "goal" [--checks a b]               # queue one task; worker runs it to 100/100
+~/bin/steroids-queue.mjs add "goal" [--checks a b]               # queue one task; worker runs it to 100/100
 ```
 
 ## How the gate works

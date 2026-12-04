@@ -1,4 +1,4 @@
-// rules-core.mjs — shared track-keeping rules for OpenCode, Freebuff and Cline
+// rules-core.mjs — shared track-keeping rules for OpenCode, Steroids and Cline
 // One source of truth: "one task at a time", reuse before create, no error stacking.
 //
 // Split in the shape Harness² uses: CORE_RULES is the invariant half (true for

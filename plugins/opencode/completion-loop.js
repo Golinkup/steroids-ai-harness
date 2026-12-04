@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createQueueOnce } from '/home/TWIG/harness/queue-once.mjs';
 import { activeState, writeTask } from '/home/TWIG/evals/harness-score.mjs';
-import { rateTask } from '/home/TWIG/.freebuff/harness/auto-rate.mjs';
+import { rateTask } from '/home/TWIG/.steroids/harness/auto-rate.mjs';
 
 const COOLDOWN_MS = 8000;
 const MAX_REPROMPTS = 3;
@@ -54,7 +54,7 @@ function scopedState(sessionID) {
   return (sessionID && s.task.sessionID === sessionID) ? s : { active: false };
 }
 
-// Keep in sync with .freebuff/harness/gate-cache.mjs GATE_TTL_MS.
+// Keep in sync with .steroids/harness/gate-cache.mjs GATE_TTL_MS.
 const GATE_TTL_MS = 15 * 60 * 1000;
 
 function vmGateLine() {
@@ -166,7 +166,7 @@ function notifyHumanWait(sessionID, cur) {
 
 // Machine checks passed but prose steps are unacknowledged. Keep the score,
 // say it once, and do not drain: the queue item and the gate both stay open
-// until a human runs `freebuff-queue.mjs ack <id>`.
+// until a human runs `steroids-queue.mjs ack <id>`.
 const pendingNotified = new Set();
 function notifyPendingHuman(sessionID, cur) {
   const taskId = cur.task?.id || sessionID;

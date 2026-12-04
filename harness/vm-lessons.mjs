@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // vm-lessons.mjs — VM port of the Harness² takeaways for /opt/steroids/harness.
 //
-// Same semantics as ~/.freebuff/harness/{lessons,probe}.mjs, but self-contained:
+// Same semantics as ~/.steroids/harness/{lessons,probe}.mjs, but self-contained:
 // only node:* imports, no path under /home/TWIG, so it runs on the Oracle VM
 // as-is. The gate (vm-gate.mjs) stays the authority on pass/fail; nothing here
 // decides "done", it only mines what already failed and compares two checks.

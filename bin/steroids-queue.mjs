@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-// freebuff-queue.mjs — one task at a time, to 10/10, then the next.
+// steroids-queue.mjs — one task at a time, to 10/10, then the next.
 // Replaces blind 10-minute re-prompting with a FIFO work queue that survives
 // OpenCode restarts (it is a systemd service, not a chat-side timer).
 //
-//   node ~/bin/freebuff-queue.mjs add "fix X" [--checks a b ...] [--session <id>]
-//   node ~/bin/freebuff-queue.mjs approve <id>   # a HUMAN does this: pins the checks
-//   node ~/bin/freebuff-queue.mjs ack <id>       # a HUMAN confirms the prose steps
-//   node ~/bin/freebuff-queue.mjs list
-//   node ~/bin/freebuff-queue.mjs tick     # one pass, for tests
-//   node ~/bin/freebuff-queue.mjs serve    # systemd entrypoint
+//   node ~/bin/steroids-queue.mjs add "fix X" [--checks a b ...] [--session <id>]
+//   node ~/bin/steroids-queue.mjs approve <id>   # a HUMAN does this: pins the checks
+//   node ~/bin/steroids-queue.mjs ack <id>       # a HUMAN confirms the prose steps
+//   node ~/bin/steroids-queue.mjs list
+//   node ~/bin/steroids-queue.mjs tick     # one pass, for tests
+//   node ~/bin/steroids-queue.mjs serve    # systemd entrypoint
 //
 // `add` only proposes. Nothing is claimed until a human runs `approve`, which
 // is when `sha256(goal + checks + workdir)` is pinned. That is the control an
@@ -18,17 +18,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { activeState, taskFileFor, writeTask, taskFingerprint, taskPolicy, readLedger } from "../evals/harness-score.mjs";
-import { checkSpec } from "../.freebuff/harness/auto-rate.mjs";
+import { checkSpec } from "../.steroids/harness/auto-rate.mjs";
 
 const HOME = process.env.HOME || "/home/TWIG";
 const NODE = "/usr/bin/node-22";
-const STATE = path.join(HOME, ".local/state/freebuff-247");
+const STATE = path.join(HOME, ".local/state/steroids-247");
 const QUEUE = path.join(STATE, "queue.json");
 const HISTORY = path.join(STATE, "queue-history.jsonl");
 const LEDGER = path.join(HOME, ".harness-completion.jsonl");
 const SIM_DIR = path.join(HOME, ".local/state/sim-ledger");
 const TARGET = 100; // our 10/10: all checks pass, score 100
-const RUN = path.join(HOME, ".freebuff/harness/run.mjs");
+const RUN = path.join(HOME, ".steroids/harness/run.mjs");
 // Must match the flag name `run.mjs gate` reads (flag('require-task')): the tick
 // finishes an item only when the harness gate agrees, never on a score alone.
 const REQUIRE_TASK_FLAG = "require-task";
@@ -113,7 +113,7 @@ function requireHumanTTY(command) {
 
 function pickSession() {
   try {
-    const out = spawnSync(process.execPath, [path.join(HOME, ".freebuff/harness/run.mjs"), "sessions"],
+    const out = spawnSync(process.execPath, [path.join(HOME, ".steroids/harness/run.mjs"), "sessions"],
       { encoding: "utf8", timeout: 10000 }).stdout || "";
     const line = out.split(/\r?\n/).find((l) => /^ses_/.test(l));
     if (line) return line.trim().split(/\s+/)[0];
@@ -304,7 +304,7 @@ function tick() {
 const [, , cmd, ...rest] = process.argv;
 if (cmd === "add") {
   const goal = rest[0];
-  if (!goal) { console.error('usage: freebuff-queue.mjs add "goal" [--checks a b] [--session id] [--id id]'); process.exit(64); }
+  if (!goal) { console.error('usage: steroids-queue.mjs add "goal" [--checks a b] [--session id] [--id id]'); process.exit(64); }
   const flag = (n) => { const i = rest.indexOf(`--${n}`); return i >= 0 ? rest[i + 1] : undefined; };
   const ci = rest.indexOf("--checks");
   // Stop at the next flag: the old filter swallowed "--session"'s value into
@@ -362,12 +362,12 @@ if (cmd === "add") {
     console.error(`note: ${checks.length} prose check(s), 0 runnable — --allow-prose set, so this task parks until a human runs ack.`);
   }
   console.log(JSON.stringify({ ...result, runnableChecks: runnable, checks: result.queued ? checks : undefined }));
-  if (result.queued) console.error(`proposed ${result.queued}: review the checks, then run: node ~/bin/freebuff-queue.mjs approve ${result.queued}`);
+  if (result.queued) console.error(`proposed ${result.queued}: review the checks, then run: node ~/bin/steroids-queue.mjs approve ${result.queued}`);
   if (result.queued === false) process.exit(0);
 } else if (cmd === "approve") {
   requireHumanTTY("approve");
   const id = rest[0];
-  if (!id) { console.error("usage: freebuff-queue.mjs approve <id>"); process.exit(64); }
+  if (!id) { console.error("usage: steroids-queue.mjs approve <id>"); process.exit(64); }
   const out = withLock(() => {
     const q = readQueue();
     const it = q.items.find((i) => i.id === id);
@@ -389,7 +389,7 @@ if (cmd === "add") {
   // is the only way the task becomes completable again.
   requireHumanTTY("ack");
   const id = rest[0];
-  if (!id) { console.error("usage: freebuff-queue.mjs ack <id>"); process.exit(64); }
+  if (!id) { console.error("usage: steroids-queue.mjs ack <id>"); process.exit(64); }
   const out = withLock(() => {
     const q = readQueue();
     const it = q.items.find((i) => i.id === id);
@@ -429,6 +429,6 @@ if (cmd === "add") {
     await sleep(15000);
   }
 } else {
-  console.error("usage: freebuff-queue.mjs <add|list|tick|serve>");
+  console.error("usage: steroids-queue.mjs <add|list|tick|serve>");
   process.exit(64);
 }

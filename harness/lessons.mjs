@@ -160,6 +160,6 @@ export function renderLessons(lessons) {
   return [
     "HARNESS LESSONS (mined from your own ledgers — counts, not vibes):",
     ...lessons.map((l) => `- ${l.text}`),
-    "Full history: node ~/.freebuff/harness/run.mjs lessons",
+    "Full history: node ~/.steroids/harness/run.mjs lessons",
   ].join("\n");
 }

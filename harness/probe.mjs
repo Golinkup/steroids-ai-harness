@@ -18,7 +18,7 @@ import path from "node:path";
 import { parseTap, scoreSuite } from "../../evals/harness-score.mjs";
 
 export const PROBE_FILE = process.env.HARNESS_PROBE_FILE
-  || path.join(process.env.HOME || "/home/TWIG", ".freebuff/harness/state/probes.jsonl");
+  || path.join(process.env.HOME || "/home/TWIG", ".steroids/harness/state/probes.jsonl");
 
 /** Run one command, score what it actually reported. */
 export function evaluateRun({ cmd, cwd, timeoutMs = 600000, env } = {}) {

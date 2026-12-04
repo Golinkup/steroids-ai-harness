@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 const HOME = process.env.HOME || '/home/TWIG';
 const OLLAMA = process.env.LAYA_OLLAMA_URL || 'http://127.0.0.1:11434';
 const DSWEB = process.env.LAYA_VISION_URL || 'http://127.0.0.1:1234/v1/chat/completions';
-const CACHE_DIR = path.join(HOME, '.freebuff/harness/vision-cache');
+const CACHE_DIR = path.join(HOME, '.steroids/harness/vision-cache');
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
 fs.mkdirSync(CACHE_DIR, { recursive: true });

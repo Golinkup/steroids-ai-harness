@@ -93,7 +93,7 @@ export function readPin(task, file = null) {
 export function queueOwned(task) {
   if (String(task?.sessionID || '').startsWith('ses_queue_')) return true;
   try {
-    const q = JSON.parse(fs.readFileSync(path.join(HOME, '.local/state/freebuff-247/queue.json'), 'utf8'));
+    const q = JSON.parse(fs.readFileSync(path.join(HOME, '.local/state/steroids-247/queue.json'), 'utf8'));
     return (q.items || []).some((i) => i.id === task?.id && i.status !== 'done');
   } catch { return false; }
 }

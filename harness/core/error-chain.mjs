@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const HOME = process.env.HOME || '/home/TWIG';
-const STATE_DIR = `${HOME}/.freebuff/harness/state`;
+const STATE_DIR = `${HOME}/.steroids/harness/state`;
 fs.mkdirSync(STATE_DIR, { recursive: true });
 
 function statePath(sessionID) {

@@ -4,12 +4,12 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const HOME = process.env.HOME || '/home/TWIG';
-const CORE = path.join(HOME, '.freebuff/harness/core');
+const CORE = path.join(HOME, '.steroids/harness/core');
 const TASK_DIR = path.join(HOME, 'HARNESS-TASKS');
 const CLINE = 'cline';
 const POLL_MS = 20 * 1000;
 const COOLDOWN_MS = 60 * 1000;
-const SEEEN = path.join(HOME, '.freebuff/harness/cline-watcher-seen.json');
+const SEEEN = path.join(HOME, '.steroids/harness/cline-watcher-seen.json');
 
 let gate;
 try {

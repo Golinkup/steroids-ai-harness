@@ -3,7 +3,7 @@
 // The six plugins in ./plugins were written for OpenCode's plugin runtime:
 // their default export is { id, setup(ctx) } and they register hooks on
 // ctx.session / ctx.permission / ctx.tool / ctx.event. OpenCode is not running
-// when Freebuff calls them, so this shim implements just enough of that surface
+// when Steroids calls them, so this shim implements just enough of that surface
 // for the hooks to register and for their collected output to be read back.
 //
 // What cannot survive the port, by construction:
@@ -17,7 +17,7 @@
 //     so observability's usage rows and laya-advisor's "after" classification
 //     do not run from here.
 
-const idle = { sessionID: "freebuff", prompt: { text: "" } };
+const idle = { sessionID: "steroids", prompt: { text: "" } };
 
 /** An async iterable that yields nothing and ends only when aborted. */
 async function* silentStream(signal) {
@@ -58,7 +58,7 @@ export function createCtx({ sessionID = idle.sessionID } = {}) {
       },
     },
     event: { subscribe: ({ signal } = {}) => silentStream(signal) },
-    model: { default: async () => "freebuff/deepseek-v4.1-flash" },
+    model: { default: async () => "steroids/deepseek-v4.1-flash" },
     experimental: { generate: { text: async () => "" } },
   };
 

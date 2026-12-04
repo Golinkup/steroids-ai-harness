@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// run.mjs — runs the OpenCode plugins from a shell, which is how Freebuff uses
+// run.mjs — runs the OpenCode plugins from a shell, which is how Steroids uses
 // them. OpenCode gave them a live session; this gives them a process.
 //
 //   node run.mjs context [--text "..."]   print the rules + lessons + gate they inject
@@ -41,7 +41,7 @@ const SIM_CLI = path.join(HOME, ".local/bin/sim");
 const SIM_DIR = path.join(HOME, ".local/state/sim-ledger");
 // Skill trace: the only thing laya-rate accepts as skill evidence. Written by
 // `run.mjs skill <name>`, which is the load action, not a later claim.
-const SKILL_TRACE = path.join(HOME, ".freebuff/harness/skill-trace.jsonl");
+const SKILL_TRACE = path.join(HOME, ".steroids/harness/skill-trace.jsonl");
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const PLUGIN_DIR = path.join(HERE, "plugins");
 
@@ -607,7 +607,7 @@ switch (command) {
       const proposed = simCall("propose", "--problem", pid ?? "P1", "--target-kind", "none",
         "--target", label, "--what", rationale, "--predict", signal,
         "--file", artifact ?? parity.compareFile, "--evidence", sessionID ?? "craft",
-        "--domain", "harness=freebuff", "--domain", `parity=${parity.score}`);
+        "--domain", "harness=steroids", "--domain", `parity=${parity.score}`);
       const aid = proposed.out.match(/^A\d+$/)?.[0] ?? null;
       const outcomeArgs = met
         ? ["--fixed", signal, "--accepted"]
@@ -652,7 +652,7 @@ switch (command) {
     }
     let denied = null;
     for (const fn of permission) {
-      const event = { action, resources: targets, sessionID: "freebuff", effect: null };
+      const event = { action, resources: targets, sessionID: "steroids", effect: null };
       try {
         await fn(event);
       } catch (error) {
@@ -697,7 +697,7 @@ switch (command) {
     // that declare requireEvidence, not prose the model may ignore.
     // A prose check cannot be executed, so passing the machine checks is not the
     // whole job. Keep the gate closed until a human acknowledges the prose
-    // steps (`freebuff-queue.mjs ack <id>`), or the task has no prose at all.
+    // steps (`steroids-queue.mjs ack <id>`), or the task has no prose at all.
     const proseNames = task.active && Array.isArray(pinned.checks)
       ? pinned.checks.filter((c) => !checkSpec(c).runnable).map((c) => checkSpec(c).name)
       : [];
@@ -744,7 +744,7 @@ switch (command) {
     }
     if (pinCheck.pinned && !pinCheck.ok) {
       console.log(`GATE CLOSED (pin): ${pinCheck.reason}`);
-      console.log(`RUN: node "$HOME/bin/freebuff-queue.mjs" approve <id>  # re-approve the changed task`);
+      console.log(`RUN: node "$HOME/bin/steroids-queue.mjs" approve <id>  # re-approve the changed task`);
       process.exit(1);
     }
     if (below) {
@@ -753,17 +753,17 @@ switch (command) {
     }
     if (proseOpen) {
       console.log(`GATE CLOSED (human): ${pendingHuman.length} prose check(s) need acknowledgement: ${pendingHuman.slice(0, 5).join("; ")}`);
-      console.log(`RUN: node ~/bin/freebuff-queue.mjs ack <task-id>${pinned.sessionID ? `   # session ${pinned.sessionID}` : ""}`);
+      console.log(`RUN: node ~/bin/steroids-queue.mjs ack <task-id>${pinned.sessionID ? `   # session ${pinned.sessionID}` : ""}`);
       process.exit(1);
     }
     if (evidence && !evidence.ok) {
       console.log(`GATE CLOSED (evidence): ${evidence.reason}`);
-      console.log(`RUN: node "$HOME/.freebuff/harness/run.mjs" evidence${pinned.sessionID ? ` --session ${pinned.sessionID}` : ""}`);
+      console.log(`RUN: node "$HOME/.steroids/harness/run.mjs" evidence${pinned.sessionID ? ` --session ${pinned.sessionID}` : ""}`);
       process.exit(1);
     }
     if (parity && !parity.ok) {
       console.log(`GATE CLOSED (parity): ${parity.reason}`);
-      console.log(`RUN: node "$HOME/.freebuff/harness/run.mjs" compare --target <url> --build <url>${pinned.sessionID ? ` --session ${pinned.sessionID}` : ""}`);
+      console.log(`RUN: node "$HOME/.steroids/harness/run.mjs" compare --target <url> --build <url>${pinned.sessionID ? ` --session ${pinned.sessionID}` : ""}`);
       process.exit(1);
     }
     console.log(`GATE OPEN: ${state.score}/${state.threshold} (fresh)${evidence ? " + evidence" : ""}${parity ? " + parity" : ""}`);
