@@ -36,13 +36,18 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { HOME, TASK_DIR, taskFingerprint, taskPolicy } from "../../evals/harness-score.mjs";
+import { importLib, resolveLib } from "./paths.mjs";
 import { blockedCommandReason } from "./denylist.mjs";
+
+// ../.. consumers: evals/ and the rater script live beside the harness on a host,
+// beside harness/ here. Resolved, not imported, so both layouts work.
+const { HOME, TASK_DIR, taskFingerprint, taskPolicy } =
+  await importLib("evals/harness-score.mjs");
 
 const run = promisify(execFile);
 // The rater script lives next to this harness, not under $HOME: tests point
 // HOME at a scratch dir for state, but the code path must not move with it.
-const RATE = new URL("../../laya-rate.mjs", import.meta.url).pathname;
+const RATE = resolveLib("laya-rate.mjs");
 const TAP_DIR = "/tmp/opencode";
 const DEFAULT_TIMEOUT_MS = 120000;
 const LOCK_STALE_MS = 10 * 60 * 1000;

@@ -1,5 +1,9 @@
 // gate-core.mjs — shared gate text / state for harness and Cline
-import { activeState as activeStateFromScore } from '../../../evals/harness-score.mjs';
+import { importLib } from '../paths.mjs';
+
+// ../../.. consumer: evals/ sits at the repo root here and in ~/ on a host. paths.mjs
+// resolves it from its own location, so this works from either layout.
+const { activeState: activeStateFromScore } = await importLib('evals/harness-score.mjs');
 const GATE_TTL_MS = 15 * 60 * 1000;
 
 // Reuse the single source of truth for active state.

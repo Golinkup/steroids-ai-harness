@@ -1,0 +1,196 @@
+#!/usr/bin/env node
+// laya-rate.mjs — Laya is the rater/decision maker for task completion.
+// Score is deterministic evidence -> 0-100; Laya picks the next action.
+// The connected model never flips "done". No human approval gate.
+//
+// Usage:
+//   node ~/laya-rate.mjs --task harness-eval-suite --passed 21 --total 22 --json
+//   node ~/laya-rate.mjs --task browser-check --passed 3 --total 3 --screenshot /tmp/shot.png
+//   node ~/laya-rate.mjs --task harness-eval-suite --suite-file /tmp/tap.txt --json
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { scoreEvidence, scoreSuite, parseTap, THRESHOLD, LEDGER_FILE, HOME, verify, proofOf, tracedSkills } from './evals/harness-score.mjs';
+
+const PORT = Number(process.env.LOCAL_JEV_PORT || 8766);
+const URL = `http://127.0.0.1:${PORT}/v1/systemone`;
+const SERVER = `${process.env.HOME || '/home/TWIG'}/.local/share/laya/server-v2.mjs`;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function health() {
+  try { return (await fetch(`http://127.0.0.1:${PORT}/health`, { signal: AbortSignal.timeout(1200) })).ok; }
+  catch { return false; }
+}
+async function ensure() {
+  if (await health()) return;
+  const { spawn } = await import('node:child_process');
+  spawn(process.execPath, [SERVER], { detached: true, stdio: 'ignore' }).unref();
+  for (let i = 0; i < 20; i++) { await sleep(150); if (await health()) return; }
+  throw new Error(`Laya not reachable on ${PORT}`);
+}
+
+function arg(name, fallback = null) {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? (process.argv[i + 1] ?? fallback) : fallback;
+}
+const flag = (name) => process.argv.includes(name);
+const split = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
+
+async function askLaya(evidenceText) {
+  try {
+    return await askLayaLive(evidenceText);
+  } catch {
+    // Fail open to a safe continue decision, never lose the ledger row.
+    return { choice: 'B', picked: 'fix failing checks and rerun', confidence: 0, escalated: true, probabilities: {}, scores: null, source: 'router-fallback' };
+  }
+}
+
+async function askLayaLive(evidenceText) {
+  await ensure();
+  const criteria = {
+    A: 'stop: all checks passing, score at least 90, screenshot evidence present, task complete',
+    B: 'continue: fix failing checks and rerun verification now',
+    C: 'continue: capture a screenshot as evidence and re-rate this task',
+    D: 'continue: investigate runtime errors and retry the work',
+  };
+  const res = await fetch(URL, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ state: { new_message: { text: `during: ${evidenceText}` } }, questions: { next: { type: 'choice', criteria } } }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`Laya HTTP ${res.status}`);
+  const a = (await res.json()).answers?.next || {};
+  const p = a.probabilities || {};
+  const ranked = Object.entries(p).sort((x, y) => y[1] - x[1]);
+  const top = ranked[0] || ['B', 0];
+  const tie = ranked.length > 1 && Math.abs(top[1] - ranked[1][1]) <= 0.01;
+  const escalated = tie || top[1] < 0.6;
+  return {
+    choice: a.choice || top[0], confidence: top[1], escalated,
+    probabilities: p, scores: a.scores || null,
+    picked: (a.choice || top[0]) === 'A' ? 'stop' :
+      (a.choice || top[0]) === 'C' ? 'capture screenshot evidence' :
+      (a.choice || top[0]) === 'D' ? 'fix runtime errors' : 'fix failing checks and rerun',
+  };
+}
+
+function append(rows) {
+  for (const r of rows) fs.appendFileSync(LEDGER_FILE, `${JSON.stringify({ ts: new Date().toISOString(), ...r })}\n`);
+}
+
+async function main() {
+  const taskId = arg('--task', 'harness-eval-suite');
+  const sessionID = arg('--session', null);
+  const suiteFile = arg('--suite-file');
+  let rows = [];
+  let score;
+  let evidenceText;
+  let skillsForRow; // only set on the evidence path, so suite runs stay unchanged
+  let proofForRow;
+
+  if (suiteFile) {
+    const cases = parseTap(fs.readFileSync(suiteFile, 'utf8'));
+    const suite = scoreSuite(cases);
+    score = suite.minimum;
+    // Mark every row from this path. For tasks with checks, the gate and the
+    // settle loop ignore rows that did not come from executed checks, so a
+    // model-written `--passed/--total` row cannot close the gate.
+    rows = suite.scores.map((s) => ({ taskId: s.taskId, score: s.score, pass: s.pass, threshold: THRESHOLD, source: 'suite-file' }));
+    evidenceText = `${suite.scores.length} eval cases, ${suite.scores.length - suite.below.length} passing, ${suite.below.length} failing, minimum score ${score} out of 100. Failing: ${suite.below.map((b) => b.taskId).join(', ') || 'none'}.`;
+  } else {
+    let shot = arg('--screenshot');
+    if (!shot && flag('--auto-shot')) {
+      const cap = spawnSync(process.execPath, [path.join(HOME, 'harness-shot.mjs'), 'screen', 'laya-rate'], { encoding: 'utf8', timeout: 45000 });
+      if (cap.status === 0) {
+        try { shot = JSON.parse(cap.stdout.trim()).path; } catch { /* keep going without evidence */ }
+      }
+    }
+    const requireShot = flag('--require-screenshot') || flag('--auto-shot');
+    const screenshot = shot ? verify(process.cwd(), shot) : { exists: false, bytes: 0 };
+    if (requireShot && !shot) {
+      // Requested evidence but capture/probe failed: force the 85-point cap.
+      screenshot.exists = false;
+      screenshot.bytes = 0;
+      screenshot.required = true;
+    } else if (shot && requireShot) screenshot.required = true;
+    let metrics = null;
+    const metricsJson = arg('--metrics');
+    if (metricsJson) {
+      try { metrics = JSON.parse(metricsJson); } catch { throw new Error('--metrics must be valid JSON'); }
+    } else if (flag('--deepeval')) {
+      metrics = {
+        taskCompletion: Number(arg('--task-completion', '0')),
+        toolCalls: { expected: split(arg('--expected-tools')), used: split(arg('--used-tools')) },
+        arguments: { correct: Number(arg('--args-correct', '0')), total: Number(arg('--args-total', '0')) },
+        strict: !flag('--lenient'),
+      };
+    }
+    // Skills used are part of the evidence, but a name typed into --skills is
+    // a claim. A skill only counts when the harness recorded loading it (see
+    // `run.mjs skill <name>` -> skill-trace.jsonl) inside the trace window.
+    const claimedSkills = split(arg('--skills'));
+    const skillsExpected = split(arg('--skills-expected'));
+    const traced = tracedSkills();
+    const skillsUsed = claimedSkills.filter((s) => traced.includes(s));
+    const skillsUntraced = claimedSkills.filter((s) => !traced.includes(s));
+    // Claimed-but-untraced skills earn no credit: they fall back to "no skill
+    // evidence" (85 cap) instead of scoring zero, and the row keeps the claim
+    // visible so it is obvious why the score stopped at 85.
+    const skills = claimedSkills.length && !skillsUsed.length
+      ? undefined
+      : (claimedSkills.length || skillsExpected.length)
+        ? { used: skillsUsed, expected: skillsExpected, claimed: claimedSkills, untraced: skillsUntraced }
+        : undefined;
+    skillsForRow = (claimedSkills.length || skillsExpected.length)
+      ? { used: skillsUsed, expected: skillsExpected, claimed: claimedSkills, untraced: skillsUntraced }
+      : undefined;
+    // Machine proof must be a real log with pass counts that cover the claim.
+    // An existing-but-empty file no longer lifts the 80 cap.
+    const verifiedPath = arg('--verified');
+    const hasChecks = process.argv.includes('--passed') || process.argv.includes('--total');
+    const claimedPassed = Number(arg('--passed', '0')) || 0;
+    const verified = verifiedPath ? proofOf(verifiedPath, claimedPassed) : undefined;
+    proofForRow = verified;
+    const ev = {
+      total: Number(arg('--total', '1')),
+      passed: Number(arg('--passed', hasChecks ? '0' : (metrics ? '1' : '0'))),
+      errors: Number(arg('--errors', '0')), screenshot, metrics, skills, verified,
+    };
+    score = scoreEvidence(ev);
+    const metricText = metrics
+      ? ` DeepEval metrics (strict min): task completion ${metrics.taskCompletion}, tool selection ${metrics.toolCalls?.expected?.length || 0} expected, argument correctness ${metrics.arguments?.correct || 0}/${metrics.arguments?.total || 0}.`
+      : '';
+    const skillText = skills
+      ? ` Skills traced as loaded: ${skills.used.join(', ') || 'none'}${skills.expected.length ? ` (expected ${skills.expected.join(', ')})` : ''}${skills.untraced.length ? ` [untraced, not counted: ${skills.untraced.join(', ')}]` : ''}.`
+      : ' No skills reported.';
+    const proofText = verified
+      ? ` Machine proof: ${verifiedPath} ${verified.ok ? `ok (${verified.reason}, sha256 ${verified.sha256}, mtime ${verified.mtime})` : `REJECTED (${verified.reason})`}.`
+      : ' No machine proof supplied.';
+    evidenceText = `Task ${taskId}: ${ev.passed} of ${ev.total} checks passed, ${ev.errors} runtime errors, screenshot evidence ${screenshot.exists ? `present (${screenshot.bytes} bytes)` : 'missing'},${metricText}${skillText}${proofText} score ${score} out of 100.`;
+  }
+
+  const laya = await askLaya(evidenceText);
+  const complete = score >= THRESHOLD;
+  // The objective score is authoritative: Laya can never authorize a stop below 90.
+  const decision = complete ? 'stop' : (laya.picked === 'stop' ? 'fix failing checks and rerun' : laya.picked);
+  const row = {
+    ...(sessionID ? { sessionID } : {}),
+    taskId, score, threshold: THRESHOLD, complete, decision,
+    source: suiteFile ? 'suite-file' : 'laya-router+deterministic-evidence',
+    ...(process.argv.includes('--skills') || process.argv.includes('--skills-expected')
+      ? { skills: skillsForRow }
+      : {}),
+    ...(arg('--verified') ? { verified: arg('--verified'), verifiedOk: proofForRow?.ok === true, verifiedWhy: proofForRow?.reason, verifiedSha: proofForRow?.sha256 } : {}),
+    layaChoice: laya.choice, layaConfidence: laya.confidence,
+    escalated: laya.escalated,
+  };
+  append([...rows, row]);
+
+  const out = { ...row, intent: complete ? 'complete' : 'continue', evidence: evidenceText, ledger: LEDGER_FILE };
+  if (flag('--json')) console.log(JSON.stringify(out));
+  else console.log(`${taskId}: ${score}/100 -> ${complete ? 'COMPLETE (stop)' : `CONTINUE (${decision})`} | Laya ${laya.choice} ${(laya.confidence * 100).toFixed(0)}%${laya.escalated ? ' [escalated]' : ''}`);
+  process.exit(complete ? 0 : 2);
+}
+
+main().catch((e) => { console.error(`[laya-rate] ${e.message}`); process.exit(1); });

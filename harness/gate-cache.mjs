@@ -10,13 +10,13 @@
 import { readFileSync, writeFileSync, statSync } from "node:fs";
 import { spawn } from "node:child_process";
 import path from "node:path";
+import { resolveLib } from "./paths.mjs";
 
 export const GATE_TTL_MS = 15 * 60 * 1000;
 export const REFRESH_THROTTLE_MS = 60 * 1000;
 export const GATE_FILE = process.env.HARNESS_GATE_CACHE || "/home/TWIG/vm-loop-status.json";
 
-const HERE = path.dirname(new URL(import.meta.url).pathname);
-const REFRESH_SCRIPT = path.resolve(HERE, "../../vm-gate-status.mjs");
+const REFRESH_SCRIPT = resolveLib("vm-gate-status.mjs");
 
 /** "45s", "3m 20s", "17h 42m" */
 export function formatAge(ageSeconds) {

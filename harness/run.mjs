@@ -20,7 +20,7 @@
 
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { readGateCache, maybeRefresh, describeGate, formatAge, GATE_FILE } from "./gate-cache.mjs";
-import { activeState, verify, taskPolicy, taskFileFor, writeTask, taskFingerprint, LEDGER_FILE } from "../../evals/harness-score.mjs";
+import { importLib } from "./paths.mjs";
 import { buildLessons, renderLessons, readJsonl } from "./lessons.mjs";
 import { probePair, recordProbe, describeProbe, PROBE_FILE } from "./probe.mjs";
 import { rulesSnippet } from "./core/rules-core.mjs";
@@ -29,6 +29,10 @@ import { spawnSync } from "node:child_process";
 import { checkSpec, pinStatus } from "./auto-rate.mjs";
 import path from "node:path";
 import { createCtx, contextEvent, promptEvent, runHooks } from "./ctx-shim.mjs";
+
+// ../.. consumer: evals/ lives beside the harness on a host, beside harness/ here.
+const { activeState, verify, taskPolicy, taskFileFor, writeTask, taskFingerprint, LEDGER_FILE } =
+  await importLib("evals/harness-score.mjs");
 
 const HOME = process.env.HOME || "/home/twig";
 // REA provider wiring: local Ghidra + a Node build that meets REA's version floor.

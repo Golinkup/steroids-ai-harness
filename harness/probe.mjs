@@ -15,7 +15,10 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { parseTap, scoreSuite } from "../../evals/harness-score.mjs";
+import { importLib } from "./paths.mjs";
+
+// ../.. consumer: evals/ lives beside the harness on a host, beside harness/ here.
+const { parseTap, scoreSuite } = await importLib("evals/harness-score.mjs");
 
 export const PROBE_FILE = process.env.HARNESS_PROBE_FILE
   || path.join(process.env.HOME || "/home/TWIG", ".steroids/harness/state/probes.jsonl");
