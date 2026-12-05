@@ -549,6 +549,10 @@ switch (command) {
       const r = spawnSync(existsSync(REA_NODE) ? REA_NODE : NODE, [
         path.join(HOME, ".local/bin/rea"), "analyze", artifact, "--format", "json",
         "--filter-output", "subject,provider,coverage,limitations",
+        // Auto-selection prefers the licensed GUI provider (Hopper) and burns the
+        // whole 120s budget on its license/bridge dialog on this host; bind the
+        // local headless Ghidra whenever it is installed.
+        ...(existsSync(GHIDRA_DIR) ? ["--provider", "ghidra"] : []),
       ], {
         encoding: "utf8", timeout: 120000,
         env: { ...process.env, GHIDRA_INSTALL_DIR: process.env.GHIDRA_INSTALL_DIR || GHIDRA_DIR },
