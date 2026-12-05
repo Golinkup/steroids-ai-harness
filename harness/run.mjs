@@ -45,6 +45,11 @@ const REA_NODE = path.join(REA_LIB, "node-v22.23.5-linux-x64", "bin", "node");
 const GHIDRA_DIR = path.join(REA_LIB, "ghidra_12.1.4_PUBLIC");
 // SIM ledger: MIT implementation of the record format in arXiv:2611.18856.
 const SIM_CLI = path.join(HOME, ".local/bin/sim");
+// Craft Anything (the desktop app's CLI). It runs on the SAME Ghidra as REA:
+// ~/Library/Application Support/craft-anything/config.toml points engines.ghidra
+// at ~/.local/lib/rea/ghidra_12.1.4_PUBLIC.
+const CANY_CLI = "/Applications/Craft Anything.app/Contents/MacOS/craft-anything-cli";
+const CANY_PROJECT = path.join(HOME, "harness-craft-anything");
 const SIM_DIR = path.join(HOME, ".local/state/sim-ledger");
 // Skill trace: the only thing laya-rate accepts as skill evidence. Written by
 // `run.mjs skill <name>`, which is the load action, not a later claim.
@@ -535,7 +540,7 @@ switch (command) {
     const build = flag("build");
     const artifact = flag("artifact");
     if (!target || !build) {
-      console.error("usage: run.mjs craft --target <url> --build <url> [--artifact <path>] [--sizes WxH,WxH] [--label name] [--problem text] [--why text] [--predicted text] [--session <id>]");
+      console.error("usage: run.mjs craft --target <url> --build <url> [--artifact <path>] [--craft] [--sizes WxH,WxH] [--label name] [--problem text] [--why text] [--predicted text] [--session <id>]");
       process.exit(64);
     }
     const label = flag("label") ?? "craft";
@@ -562,6 +567,29 @@ switch (command) {
       rea = parsed
         ? { status: parsed.code || parsed.error || parsed.ok === false ? "warning" : "ok", artifact, ...parsed }
         : { status: "warning", artifact, limitation: String(r.stderr || r.error?.message || "no REA output").slice(0, 300) };
+    }
+
+    // 1b. Craft Anything (opt-in via --craft): the same Ghidra engine REA just
+    // used, so one command carries two independent Evidence records.
+    let cany = { status: "not_requested" };
+    if (flag("craft")) {
+      if (!artifact) {
+        cany = { status: "warning", limitation: "--craft needs --artifact" };
+      } else if (!existsSync(CANY_CLI)) {
+        cany = { status: "warning", limitation: `craft-anything-cli missing at ${CANY_CLI}` };
+      } else {
+        const c = spawnSync(CANY_CLI, [
+          "--deep", "--allow-run", "--project", CANY_PROJECT,
+          "--output-format", "json", "triage", artifact,
+        ], { encoding: "utf8", timeout: 420000 });
+        let parsed = null;
+        try { parsed = JSON.parse(String(c.stdout || "").trim()); } catch { /* reported below */ }
+        cany = parsed?.summary
+          ? { status: "ok", cli: CANY_CLI, evidence: parsed.id, engine: parsed.environment?.engine ?? null,
+              summary: parsed.summary, format: parsed.subject?.format ?? null,
+              architecture: parsed.subject?.architecture ?? null, project: CANY_PROJECT }
+          : { status: "warning", limitation: String(c.stderr || c.error?.message || "no craft-anything JSON on stdout").slice(0, 300) };
+      }
     }
 
     // 2. Craft-anything parity, reusing the existing compare command verbatim.
@@ -635,18 +663,20 @@ switch (command) {
 
     const file = path.join(HOME, "HARNESS-CRAFT.json");
     const record = {
-      status: rea.status === "warning" || ledger.status === "warning" ? "warning" : "success",
-      summary: `craft ${problem}: parity ${parity.score}/100 (${met ? "met" : "below"} ${threshold})${artifact ? `, REA ${rea.status}` : ""}${ledger.attempt ? `, SIM ${ledger.problem}/${ledger.attempt}` : ""}`,
+      status: rea.status === "warning" || ledger.status === "warning" || cany.status === "warning" ? "warning" : "success",
+      summary: `craft ${problem}: parity ${parity.score}/100 (${met ? "met" : "below"} ${threshold})${artifact ? `, REA ${rea.status}` : ""}${flag("craft") ? `, Craft ${cany.status}` : ""}${ledger.attempt ? `, SIM ${ledger.problem}/${ledger.attempt}` : ""}`,
       sim,
       ledger,
       rea,
+      cany,
       parity: { score: parity.score, widths: parity.widths, compareFile: parity.compareFile },
       next_actions: [
         `tools.memory.memory_store({content: "SIM ${problem}: predicted ${predicted}; observed ${observed}; rationale ${rationale}", tags: ["crsi", "sim", "harness"]})`,
         `sim audit --dir ${SIM_DIR}   # proves predictions precede outcomes`,
         met ? "Parity met — append the result to PLAN.md and run the gate." : `Parity below ${threshold} — inspect widths in ${parity.compareFile} and iterate.`,
       ],
-      artifacts: [parity.compareFile, file, path.join(SIM_DIR, "ledger.json")],
+      artifacts: [parity.compareFile, file, path.join(SIM_DIR, "ledger.json"),
+        ...(cany.status !== "not_requested" ? [CANY_PROJECT] : [])],
       source: "run.mjs craft",
     };
     writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
