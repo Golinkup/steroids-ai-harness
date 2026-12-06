@@ -227,7 +227,10 @@ function tick() {
     }
     const active = q.items.find((i) => i.status === "active");
     const next = q.items.find((i) => i.status === "pending");
-    if (!active && !next) return recovered ? { recoveredOnly: true } : null;
+    if (!active && !next) {
+      if (recovered) writeQueue(q);
+      return recovered ? { recoveredOnly: true } : null;
+    }
     if (active) {
       if (recovered) writeQueue(q);
       return { item: { ...active }, fresh: false };

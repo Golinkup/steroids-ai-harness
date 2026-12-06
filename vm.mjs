@@ -18,6 +18,12 @@ import { execFile, execFileSync } from 'node:child_process';
 const HOST = process.env.VM_HOST || 'ubuntu@84.12.94.204';
 const GATE_SCRIPT = new URL('vm-gate-status.mjs', import.meta.url).pathname;
 const SSH_TIMEOUT = ['-o', 'ConnectTimeout=8'];
+// Optional: point at a pre-verified known_hosts file (e.g. /tmp/vm_known_hosts
+// whose fingerprint was compared against the recorded one). Unset = ssh defaults.
+// Never accept-new; this only supplies an already-verified host key.
+const KNOWN_HOSTS = process.env.VM_KNOWN_HOSTS_FILE
+  ? ['-o', `UserKnownHostsFile=${process.env.VM_KNOWN_HOSTS_FILE}`]
+  : [];
 
 const help = () => {
   console.log(`vm.mjs — access the Oracle VM (${HOST})
@@ -52,7 +58,7 @@ async function doctor() {
   const scan = await sh('ssh-keyscan', ['-T', '5', '-t', 'ed25519', host]);
   if (scan.code !== 0) console.log('FAIL  server offered no ed25519 host key');
   else console.log(`PASS  server host key: ${(scan.stdout.split('\n')[0] || '').slice(0, 40)}... (verify with: ssh-keyscan -t ed25519 ${host} | ssh-keygen -lf -)`);
-  const auth = await sh('ssh', [...SSH_TIMEOUT, '-o', 'BatchMode=yes', HOST, 'true']);
+  const auth = await sh('ssh', [...SSH_TIMEOUT, ...KNOWN_HOSTS, '-o', 'BatchMode=yes', HOST, 'true']);
   if (auth.code === 0) {
     console.log('PASS  batch key auth — automation and the harness gate will work');
     return process.exit(0);
@@ -76,7 +82,7 @@ function shell(remoteCmd) {
 }
 
 async function run(remoteCmd) {
-  const r = await sh('ssh', [...SSH_TIMEOUT, '-o', 'BatchMode=yes', HOST, remoteCmd]);
+  const r = await sh('ssh', [...SSH_TIMEOUT, ...KNOWN_HOSTS, '-o', 'BatchMode=yes', HOST, remoteCmd]);
   if (r.stdout) process.stdout.write(r.stdout);
   if (r.stderr) process.stderr.write(r.stderr);
   process.exit(r.code);

@@ -1,0 +1,205 @@
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { readGateCache, describeGate } from "./gate-cache.mjs";
+
+// doctor.mjs — one diagnosis command for the loop: can this machine run the
+// harness at all (node/files/MCP), and what is blocking a claim (gate cache,
+// queue pin, Laya, REA)? It reports; it never approves, edits state, or fakes
+// a pass. Exit codes: 0 ready (and, in vm mode, gate not closed), 1 fail or
+// gate closed, 2 is reserved for usage errors in run.mjs.
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, "..");
+
+export const CORE_FILES = [
+  "harness/run.mjs",
+  "harness/gate-cache.mjs",
+  "steroids-mcp.mjs",
+  "evals/harness-score.mjs",
+];
+
+export function majorOf(version) {
+  const m = String(version ?? "").match(/v?(\d+)/);
+  return m ? Number(m[1]) : 0;
+}
+
+function gateClosed(gate, mode) {
+  if (!gate) return true;
+  if (mode === "local") return false; // local verdict decides elsewhere; cache ignored here
+  if (gate.stale) return true;
+  const { score, threshold, complete } = gate;
+  if (score === undefined || threshold === undefined) return true;
+  return !(complete === true || Number(score) >= Number(threshold));
+}
+
+export function buildDoctorReport({
+  nodeVersion = process.version,
+  files = {},
+  mcp = { ok: false, tools: [], error: "not probed" },
+  gate = { stale: true, text: "unknown gate" },
+  queue = { missing: true },
+  laya = { ok: false },
+  rea = { ok: false },
+  mode = "vm",
+} = {}) {
+  const present = CORE_FILES.filter((f) => files[f]);
+  const missing = CORE_FILES.filter((f) => !files[f]);
+  const toolNames = Array.isArray(mcp.tools) ? mcp.tools : [];
+  const mcpOk = mcp.ok === true
+    && toolNames.includes("steroids_memory_propose")
+    && toolNames.includes("steroids_memory_record");
+  const checks = [
+    {
+      name: "node",
+      status: majorOf(nodeVersion) >= 18 ? "pass" : "fail",
+      detail: `${nodeVersion} (need >=18)`,
+    },
+    {
+      name: "core_files",
+      status: missing.length === 0 ? "pass" : "fail",
+      detail: missing.length === 0 ? `${present.length}/${CORE_FILES.length} present` : `missing: ${missing.join(", ")}`,
+    },
+    {
+      name: "mcp_tools",
+      status: mcpOk ? "pass" : "fail",
+      detail: mcpOk ? `${toolNames.length} tools incl. propose/record` : (mcp.error || `tools: ${toolNames.join(", ") || "none"}`),
+    },
+    {
+      name: "gate",
+      status: gate.stale ? "warn" : "pass",
+      detail: `${mode}: ${String(gate.text ?? "unknown").replace(/\s+/g, " ").trim()}`,
+    },
+    {
+      name: "queue",
+      status: queue.missing ? "warn" : "pass",
+      detail: queue.missing
+        ? `no queue file at ${queue.file ?? "unknown"}`
+        : `queue-15=${queue.queue15 ? `${queue.queue15.status}/pinned=${queue.queue15.pinned}` : "absent"} activePinned=${queue.activePinned ?? 0}`,
+    },
+    {
+      name: "laya",
+      status: laya.ok ? "pass" : "warn",
+      detail: laya.ok ? `reachable (${laya.status ?? "ok"})` : `unreachable — advisory only (${laya.error ?? "down"})`,
+    },
+    {
+      name: "rea",
+      status: rea.ok ? "pass" : "warn",
+      detail: rea.ok ? "present (craft only, not a gate)" : "missing — craft only, not a gate",
+    },
+  ];
+  const ready = checks.slice(0, 3).every((c) => c.status === "pass");
+  const closed = gateClosed(gate, mode);
+  const degraded = checks.some((c) => c.status === "warn");
+  const status = !ready ? "fail" : (degraded || closed ? "degraded" : "ok");
+  const exitCode = !ready || closed ? 1 : 0;
+  return {
+    schema_version: "1.0",
+    command: "doctor",
+    status,
+    ready,
+    mode,
+    exitCode,
+    gate: {
+      mode,
+      stale: gate.stale === true,
+      closed,
+      text: gate.text ?? "unknown",
+      file: gate.file ?? null,
+      score: gate.score ?? null,
+      threshold: gate.threshold ?? null,
+      complete: gate.complete ?? null,
+    },
+    checks,
+  };
+}
+
+export function formatDoctorText(report) {
+  const lines = [`doctor: ${report.status} (ready=${report.ready}, mode=${report.mode}, exit=${report.exitCode})`];
+  for (const c of report.checks) lines.push(`- ${c.name}: ${c.status} — ${c.detail}`);
+  lines.push(`gate: ${report.gate.closed ? "CLOSED" : "open"} — ${String(report.gate.text).replace(/\s+/g, " ").trim()}`);
+  return lines.join("\n");
+}
+
+/** Real MCP probe: boot the stdio server, ask tools/list, kill it. Never hangs past timeoutMs. */
+export function probeMcpTools(serverPath = path.join(ROOT, "steroids-mcp.mjs"), { node = process.execPath, timeoutMs = 2000 } = {}) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { child.kill("SIGTERM"); } catch { /* already gone */ }
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish({ ok: false, tools: [], error: `mcp probe timeout after ${timeoutMs}ms` }), timeoutMs);
+    const child = spawn(node, [serverPath], { stdio: ["pipe", "pipe", "pipe"] });
+    let buffer = "";
+    child.on("error", (e) => finish({ ok: false, tools: [], error: String(e.message ?? e) }));
+    child.stdout.on("data", (chunk) => {
+      buffer += String(chunk);
+      const line = buffer.split(/\r?\n/).find((l) => l.trim());
+      if (!line) return;
+      try {
+        const msg = JSON.parse(line);
+        const tools = (msg.result?.tools ?? []).map((t) => t.name).filter(Boolean);
+        finish({ ok: tools.length > 0, tools, error: tools.length ? undefined : "empty tools/list" });
+      } catch { /* keep buffering until timeout */ }
+    });
+    child.stderr.on("data", () => {});
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} })}\n`);
+  });
+}
+
+async function probeLaya(base = "http://127.0.0.1:8766/") {
+  try {
+    const res = await fetch(base, { signal: AbortSignal.timeout(800) });
+    return { ok: true, status: res.status };
+  } catch (e) {
+    return { ok: false, error: String(e?.message ?? e).slice(0, 120) };
+  }
+}
+
+function readQueueDoctor(home) {
+  const file = path.join(home, ".local/state/steroids-247/queue.json");
+  try {
+    const q = JSON.parse(fs.readFileSync(file, "utf8"));
+    const items = Array.isArray(q.items) ? q.items : [];
+    const q15 = items.find((i) => i.id === "queue-15");
+    return {
+      file,
+      missing: false,
+      queue15: q15 ? { status: q15.status, pinned: q15.pinned === true || Boolean(q15.fingerprint) } : null,
+      activePinned: items.filter((i) => i.status === "active" && (i.pinned === true || Boolean(i.fingerprint))).length,
+    };
+  } catch {
+    return { file, missing: true };
+  }
+}
+
+export async function runDoctor({ json = false, home = process.env.HOME || "/home/twig", mode, ...overrides } = {}) {
+  const files = Object.fromEntries(CORE_FILES.map((f) => [f, fs.existsSync(path.join(ROOT, f))]));
+  const mcp = overrides.mcp ?? await probeMcpTools();
+  const cache = readGateCache();
+  const described = describeGate(cache);
+  const gate = {
+    ...described,
+    file: cache.file,
+    score: cache.state?.score,
+    threshold: cache.state?.threshold,
+    complete: cache.state?.complete,
+  };
+  const report = buildDoctorReport({
+    nodeVersion: overrides.nodeVersion,
+    files,
+    mcp,
+    gate,
+    queue: overrides.queue ?? readQueueDoctor(home),
+    laya: overrides.laya ?? await probeLaya(),
+    rea: overrides.rea ?? { ok: fs.existsSync(path.join(home, ".local/bin/rea")) },
+    mode: mode ?? (process.env.HARNESS_LOCAL_GATE === "1" ? "local" : "vm"),
+  });
+  console.log(json ? JSON.stringify(report, null, 2) : formatDoctorText(report));
+  return report;
+}

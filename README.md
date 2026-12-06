@@ -1,6 +1,17 @@
+<div align="center">
+
 # Steroids AI Harness
 
-**Version: v0.0.1**
+**A deterministic completion gate + 0-token Laya router + SIM memory for coding agents — so an agent cannot say “done” until executed checks say so.**
+
+[![Version](https://img.shields.io/badge/version-v0.0.1-blue)](VERSION)
+![Node >=18](https://img.shields.io/badge/Node-%3E%3D18-339933?logo=node.js&logoColor=white)
+![Stdlib only](https://img.shields.io/badge/runtime-stdlib%20only-brightgreen)
+[![GitHub stars](https://img.shields.io/github/stars/Golinkup/steroids-ai-harness?style=social)](https://github.com/Golinkup/steroids-ai-harness/stargazers)
+
+**Version: v0.0.1** · Node.js 18+ · no `npm install` · CLI first, MCP for memory
+
+</div>
 
 The agent harness that drives the Steroids builds. It is a **deterministic completion
 gate plus a 0‑token router**:
@@ -21,6 +32,21 @@ machine-verified real screenshot and visual parity. Anything missing, edited aft
 or below threshold keeps the gate closed. Unset (default) keeps the strict VM path.
 Verified live: an active task pinned at threshold 100 ran its real check (the rater scored
 100 from executed TAP) and the gate opened at **100/100**.
+
+## 60-second proof
+
+```bash
+git clone https://github.com/Golinkup/steroids-ai-harness.git
+cd steroids-ai-harness
+node --test evals/*.test.mjs        # executed regression suites
+node harness/run.mjs status         # gate + SIM line, always exits 0
+node harness/run.mjs lessons        # mine ledgers into <=3 evidence-cited rules
+node harness/run.mjs gate           # exit 1 = keep working; never report complete on exit 1
+```
+
+Demo: a copy-paste browser decision example is under **Browser decision head** below. A captioned zoom/cursor video is a launch asset to add after the text proof is tidy — it is not faked with a placeholder player.
+
+> Gate honesty: strict mode trusts the VM status cache and fails closed when it is stale/unreachable. `HARNESS_LOCAL_GATE=1` uses the local fail-closed verdict instead (active approved task + pin + executed checks at/above threshold + evidence/parity when declared). It never invents a VM pass.
 
 ## Positioning
 
@@ -115,7 +141,7 @@ plugins/opencode/              canonical source of the six OpenCode plugins
 └── observability.js           decision/observation ledgers
 
 bin/steroids-queue.mjs         task worker: one goal -> 100/100 -> next goal
-evals/                         harness-score.mjs (scoring core) + the 3 regression suites
+evals/                         harness-score.mjs (scoring core) + regression suites
 AGENTS.md                      the harness rules, as injected into every agent turn
 ```
 
@@ -137,7 +163,7 @@ To use as the steroids harness on a host, point `run.mjs` at `harness/` and syml
 Verify the clone (still no `npm install` — stdlib only):
 
 ```bash
-node --test evals/*.test.mjs   # 12 tests, 12 pass — glob form; `evals/` alone is broken
+node --test evals/*.test.mjs   # 30 tests, 30 pass — glob form; `evals/` alone is broken
 ```
 
 ### Host layout
@@ -177,7 +203,7 @@ Both were verified to run clean from a fresh clone this way.
   `evals/` (`auto-rate-regression`, `evidence-regression`, `scoring-regression`) are
   self-contained — they import only `./harness-score.mjs` and `../harness/*.mjs`
   siblings that are in this repo — so they run from a plain clone:
-  `node --test evals/*.test.mjs` → 12 tests, 12 pass, 0 fail (Node v24.22.0).
+  `node --test evals/*.test.mjs` → 30 tests, 30 pass, 0 fail (Node v24.22.0).
   Use the glob form; the directory form `node --test evals/` fails with
   `MODULE_NOT_FOUND` on Node ≥ 20 (Node treats the directory as a test-file entry).
 - There are two copies of `evals/harness-score.mjs` on the authoring host; this one is
@@ -197,8 +223,9 @@ node harness/run.mjs compare --target <url> --build <url>        # visual parity
 node harness/run.mjs craft --target <url> --build <url>          # REA -> parity -> CRSI handoff
 node harness/run.mjs browser --goal <text> --elements <file.json> # Laya picks the next browser action
 node harness/run.mjs status                                      # one line, always 0
+node harness/run.mjs doctor [--json]                             # node/files/MCP/gate/queue/Laya/REA diagnosis; exit 1 = fail or gate closed
 
-~/bin/steroids-queue.mjs add "goal" [--checks a b]               # queue one task; worker runs it to 100/100
+node bin/steroids-queue.mjs add "goal" --checks "cmd: <shell>"   # queue one task; a human approves/pins it before it can pass
 ```
 
 ## Browser decision head
@@ -260,3 +287,12 @@ running by default, so it is not exercised here.
 
 Two checks that disagree are settled with `probe` (run both, keep the better number) —
 never by a model opinion.
+
+## Launch-ready checklist
+
+- [ ] Add `LICENSE` (owner chooses terms; none is committed yet)
+- [x] `doctor` command (`node harness/run.mjs doctor [--json]`) — environment + gate diagnosis; global `--json` for `status` / `gate` still pending
+- [ ] Captioned demo video/GIF (zoom + cursor) linked from the demo section above
+- [ ] MCP read-only resources (`steroids://plan`, `steroids://lessons`, `steroids://gate`, `steroids://status`) after `doctor`
+- [ ] Expand GitHub topics + upload a social preview image
+- [ ] Awesome-list submissions after license + demo land

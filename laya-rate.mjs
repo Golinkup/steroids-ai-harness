@@ -64,9 +64,19 @@ async function askLayaLive(evidenceText) {
     C: 'continue: capture a screenshot as evidence and re-rate this task',
     D: 'continue: investigate runtime errors and retry the work',
   };
+  // BUG FIX: the request was missing `instructions`, which the real Laya server
+  // requires on every question. Without it Laya answers HTTP 400 "no
+  // 'instructions'; add the text the model should answer", askLayaLive() threw,
+  // and askLaya() silently returned the hardcoded fallback
+  // { choice: 'B', confidence: 0, escalated: true }. That meant every
+  // layaChoice/layaConfidence in the ledger came from the fallback constant,
+  // not from the model. laya-core.mjs already passes `instructions`; match it.
   const res = await fetch(URL, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ state: { new_message: { text: `during: ${evidenceText}` } }, questions: { next: { type: 'choice', criteria } } }),
+    body: JSON.stringify({
+      state: { new_message: { text: `during: ${evidenceText}` } },
+      questions: { next: { type: 'choice', instructions: 'Choose the best next action for this agent.', criteria } },
+    }),
     signal: AbortSignal.timeout(15000),
   });
   if (!res.ok) throw new Error(`Laya HTTP ${res.status}`);

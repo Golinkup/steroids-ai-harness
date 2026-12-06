@@ -11,6 +11,7 @@ import { NODE } from '../node-bin.mjs';
 //   node run.mjs check <path...>          enforcement: exit 2 if blocked
 //   node run.mjs gate                     exit 1 while below the Laya threshold
 //   node run.mjs status                   one-line state, always exit 0
+//   node run.mjs doctor [--json]          environment + gate diagnosis (exit 1 = fail/gate closed)
 //   node run.mjs sessions                 list session IDs seen by the harness
 //   node run.mjs pin --session <id> --task <id> --goal "..." [--checks a b]
 //   node run.mjs craft --target <url> --build <url> [--artifact <path>] [--problem <text>]
@@ -23,6 +24,7 @@ import { NODE } from '../node-bin.mjs';
 
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { readGateCache, maybeRefresh, describeGate, formatAge, GATE_FILE, localGateOpen } from "./gate-cache.mjs";
+import { runDoctor } from "./doctor.mjs";
 import { importLib } from "./paths.mjs";
 import { buildLessons, renderLessons, readJsonl } from "./lessons.mjs";
 import { probePair, recordProbe, describeProbe, PROBE_FILE } from "./probe.mjs";
@@ -507,6 +509,36 @@ switch (command) {
       console.error(`COMPARE FAILED: ${String(cap.stderr || cap.error?.message || "no output").slice(0, 300)}`);
       process.exit(1);
     }
+    // Craft-anything's scorer, in the harness's own record: the gate number is
+    // the builtin matchPercent (parityStatus recomputes it from the PNGs), and
+    // craft's independent numbers ride along per width under `craft` with its
+    // Evidence id. Soft-fail by design — the alpha app is not a gate dependency.
+    for (const w of result.widths ?? []) {
+      if (!w.targetPath || !w.buildPath) continue;
+      const any = spawnSync(CANY_CLI, [
+        "web-pixels-compare",
+        "--before", JSON.stringify({ path: w.targetPath }),
+        "--after", JSON.stringify({ path: w.buildPath }),
+        "--common-area", "--tolerance", String(result.tolerance ?? 12),
+        "--output-format", "json",
+      ], { encoding: "utf8", timeout: 120000 });
+      let crafted = null;
+      try { crafted = JSON.parse(String(any.stdout || "").trim()); } catch { /* reported below */ }
+      const r = crafted?.result;
+      if (any.status === 0 && r) {
+        w.craft = {
+          evidenceId: crafted.id,
+          differenceFraction: r.difference_fraction,
+          layoutSimilarity: r.layout_similarity,
+          perceptualSimilarity: r.perceptual_similarity,
+          differingPixels: r.differing_pixels,
+        };
+      } else {
+        w.craft = {
+          unavailable: String(any.stderr || any.error?.message || "no craft-anything output").slice(0, 200),
+        };
+      }
+    }
     const task = activeState(sessionID);
     const taskId = task.active ? task.task.id : (flag("task") ?? "unpinned");
     const taskFile = task.active
@@ -710,6 +742,11 @@ switch (command) {
     break;
   }
 
+  case "doctor": {
+    const report = await runDoctor({ json: rest.includes("--json") });
+    process.exit(report.exitCode);
+  }
+
   case "gate":
   case "status": {
     const event = await runHooks(hooks.context, contextEvent(), "context");
@@ -853,7 +890,7 @@ switch (command) {
   }
 
   default:
-    console.error("usage: run.mjs <context|check|gate|status|skill|lessons|probe|sessions|pin|evidence|compare|craft|browser>");
+    console.error("usage: run.mjs <context|check|doctor|gate|status|skill|lessons|probe|sessions|pin|evidence|compare|craft|browser>");
     process.exit(64);
 }
 
