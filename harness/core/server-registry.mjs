@@ -1,0 +1,541 @@
+/**
+ * Server Registry — Dynamic server connect/disconnect
+ * Clone from MCP Spec: capability-driven clients, dynamic server management
+ * No external dependencies - uses stdlib only
+ */
+import { randomUUID as uuidv4 } from 'node:crypto';
+
+/**
+ * ServerConfig - server configuration
+ * @typedef {Object} ServerConfig
+ * @property {string} name
+ * @property {string} description
+ * @property {string} transport - 'stdio' | 'streamable-http' | 'sse'
+ * @property {string} [command]
+ * @property {string[]} [args]
+ * @property {Object} [env]
+ * @property {string} [url]
+ * @property {Object} [headers]
+ * @property {Object} [auth]
+ * @property {string} [auth.type] - 'oauth' | 'api-key' | 'none'
+ * @property {Object} [auth.config]
+ * @property {Object} [capabilities]
+ * @property {boolean} [capabilities.tools]
+ * @property {boolean} [capabilities.resources]
+ * @property {boolean} [capabilities.prompts]
+ * @property {boolean} [capabilities.elicitation]
+ * @property {boolean} [capabilities.structuredContent]
+ * @property {string} [version]
+ * @property {Object} [healthCheck]
+ * @property {number} [healthCheck.interval]
+ * @property {string} [healthCheck.endpoint]
+ */
+
+/**
+ * ServerConnection - server connection state
+ * @typedef {Object} ServerConnection
+ * @property {string} id
+ * @property {ServerConfig} config
+ * @property {string} status - 'disconnected' | 'connecting' | 'connected' | 'error' | 'disconnecting'
+ * @property {string} [connectedAt]
+ * @property {string} [lastError]
+ * @property {string[]} tools
+ * @property {string[]} resources
+ * @property {string[]} prompts
+ * @property {any} client - MCP client instance
+ */
+
+export class ServerRegistry {
+  constructor() {
+    this.servers = new Map();
+    this.healthCheckIntervals = new Map();
+  }
+
+  // Register a server configuration
+  register(config) {
+    const existing = this.servers.get(config.name);
+    if (existing) {
+      // Update config
+      existing.config = config;
+      return existing;
+    }
+
+    const connection = {
+      id: uuidv4(),
+      config,
+      status: 'disconnected',
+      tools: [],
+      resources: [],
+      prompts: [],
+      client: null,
+    };
+
+    this.servers.set(config.name, connection);
+    return connection;
+  }
+
+  // Get server connection
+  get(name) {
+    return this.servers.get(name);
+  }
+
+  // Get all servers
+  getAll() {
+    return Array.from(this.servers.values());
+  }
+
+  // Get connected servers
+  getConnected() {
+    return Array.from(this.servers.values()).filter(s => s.status === 'connected');
+  }
+
+  // Connect to a server
+  async connect(name) {
+    const server = this.servers.get(name);
+    if (!server) throw new Error(`Server ${name} not registered`);
+    if (server.status === 'connected') return server;
+    if (server.status === 'connecting') {
+      // Wait for existing connection attempt
+      await this.waitForConnection(name);
+      return this.servers.get(name);
+    }
+
+    server.status = 'connecting';
+    server.lastError = undefined;
+
+    try {
+      const client = await this.createClient(server.config);
+      server.client = client;
+
+      // Initialize MCP session
+      await this.initializeSession(client, server.config);
+
+      // Discover capabilities
+      await this.discoverCapabilities(server);
+
+      server.status = 'connected';
+      server.connectedAt = new Date().toISOString();
+
+      // Start health checks
+      this.startHealthCheck(server);
+
+      return server;
+    } catch (error) {
+      server.status = 'error';
+      server.lastError = error instanceof Error ? error.message : String(error);
+      // A failed handshake must not leave the spawned child (or a half-open
+      // client) attached, or every retry leaks another process.
+      this.stopHealthCheck(name);
+      try {
+        await server.client?.close?.();
+      } catch { /* already dead */ }
+      server.client = null;
+      throw error;
+    }
+  }
+
+  // Disconnect from a server
+  async disconnect(name) {
+    const server = this.servers.get(name);
+    if (!server) return;
+    if (server.status === 'disconnected') return;
+
+    server.status = 'disconnecting';
+
+    // Stop health checks
+    this.stopHealthCheck(name);
+
+    // Close MCP client
+    if (server.client) {
+      try {
+        await server.client.close?.();
+      } catch (e) {
+        // Ignore close errors
+      }
+      server.client = null;
+    }
+
+    server.status = 'disconnected';
+    server.tools = [];
+    server.resources = [];
+    server.prompts = [];
+  }
+
+  // Connect to multiple servers (for task)
+  async connectForTask(serverNames) {
+    const results = await Promise.allSettled(
+      serverNames.map(name => this.connect(name))
+    );
+
+    const connected = [];
+    const errors = [];
+
+    for (const result of results) {
+      if (result.status === 'fulfilled') {
+        connected.push(result.value);
+      } else {
+        errors.push(result.reason);
+      }
+    }
+
+    if (errors.length > 0 && connected.length === 0) {
+      throw new AggregateError(errors, 'Failed to connect to any servers');
+    }
+
+    return connected;
+  }
+
+  // Auto-connect based on tool needs
+  async autoConnectForTools(toolNames) {
+    const neededServers = new Set();
+    const owns = (tool) => {
+      const name = typeof tool === 'string' ? tool : tool?.name;
+      return toolNames.includes(name);
+    };
+
+    for (const server of this.servers.values()) {
+      // server.tools is only filled after connecting; the registered config is
+      // the only capability list available before that, so consult both.
+      const configTools = server.config?.tools || [];
+      if (server.tools.some(owns) || configTools.some(owns)) {
+        neededServers.add(server.config.name);
+      }
+    }
+
+    return this.connectForTask(Array.from(neededServers));
+  }
+
+  // Private methods
+
+  async createClient(config) {
+    // In production, use @modelcontextprotocol/sdk
+    // This is a mock interface
+    switch (config.transport) {
+      case 'stdio':
+        return this.createStdioClient(config);
+      case 'streamable-http':
+        return this.createHttpClient(config);
+      case 'sse':
+        return this.createSSEClient(config);
+      default:
+        throw new Error(`Unknown transport: ${config.transport}`);
+    }
+  }
+
+  async createStdioClient(config) {
+    const { spawn } = await import('node:child_process');
+    const child = spawn(config.command || 'npx', config.args || [], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, ...config.env },
+    });
+
+    // JSON-RPC over stdio is request/response by id, and the stream is framed
+    // by newlines. Write-only `send()` made every caller read `undefined` as if
+    // it were the server's reply, so the handshake could never be validated.
+    const pending = new Map(); // id -> { resolve, reject, timer }
+    const listeners = new Set();
+    let buffer = '';
+
+    const settle = (id, fn) => {
+      const entry = pending.get(id);
+      if (!entry) return;
+      pending.delete(id);
+      clearTimeout(entry.timer);
+      fn(entry);
+    };
+
+    const dispatch = (msg) => {
+      if (msg && msg.id !== undefined) {
+        settle(msg.id, (entry) => (msg.error
+          ? entry.reject(new Error(msg.error.message || JSON.stringify(msg.error)))
+          : entry.resolve(msg)));
+      }
+      for (const handler of listeners) handler(msg);
+    };
+
+    child.stdout.on('data', (data) => {
+      buffer += data.toString();
+      let idx;
+      while ((idx = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, idx).trim();
+        buffer = buffer.slice(idx + 1);
+        if (!line) continue;
+        try { dispatch(JSON.parse(line)); } catch { /* non-JSON log line */ }
+      }
+    });
+    child.on('exit', (code) => {
+      for (const id of Array.from(pending.keys())) {
+        settle(id, (entry) => entry.reject(new Error(`MCP server exited (${code})`)));
+      }
+    });
+
+    return {
+      type: 'stdio',
+      process: child,
+      send: (msg) => {
+        child.stdin.write(JSON.stringify(msg) + '\n');
+        if (msg.id === undefined) return Promise.resolve({});
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            settle(msg.id, (entry) => entry.reject(new Error(`MCP request timeout: ${msg.method}`)));
+          }, config.requestTimeout || 30000);
+          pending.set(msg.id, { resolve, reject, timer });
+        });
+      },
+      onMessage: (handler) => {
+        listeners.add(handler);
+        return () => listeners.delete(handler);
+      },
+      close: async () => {
+        for (const id of Array.from(pending.keys())) {
+          settle(id, (entry) => entry.reject(new Error('MCP client closed')));
+        }
+        child.kill();
+      },
+    };
+  }
+
+  async createHttpClient(config) {
+    const baseUrl = config.url?.replace(/\/$/, '');
+    let sessionId = null;
+
+    return {
+      type: 'streamable-http',
+      url: baseUrl,
+      headers: config.headers || {},
+      async send(msg) {
+        const response = await fetch(`${baseUrl}/mcp`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            // Both are required by the streamable-HTTP transport; without
+            // Accept a spec-compliant server rejects the request.
+            Accept: 'application/json, text/event-stream',
+            ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}),
+            ...config.headers,
+          },
+          body: JSON.stringify(msg),
+        });
+        // The server assigns a session on initialize; every later request
+        // must present it or the session cannot continue.
+        const assigned = response.headers.get('mcp-session-id');
+        if (assigned) sessionId = assigned;
+        // Notifications get 202 Accepted with an empty body: .json() throws on it.
+        if (response.status === 202 || response.status === 204) return {};
+        if (!response.ok) {
+          throw new Error(`MCP HTTP ${response.status}: ${await response.text()}`);
+        }
+        const text = await response.text();
+        return text ? JSON.parse(text) : {};
+      },
+      close: async () => {},
+    };
+  }
+
+  async createSSEClient(config) {
+    // SSE client (deprecated)
+    return {
+      type: 'sse',
+      url: config.url,
+      headers: config.headers || {},
+      async send(msg) {
+        const response = await fetch(`${config.url}/mcp`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...config.headers,
+          },
+          body: JSON.stringify(msg),
+        });
+        return response.json();
+      },
+      close: async () => {},
+    };
+  }
+
+  async initializeSession(client, config) {
+    // MCP initialize handshake
+    const initMsg = {
+      jsonrpc: '2.0',
+      id: uuidv4(),
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-06-18',
+        capabilities: {
+          tools: config.capabilities?.tools !== false,
+          resources: config.capabilities?.resources !== false,
+          prompts: config.capabilities?.prompts !== false,
+          elicitation: config.capabilities?.elicitation === true,
+          structuredContent: config.capabilities?.structuredContent === true,
+        },
+        clientInfo: {
+          name: 'steroids-harness',
+          version: '0.0.2',
+        },
+      },
+    };
+
+    const response = await client.send(initMsg);
+    if (response.error) {
+      throw new Error(`Initialize failed: ${response.error.message}`);
+    }
+    if (!response.result) {
+      throw new Error('Initialize failed: server returned no result');
+    }
+
+    // Send initialized notification (no id, so no response is expected)
+    await client.send({
+      jsonrpc: '2.0',
+      method: 'notifications/initialized',
+    });
+  }
+
+  async discoverCapabilities(server) {
+    const client = server.client;
+    if (!client) return;
+
+    // Discover tools
+    if (server.config.capabilities?.tools !== false) {
+      try {
+        const response = await client.send({
+          jsonrpc: '2.0',
+          id: uuidv4(),
+          method: 'tools/list',
+        });
+        if (response.result?.tools) {
+          server.tools = response.result.tools.map((t) => t.name);
+        }
+      } catch (e) {
+        // Tools not supported
+      }
+    }
+
+    // Discover resources
+    if (server.config.capabilities?.resources !== false) {
+      try {
+        const response = await client.send({
+          jsonrpc: '2.0',
+          id: uuidv4(),
+          method: 'resources/list',
+        });
+        if (response.result?.resources) {
+          server.resources = response.result.resources.map((r) => r.uri);
+        }
+      } catch (e) {
+        // Resources not supported
+      }
+    }
+
+    // Discover prompts
+    if (server.config.capabilities?.prompts !== false) {
+      try {
+        const response = await client.send({
+          jsonrpc: '2.0',
+          id: uuidv4(),
+          method: 'prompts/list',
+        });
+        if (response.result?.prompts) {
+          server.prompts = response.result.prompts.map((p) => p.name);
+        }
+      } catch (e) {
+        // Prompts not supported
+      }
+    }
+  }
+
+  startHealthCheck(server) {
+    if (server.config.healthCheck?.interval) {
+      const interval = setInterval(async () => {
+        try {
+          await server.client.send({
+            jsonrpc: '2.0',
+            id: uuidv4(),
+            method: 'ping',
+          });
+        } catch (e) {
+          server.status = 'error';
+          server.lastError = e instanceof Error ? e.message : String(e);
+          this.stopHealthCheck(server.config.name);
+          // Could attempt reconnect here
+        }
+      }, server.config.healthCheck.interval);
+
+      this.healthCheckIntervals.set(server.config.name, interval);
+    }
+  }
+
+  stopHealthCheck(name) {
+    const interval = this.healthCheckIntervals.get(name);
+    if (interval) {
+      clearInterval(interval);
+      this.healthCheckIntervals.delete(name);
+    }
+  }
+
+  async waitForConnection(name, timeout = 30000) {
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+      const server = this.servers.get(name);
+      if (server?.status === 'connected' || server?.status === 'error') {
+        return;
+      }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    throw new Error(`Connection timeout for ${name}`);
+  }
+
+  // Get server by tool name
+  getServerForTool(toolName) {
+    for (const server of this.servers.values()) {
+      if (server.tools.includes(toolName)) {
+        return server;
+      }
+    }
+    return undefined;
+  }
+
+  // Get server by resource URI
+  getServerForResource(uri) {
+    for (const server of this.servers.values()) {
+      if (server.resources.some(r => uri.startsWith(r))) {
+        return server;
+      }
+    }
+    return undefined;
+  }
+
+  // Get server by prompt name
+  getServerForPrompt(promptName) {
+    for (const server of this.servers.values()) {
+      if (server.prompts.includes(promptName)) {
+        return server;
+      }
+    }
+    return undefined;
+  }
+
+  // Cleanup all
+  async shutdown() {
+    for (const name of this.servers.keys()) {
+      await this.disconnect(name);
+    }
+    for (const interval of this.healthCheckIntervals.values()) {
+      clearInterval(interval);
+    }
+    this.healthCheckIntervals.clear();
+  }
+}
+
+// Singleton
+let globalRegistry = null;
+
+export function getServerRegistry() {
+  if (!globalRegistry) {
+    globalRegistry = new ServerRegistry();
+  }
+  return globalRegistry;
+}
+
+export function setServerRegistry(registry) {
+  globalRegistry = registry;
+}

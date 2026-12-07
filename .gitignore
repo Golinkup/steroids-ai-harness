@@ -19,3 +19,5 @@ node_modules/
 # evidence scratch
 shots/
 screenshots/
+# harness runtime checkpoints
+.harness/

@@ -1,0 +1,46 @@
+name: Steroids Harness CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 2 * * *'  # Daily at 2 AM UTC
+
+env:
+  NODE_VERSION: '22'
+  HARNESS_LOCAL_GATE: '1'
+
+jobs:
+  test:
+    name: Lint & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: npm install
+      - run: npx oxlint --deny-warnings
+      - run: npm run test:all
+
+  smoke:
+    name: CLI Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: npm install
+      - run: node harness/run.mjs status
+      - run: node harness/run.mjs lessons --json
+      - run: node harness/run.mjs tools catalog
+      - run: node harness/run.mjs memory stats
+      - run: node harness/run.mjs server list
+      - run: node harness/run.mjs mcp:inspect
+      - name: Doctor (fails only when not ready)
+        run: |
+          node harness/run.mjs doctor --json > doctor.json || true
+          node -e "const d=require('./doctor.json'); if(!d.ready){console.error(d);process.exit(1)}"

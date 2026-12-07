@@ -26,6 +26,9 @@ async function* silentStream(signal) {
     if (signal.aborted) return resolve();
     signal.addEventListener("abort", resolve, { once: true });
   });
+  // The stream is intentionally empty; this keeps it a generator (it is
+  // consumed with `for await`) without yielding any values.
+  yield* [];
 }
 
 export function createCtx({ sessionID = idle.sessionID } = {}) {

@@ -129,7 +129,7 @@ function pickSession() {
   try {
     const out = spawnSync(NODE, [path.join(HOME, ".steroids/harness/run.mjs"), "sessions"],
       { encoding: "utf8", timeout: 10000 }).stdout || "";
-    const line = out.split(/\r?\n/).find((l) => /^ses_/.test(l));
+    const line = out.split(/\r?\n/).find((l) => l.startsWith("ses_"));
     if (line) return line.trim().split(/\s+/)[0];
   } catch { /* fall through */ }
   // No live tab found. A shared fallback id would make two queued tasks share

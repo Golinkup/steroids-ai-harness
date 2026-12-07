@@ -1,0 +1,16 @@
+GIF89aPlaceholder for 30s demo GIF showing:
+1. node harness/run.mjs context
+2. node harness/run.mjs graph init --task demo-1 --goal "test graph engine"
+3. node harness/run.mjs graph plan "build context" "discover tools" "execute" "verify" "gate"
+4. node harness/run.mjs graph run --max-steps 10
+5. node harness/run.mjs tools search --query "search for files"
+6. node harness/run.mjs tools schema --tool read_file
+7. node harness/run.mjs tools call --tool read_file --args '{"path": "README.md"}'
+8. node harness/run.mjs memory stats
+9. node harness/run.mjs mcp:capabilities
+10. node harness/run.mjs gate (LOCAL_PASS)
+
+Replace this file with actual GIF recorded via:
+- macOS: Cmd+Shift+5 → record → export as GIF
+- Or use: https://github.com/derhuerst/gifify
+- Or: ffmpeg -i recording.mp4 -vf "fps=10,scale=800:-1:flags=lanczos" -c:v gif demo.gif

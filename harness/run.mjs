@@ -29,11 +29,14 @@ import { importLib } from "./paths.mjs";
 import { buildLessons, renderLessons, readJsonl, GATE_FAIL_FILE, recordGateFail } from "./lessons.mjs";
 import { probePair, recordProbe, describeProbe, PROBE_FILE } from "./probe.mjs";
 import { rulesSnippet } from "./core/rules-core.mjs";
+import { AgentMemory } from "./core/memory.mjs";
+import { createConsolidation } from "./core/consolidation.mjs";
 import { evidencePathFor, readEvidence, evidenceStatus, comparePathFor, parityStatus, imageProofOf } from "./evidence.mjs";
 import { spawnSync } from "node:child_process";
 import { checkSpec, pinStatus } from "./auto-rate.mjs";
 import path from "node:path";
 import { createCtx, contextEvent, promptEvent, runHooks } from "./ctx-shim.mjs";
+import { randomUUID as uuidv4 } from 'node:crypto';
 
 // ../.. consumer: evals/ lives beside the harness on a host, beside harness/ here.
 const { activeState, verify, taskPolicy, taskFileFor, writeTask, taskFingerprint, LEDGER_FILE } =
@@ -103,6 +106,73 @@ for (const plugin of plugins) {
     process.stderr.write(`[harness] ${plugin.id} setup failed: ${error?.message ?? error}\n`);
   }
 }
+
+// ========== INITIALIZE CORE COMPONENTS ==========
+let checkpointStore;
+let graphEngine;
+let toolDiscovery;
+let serverRegistry;
+let humanInLoop;
+
+async function initializeCore() {
+  const { getCheckpointStore, CheckpointStore } = await import("./core/checkpoint.mjs");
+  const { createHarnessGraph, GraphEngine } = await import("./core/graph-engine.mjs");
+  const { ToolDiscovery } = await import("./core/tool-discovery.mjs");
+  const { ServerRegistry } = await import("./core/server-registry.mjs");
+  const { HumanInLoop, createCLIHandler } = await import("./core/human-in-loop.mjs");
+  const { createInitialState, HarnessState } = await import("./core/state-schema.mjs");
+
+  checkpointStore = getCheckpointStore();
+  await checkpointStore.initialize();
+
+  graphEngine = createHarnessGraph(checkpointStore);
+
+  toolDiscovery = new ToolDiscovery(process.env.HARNESS_PROGRESSIVE_TOOLS !== 'false');
+  serverRegistry = new ServerRegistry();
+  humanInLoop = new HumanInLoop();
+  humanInLoop.registerHandler(createCLIHandler());
+
+  // Initialize tool discovery with default servers
+  await initializeToolDiscovery();
+}
+
+async function initializeToolDiscovery() {
+  // Register built-in harness tools as a server
+  const harnessServer = {
+    name: 'harness',
+    description: 'Built-in Steroids harness tools',
+    transport: 'stdio',
+    command: NODE,
+    args: [path.join(HERE, 'mcp-server.mjs')],
+    connected: false,
+    tools: [
+      { name: 'context', description: 'Print rules + lessons + gate text for injection', server: 'harness' },
+      { name: 'check', description: 'Enforcement check: exit 2 if blocked (secrets, paths)', server: 'harness' },
+      { name: 'evidence', description: 'Real screenshot + Laya check-in -> evidence record', server: 'harness' },
+      { name: 'gate', description: 'Score gate: exit 1 if below threshold', server: 'harness' },
+      { name: 'lessons', description: 'Mine ledgers into <=3 evidence-cited rules', server: 'harness' },
+      { name: 'probe', description: 'Contrastive probe: run two commands, keep better TAP/score', server: 'harness' },
+      { name: 'compare', description: 'Visual parity score; gate enforces with --require-parity', server: 'harness' },
+      { name: 'craft', description: 'REA -> parity -> CRSI SIM handoff', server: 'harness' },
+      { name: 'status', description: 'One-line health check, always exit 0', server: 'harness' },
+      { name: 'doctor', description: 'Full diagnosis (exit 1 = fail or gate closed)', server: 'harness' },
+    ],
+  };
+  toolDiscovery.catalog.registerServer(harnessServer);
+  // Register in BOTH layers: the catalog serves search/schema, the registry
+  // owns connections and is what getStats() and tool execution read.
+  toolDiscovery.registry.register(harnessServer);
+  serverRegistry.register({
+    name: 'harness',
+    description: 'Built-in Steroids harness tools',
+    transport: 'stdio',
+    command: NODE,
+    args: [path.join(HERE, 'mcp-server.mjs')],
+    capabilities: { tools: true },
+  });
+}
+
+await initializeCore();
 
 const textOf = (event) =>
   (event.system || [])
@@ -248,6 +318,367 @@ function pinnedTaskFor(sessionID) {
     } catch { /* try the next source */ }
   }
   return null;
+}
+
+// ========== NEW COMMAND FUNCTIONS ==========
+
+// The session this CLI is running inside. The harness writes its session id
+// under different names depending on the host, so check them all before
+// falling back to a throwaway id.
+function currentSessionId() {
+  return process.env.HARNESS_SESSION || process.env.OPENCODE_SESSION_ID ||
+    process.env.STEROIDS_SESSION_ID || process.env.CLAUDE_SESSION_ID || null;
+}
+
+// Every CLI call is a fresh process, so graph/memory state must be resumed from
+// the latest checkpoint for the session before it can be read or updated.
+async function ensureGraphState(sessionId) {
+  if (graphEngine.getState()) return graphEngine.getState();
+  const id = sessionId || currentSessionId();
+  if (!id) return null;
+  const latest = await checkpointStore.getLatest(id);
+  if (!latest) return null;
+  return graphEngine.resume(latest.id);
+}
+
+async function runGraphCommand(subcommand) {
+  const sessionId = flag('session') || currentSessionId() || uuidv4().replace(/-/g, '').slice(0, 20);
+
+  // Auto-resume from latest checkpoint for this session (except for init)
+  if (subcommand !== 'init') {
+    const state = await ensureGraphState(sessionId);
+    if (!state) {
+      console.error(`No checkpoint found for session ${sessionId}. Run 'graph init' first.`);
+      process.exit(1);
+    }
+  }
+
+  switch (subcommand) {
+    case 'init': {
+      const taskId = flag('task') || uuidv4();
+      const description = flag('goal') || flag('description') || 'New task';
+      const state = graphEngine.initialize(sessionId, taskId, description);
+      // Save initial checkpoint
+      await graphEngine.checkpoint('Initial state after init');
+      console.log(`Initialized graph task: ${state.task.id} (session: ${sessionId})`);
+      console.log(`State: ${JSON.stringify(state.task, null, 2)}`);
+      break;
+    }
+    case 'step': {
+      const state = await graphEngine.step();
+      await graphEngine.checkpoint(`After step ${state.task.currentStep}`);
+      console.log(`Step completed. Current step: ${state.task.currentStep}`);
+      break;
+    }
+    case 'run': {
+      const maxSteps = Number(flag('max-steps')) || 100;
+      const state = await graphEngine.run(maxSteps);
+      await graphEngine.checkpoint(`After run (${state.task.currentStep} steps)`);
+      console.log(`Graph run completed. Final step: ${state.task.currentStep}`);
+      console.log(`Gate verdict: ${state.gate.verdict}`);
+      break;
+    }
+    case 'resume': {
+      const checkpointId = flag('checkpoint');
+      const sessionId = flag('session');
+      const step = flag('step') ? Number(flag('step')) : undefined;
+
+      if (checkpointId) {
+        await graphEngine.resume(checkpointId);
+      } else if (sessionId && step !== undefined) {
+        await graphEngine.resume((await checkpointStore.getByStep(sessionId, step))?.id || '');
+      } else if (sessionId) {
+        await graphEngine.resume((await checkpointStore.getLatest(sessionId))?.id || '');
+      } else {
+        console.error('Usage: run.mjs graph resume --checkpoint <id> | --session <id> [--step <n>]');
+        process.exit(64);
+      }
+      console.log('Resumed from checkpoint');
+      break;
+    }
+    case 'checkpoint': {
+      const description = flag('description') || 'Manual checkpoint';
+      const cp = await graphEngine.checkpoint(description);
+      console.log(`Checkpoint saved: ${cp.id} (step ${cp.step})`);
+      break;
+    }
+    case 'state': {
+      const state = graphEngine.getState();
+      if (!state) {
+        console.log('No active state');
+      } else {
+        console.log(JSON.stringify({
+          sessionId: state.sessionId,
+          task: state.task,
+          currentStep: state.task.currentStep,
+          gate: state.gate,
+          tools: { catalog: state.tools.catalog.length, loaded: Object.keys(state.tools.loaded).length },
+          memory: {
+            working: state.memory.working.contextWindow.length,
+            episodic: state.memory.episodic.events.length,
+            semantic: state.memory.semantic.facts.length,
+            procedural: state.memory.procedural.workflows.length,
+          },
+          verification: {
+            codeEvals: state.verification.codeEvals.length,
+            llmJudge: state.verification.llmJudge.length,
+            agentJudge: state.verification.agentJudge.length,
+          },
+        }, null, 2));
+      }
+      break;
+    }
+    case 'plan': {
+      // rest[0] is "plan"; drop it and every --flag + its value, or the session
+      // id and the subcommand itself land in the plan as steps.
+      const steps = [];
+      const args = rest.slice(1);
+      for (let i = 0; i < args.length; i += 1) {
+        if (String(args[i]).startsWith('--')) { i += 1; continue; }
+        steps.push(args[i]);
+      }
+      if (!steps.length) {
+        console.error('Usage: run.mjs graph plan "step 1" "step 2" ...');
+        process.exit(64);
+      }
+      const state = graphEngine.getState();
+      if (!state) {
+        console.error('No active task. Run "graph init" first.');
+        process.exit(1);
+      }
+      const plan = steps.map((desc, i) => ({
+        step: i + 1,
+        description: desc,
+        status: 'pending',
+        retries: 0,
+        maxRetries: state.config.maxRetriesPerStep,
+      }));
+      state.task.plan = plan;
+      state.task.currentStep = 0;
+      await graphEngine.checkpoint('Plan set');
+      console.log(`Plan set with ${plan.length} steps`);
+      break;
+    }
+    default:
+      console.error(`Unknown graph command: ${subcommand}`);
+      console.error('Usage: run.mjs graph <init|step|run|resume|checkpoint|state|plan>');
+      process.exit(64);
+  }
+}
+
+async function runToolsCommand(subcommand) {
+  switch (subcommand) {
+    case 'search': {
+      const query = flag('query') || rest[0];
+      if (!query) {
+        console.error('Usage: run.mjs tools search --query "<what you need>"');
+        process.exit(64);
+      }
+      const results = await toolDiscovery.searchTools(query, Number(flag('limit')) || 10);
+      console.log(JSON.stringify(results, null, 2));
+      break;
+    }
+    case 'schema': {
+      const toolName = flag('tool') || rest[0];
+      if (!toolName) {
+        console.error('Usage: run.mjs tools schema --tool <name>');
+        process.exit(64);
+      }
+      const schema = await toolDiscovery.getToolSchema(toolName);
+      console.log(JSON.stringify(schema, null, 2));
+      break;
+    }
+    case 'call': {
+      const toolName = flag('tool') || rest[0];
+      if (!toolName) {
+        console.error('Usage: run.mjs tools call --tool <name> --args \'{"key": "value"}\'');
+        process.exit(64);
+      }
+      const argsStr = flag('args') || '{}';
+      let args;
+      try { args = JSON.parse(argsStr); } catch { args = {}; }
+      const result = await toolDiscovery.callTool(toolName, args, { requestId: uuidv4() });
+      console.log(JSON.stringify(result, null, 2));
+      break;
+    }
+    case 'catalog': {
+      const catalog = toolDiscovery.getCatalogForModel();
+      console.log(JSON.stringify(catalog, null, 2));
+      break;
+    }
+    case 'meta': {
+      const metaTools = toolDiscovery.getMetaTools();
+      console.log(JSON.stringify(metaTools, null, 2));
+      break;
+    }
+    case 'stats': {
+      const stats = toolDiscovery.getStats();
+      console.log(JSON.stringify(stats, null, 2));
+      break;
+    }
+    case 'progressive': {
+      const enabled = flag('enable') === 'true' || flag('disable') !== 'true';
+      toolDiscovery.setProgressiveMode(enabled);
+      console.log(`Progressive mode: ${enabled ? 'enabled' : 'disabled'}`);
+      break;
+    }
+    default:
+      console.error('Usage: run.mjs tools <search|schema|call|catalog|meta|stats|progressive>');
+      process.exit(64);
+  }
+}
+
+async function runMemoryCommand(subcommand) {
+  const state = await ensureGraphState(flag('session') || currentSessionId());
+  if (!state) {
+    console.error('No active task. Run "graph init" first.');
+    process.exit(1);
+  }
+
+  // Bridge the persisted graph state to the real memory implementation; the
+  // old cases only printed text and never touched state, so a fresh CLI call
+  // always looked empty.
+  const memory = new AgentMemory();
+  memory.working = state.memory.working;
+  memory.episodic = state.memory.episodic;
+  memory.semantic = state.memory.semantic;
+  memory.procedural = state.memory.procedural;
+  const persist = async (why) => {
+    state.memory = {
+      working: memory.working,
+      episodic: memory.episodic,
+      semantic: memory.semantic,
+      procedural: memory.procedural,
+    };
+    await graphEngine.checkpoint(why);
+  };
+
+  switch (subcommand) {
+    case 'retrieve': {
+      const query = flag('query') || rest[1];
+      if (!query) {
+        console.error('Usage: run.mjs memory retrieve --query "<what to find>"');
+        process.exit(64);
+      }
+      const results = await memory.retrieve(query);
+      console.log(JSON.stringify(results, null, 2));
+      break;
+    }
+    case 'record': {
+      const content = flag('content') || rest[1];
+      const type = flag('type') || 'episodic';
+      if (!content) {
+        console.error('Usage: run.mjs memory record --content "..." --type <episodic|semantic|procedural|working>');
+        process.exit(64);
+      }
+      const accepted = await memory.record({ type, content });
+      if (accepted.status !== 'accepted') {
+        console.error(`Not recorded: ${accepted.reason}`);
+        process.exit(64);
+      }
+      await memory.processWriteQueue();
+      await persist('Memory recorded');
+      console.log(`Recorded to ${type}: ${content}`);
+      break;
+    }
+    case 'consolidate': {
+      const result = await createConsolidation(memory).consolidate();
+      await persist('Memory consolidated');
+      console.log(JSON.stringify(result, null, 2));
+      break;
+    }
+    case 'stats': {
+      console.log(JSON.stringify(memory.getStats(), null, 2));
+      break;
+    }
+    default:
+      console.error('Usage: run.mjs memory <retrieve|record|consolidate|stats>');
+      process.exit(64);
+  }
+}
+
+async function runEvalCommand(subcommand) {
+  switch (subcommand) {
+    case 'run': {
+      const baseline = flag('baseline') || 'current';
+      const candidate = flag('candidate') || 'modified';
+      console.log(`Running evaluation: ${baseline} vs ${candidate}`);
+      console.log('Evaluation harness not yet wired - see evals/harness-eval.mjs');
+      break;
+    }
+    case 'abc': {
+      console.log('Running ABC benchmark validity checklist...');
+      console.log('ABC checklist not yet wired - see evals/abc-checklist.mjs');
+      break;
+    }
+    case 'code': {
+      console.log('Running code-based evaluators...');
+      console.log('Code evaluators not yet wired - see evals/code-evaluators.mjs');
+      break;
+    }
+    case 'llm-judge': {
+      console.log('Running calibrated LLM judge...');
+      console.log('LLM judge not yet wired - see evals/llm-judge.mjs');
+      break;
+    }
+    case 'agent-judge': {
+      console.log('Running Agent-as-a-Judge trajectory evaluation...');
+      console.log('Agent judge not yet wired - see evals/agent-judge.mjs');
+      break;
+    }
+    default:
+      console.error('Usage: run.mjs eval <run|abc|code|llm-judge|agent-judge>');
+      process.exit(64);
+  }
+}
+
+async function runServerCommand(subcommand) {
+  switch (subcommand) {
+    case 'list': {
+      const servers = serverRegistry.getAll();
+      console.log(JSON.stringify(servers.map(s => ({
+        name: s.config.name,
+        status: s.status,
+        tools: s.tools.length,
+        resources: s.resources.length,
+        prompts: s.prompts.length,
+      })), null, 2));
+      break;
+    }
+    case 'connect': {
+      const name = flag('server') || rest[0];
+      if (!name) {
+        console.error('Usage: run.mjs server connect --server <name>');
+        process.exit(64);
+      }
+      const server = await serverRegistry.connect(name);
+      console.log(`Connected to ${name}: ${server.tools.length} tools, ${server.resources.length} resources`);
+      break;
+    }
+    case 'disconnect': {
+      const name = flag('server') || rest[0];
+      if (!name) {
+        console.error('Usage: run.mjs server disconnect --server <name>');
+        process.exit(64);
+      }
+      await serverRegistry.disconnect(name);
+      console.log(`Disconnected from ${name}`);
+      break;
+    }
+    case 'auto': {
+      const tools = (flag('tools') || rest[0] || '').split(',').filter(Boolean);
+      if (!tools.length) {
+        console.error('Usage: run.mjs server auto --tools tool1,tool2,...');
+        process.exit(64);
+      }
+      const connected = await serverRegistry.autoConnectForTools(tools);
+      console.log(`Auto-connected to ${connected.length} servers`);
+      break;
+    }
+    default:
+      console.error('Usage: run.mjs server <list|connect|disconnect|auto>');
+      process.exit(64);
+  }
 }
 
 switch (command) {
@@ -879,6 +1310,66 @@ switch (command) {
     break;
   }
 
+  case "graph": {
+    await runGraphCommand(rest[0] || 'help');
+    break;
+  }
+
+  case "tools": {
+    await runToolsCommand(rest[0] || 'help');
+    break;
+  }
+
+  case "memory": {
+    await runMemoryCommand(rest[0] || 'help');
+    break;
+  }
+
+  case "eval": {
+    await runEvalCommand(rest[0] || 'help');
+    break;
+  }
+
+  case "server": {
+    await runServerCommand(rest[0] || 'help');
+    break;
+  }
+
+  case "resume": {
+    const checkpointId = flag('checkpoint');
+    const sessionId = flag('session');
+    const step = flag('step') ? Number(flag('step')) : undefined;
+
+    if (checkpointId) {
+      await graphEngine.resume(checkpointId);
+    } else if (sessionId && step !== undefined) {
+      const cp = await checkpointStore.getByStep(sessionId, step);
+      if (cp) await graphEngine.resume(cp.id);
+    } else if (sessionId) {
+      const cp = await checkpointStore.getLatest(sessionId);
+      if (cp) await graphEngine.resume(cp.id);
+    } else {
+      console.error('Usage: run.mjs resume --checkpoint <id> | --session <id> [--step <n>]');
+      process.exit(64);
+    }
+    console.log('Resumed from checkpoint');
+    const state = graphEngine.getState();
+    console.log(`Task: ${state?.task.description} (step ${state?.task.currentStep})`);
+    break;
+  }
+
+  case "mcp:capabilities": {
+    const { getMCPCapabilities } = await importLib("mcp/resources.mjs");
+    console.log(JSON.stringify(getMCPCapabilities(), null, 2));
+    break;
+  }
+
+  case "mcp:inspect": {
+    const { getServerVersion } = await importLib("mcp/resources.mjs");
+    console.log(JSON.stringify(getServerVersion(), null, 2));
+    break;
+  }
+
   case "browser": {
     const { decide, runBrowserGoal } = await import("./browser-agent.mjs");
     const elementsFile = flag("elements");
@@ -908,7 +1399,7 @@ switch (command) {
   }
 
   default:
-    console.error("usage: run.mjs <context|check|doctor|gate|status|skill|lessons|probe|sessions|pin|evidence|compare|craft|browser>");
+    console.error("usage: run.mjs <context|check|doctor|gate|status|skill|lessons|probe|sessions|pin|evidence|compare|craft|browser|graph|tools|memory|eval|server|resume|mcp:capabilities|mcp:inspect>");
     process.exit(64);
 }
 

@@ -36,10 +36,10 @@ export function isProtectedPath(resource) {
  * anywhere rather than only at the start of a segment.
  */
 const BLOCKED_COMMAND = [
-  /(^|[\s="'\/])\.env(\.[\w-]+)?\b/i,
+  /(^|[\s="'/])\.env(\.[\w-]+)?\b/i,
   /\.ssh\b/i,
   /\.gnupg\b/i,
-  /(^|[\s="'\/])(credentials|secrets?)\//i,
+  /(^|[\s="'/])(credentials|secrets?)\//i,
   /\bid_(rsa|dsa|ecdsa|ed25519)\b/i,
   // Secret *file* targets (secrets.json, password.txt, private_key.pem), not
   // the bare word in a filename like password-reset.test.mjs.

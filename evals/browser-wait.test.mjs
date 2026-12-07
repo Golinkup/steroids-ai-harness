@@ -117,7 +117,7 @@ test('runBrowserGoal retries once when a live SPA re-renders mid-click', async (
   assert.equal(result.steps.length, 2);
   assert.equal(actCalls, 3);
   assert.equal(decideCalls, 3);
-  assert.ok(result.history.some((h) => /^retry 1:/.test(h)), 'expected a recorded DOM-race retry');
+  assert.ok(result.history.some((h) => h.startsWith("retry 1:")), 'expected a recorded DOM-race retry');
   assert.equal(result.steps[0].retries, 1, 'first step carries the retry count');
   assert.equal(result.steps[1].result.done, true, 'loop stops when an action reports done');
 });
