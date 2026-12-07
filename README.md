@@ -163,7 +163,7 @@ To use as the steroids harness on a host, point `run.mjs` at `harness/` and syml
 Verify the clone (still no `npm install` — stdlib only):
 
 ```bash
-node --test evals/*.test.mjs   # 30 tests, 30 pass — glob form; `evals/` alone is broken
+node --test evals/*.test.mjs   # 33 tests, 33 pass — glob form; `evals/` alone is broken
 ```
 
 ### Host layout
@@ -203,7 +203,7 @@ Both were verified to run clean from a fresh clone this way.
   `evals/` (`auto-rate-regression`, `evidence-regression`, `scoring-regression`) are
   self-contained — they import only `./harness-score.mjs` and `../harness/*.mjs`
   siblings that are in this repo — so they run from a plain clone:
-  `node --test evals/*.test.mjs` → 30 tests, 30 pass, 0 fail (Node v24.22.0).
+  `node --test evals/*.test.mjs` → 33 tests, 33 pass, 0 fail (Node v24.22.0).
   Use the glob form; the directory form `node --test evals/` fails with
   `MODULE_NOT_FOUND` on Node ≥ 20 (Node treats the directory as a test-file entry).
 - There are two copies of `evals/harness-score.mjs` on the authoring host; this one is

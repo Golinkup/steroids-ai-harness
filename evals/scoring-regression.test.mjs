@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseProof, proofOf, taskFingerprint } from './harness-score.mjs';
 import { readGateCache, describeGate, localGateOpen, localVerdict, vmVerdict } from '../harness/gate-cache.mjs';
+import { buildLessons, mineGateFails, recordGateFail, readJsonl } from '../harness/lessons.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const tempDir = (t) => {
@@ -131,6 +132,30 @@ test('verdict labels: stale VM is VM_UNKNOWN, no task is LOCAL_UNKNOWN, green pi
     policy: { threshold: 100 }, pin: { pinned: true, ok: true }, below: false, proseOpen: false };
   assert.equal(localVerdict(green).label, 'LOCAL_PASS');
   assert.equal(localVerdict({ ...green, below: true }).label, 'LOCAL_FAIL');
+});
+
+test('Reflexion: LOCAL_FAIL rows mine into a gate lesson the next context injects', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'gate-fails.jsonl');
+  recordGateFail({ reason: 'task t9 40/100 below threshold', taskId: 't9' }, file);
+  recordGateFail({ reason: 'task t9 40/100 below threshold', taskId: 't9' }, file);
+  const rows = readJsonl(file);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(mineGateFails(rows), [
+    { taskId: 't9', reason: 'task t9 40/100 below threshold', fails: 2, last: rows[1].ts },
+  ]);
+  const lessons = buildLessons({ gateFails: rows });
+  assert.equal(lessons[0].kind, 'gate-fail');
+  assert.match(lessons[0].text, /LOCAL_FAIL.*x2.*fix this reason/);
+  assert.equal(mineGateFails([{ label: 'LOCAL_PASS', reason: 'x' }]).length, 0);
+});
+
+test('Reflexion 3-strikes: third identical LOCAL_FAIL renders STOP/BLOCKED, not retry advice', () => {
+  const row = (ts) => ({ label: 'LOCAL_FAIL', reason: 'task t9 40/100 below threshold', taskId: 't9', ts });
+  const now = new Date().toISOString();
+  const lessons = buildLessons({ gateFails: [row(now), row(now), row(now)] });
+  assert.equal(lessons[0].kind, 'gate-fail');
+  assert.match(lessons[0].text, /x3.*STOP\/BLOCKED.*do not retry identically/);
 });
 
 test('taskFingerprint is deterministic and object-check key-order independent', () => {

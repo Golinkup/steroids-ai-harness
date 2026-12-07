@@ -26,7 +26,7 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, rea
 import { readGateCache, maybeRefresh, describeGate, formatAge, GATE_FILE, localGateOpen, localVerdict, vmVerdict } from "./gate-cache.mjs";
 import { runDoctor } from "./doctor.mjs";
 import { importLib } from "./paths.mjs";
-import { buildLessons, renderLessons, readJsonl } from "./lessons.mjs";
+import { buildLessons, renderLessons, readJsonl, GATE_FAIL_FILE, recordGateFail } from "./lessons.mjs";
 import { probePair, recordProbe, describeProbe, PROBE_FILE } from "./probe.mjs";
 import { rulesSnippet } from "./core/rules-core.mjs";
 import { evidencePathFor, readEvidence, evidenceStatus, comparePathFor, parityStatus, imageProofOf } from "./evidence.mjs";
@@ -206,6 +206,7 @@ function minedLessons(days) {
     ratings: readJsonl(RATINGS_FILE),
     ledger: readJsonl(LEDGER_FILE),
     probes: readJsonl(PROBE_FILE),
+    gateFails: readJsonl(GATE_FAIL_FILE),
     ...(Number(days) > 0 ? { days: Number(days) } : {}),
   });
 }
@@ -283,7 +284,7 @@ switch (command) {
       break;
     }
     console.log(renderLessons(lessons) ?? "no lessons yet: the ledgers record no failed checks");
-    console.log(`sources: ${[RATINGS_FILE, LEDGER_FILE, PROBE_FILE].join(", ")}`);
+    console.log(`sources: ${[RATINGS_FILE, LEDGER_FILE, PROBE_FILE, GATE_FAIL_FILE].join(", ")}`);
     break;
   }
 
@@ -808,6 +809,12 @@ switch (command) {
     console.log(`LOCAL: ${local}`);
     console.log(`VM_VERDICT: ${vmV.label}${vmV.label === "VM_UNKNOWN" ? " (stale/unreachable cache is unknown, not a pass and not a local fail)" : ""}`);
     console.log(`LOCAL_VERDICT: ${localV.label}${localV.reason ? ` — ${localV.reason}` : localV.taskId ? ` — task ${localV.taskId} ${localV.score}/${localV.threshold}` : ""}`);
+    // Reflexion: a LOCAL_FAIL is written down once, here, so the next context
+    // injects the reason instead of the agent rediscovering it. Recording
+    // never changes the verdict and never throws into the gate.
+    if (localV.label === "LOCAL_FAIL") {
+      try { recordGateFail({ reason: localV.reason, taskId: task.task?.id ?? null, score: task.score ?? null, threshold: policy.threshold }); } catch { /* ledger is best-effort */ }
+    }
     // `tick` uses this: a fresh VM cache is not a task, and an inactive or
     // unapproved task must not let the queue finish an item.
     const required = flag('require-task');

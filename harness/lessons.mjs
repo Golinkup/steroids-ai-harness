@@ -10,7 +10,35 @@
 // Every line below carries runs/fails or a measured score delta. No prose that
 // nothing in the ledgers supports.
 
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+/** Reflexion ledger: one row per gate run that closed on LOCAL_FAIL. */
+export const GATE_FAIL_FILE = process.env.HARNESS_GATE_FAIL_FILE
+  || path.join(process.env.HOME || "/home/TWIG", ".steroids/harness/state/gate-fails.jsonl");
+
+/** Append one LOCAL_FAIL verdict. Evidence is never rewritten; never throws to the gate. */
+export function recordGateFail(row, file = GATE_FAIL_FILE) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  appendFileSync(file, `${JSON.stringify({ ts: new Date().toISOString(), kind: "gate", label: "LOCAL_FAIL", ...row })}\n`);
+  return file;
+}
+
+/** Group gate-fail rows by task+reason; the count is the lesson's evidence. */
+export function mineGateFails(rows = [], { days = DEFAULT_WINDOW_DAYS } = {}) {
+  const byKey = new Map();
+  for (const row of rows) {
+    if (row?.label !== "LOCAL_FAIL" || !inWindow(row.ts, days)) continue;
+    const taskId = typeof row.taskId === "string" && row.taskId ? row.taskId : "no-task";
+    const reason = typeof row.reason === "string" && row.reason ? row.reason : "unknown";
+    const key = `${taskId}|${reason}`;
+    const prev = byKey.get(key) ?? { taskId, reason, fails: 0, last: "" };
+    prev.fails += 1;
+    if (String(row.ts ?? "") > prev.last) prev.last = String(row.ts ?? "");
+    byKey.set(key, prev);
+  }
+  return [...byKey.values()].sort((a, b) => b.fails - a.fails);
+}
 
 export const MAX_LESSONS = 3;
 /** Only recent evidence guides the next task; a year-old failure is history. */
@@ -110,8 +138,22 @@ const short = (cmd, max = 60) => {
  * Weights are deliberately simple: how often it failed, then how recently.
  * Returns [{ kind, text, evidence }] — never throws on a missing ledger.
  */
-export function buildLessons({ ratings = [], ledger = [], probes = [], max = MAX_LESSONS, days = DEFAULT_WINDOW_DAYS } = {}) {
+export function buildLessons({ ratings = [], ledger = [], probes = [], gateFails = [], max = MAX_LESSONS, days = DEFAULT_WINDOW_DAYS } = {}) {
   const candidates = [];
+
+  for (const fail of mineGateFails(gateFails, { days })) {
+    // Loop rule (3-strikes): one or two failures teach the fix; the third
+    // identical failure means the approach is wrong — stop, don't retry it.
+    const blocked = fail.fails >= 3;
+    candidates.push({
+      kind: "gate-fail",
+      weight: fail.fails,
+      evidence: fail,
+      text: blocked
+        ? `GATE ${fail.taskId}: LOCAL_FAIL "${short(fail.reason)}" x${fail.fails} last ${day(fail.last)} — STOP/BLOCKED: same failure 3+ times, change approach or ask the human; do not retry identically.`
+        : `GATE ${fail.taskId}: LOCAL_FAIL "${short(fail.reason)}" x${fail.fails} last ${day(fail.last)} — fix this reason, then rerun the gate.`,
+    });
+  }
 
   for (const claim of probes) {
     if (!claim?.winner || claim.winner === "tie") continue;
