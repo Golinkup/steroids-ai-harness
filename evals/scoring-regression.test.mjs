@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseProof, proofOf, taskFingerprint } from './harness-score.mjs';
-import { readGateCache, describeGate, localGateOpen } from '../harness/gate-cache.mjs';
+import { readGateCache, describeGate, localGateOpen, localVerdict, vmVerdict } from '../harness/gate-cache.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const tempDir = (t) => {
@@ -119,6 +119,18 @@ test('localGateOpen opens only for a green approved task and fails closed', () =
   assert.equal(localGateOpen({ ...green, evidence: { ok: false, reason: 'gone' } }).reason, 'evidence gone');
   assert.equal(localGateOpen({ ...green, parity: { ok: true } }).open, true); // declared-but-passing stays open
   assert.equal(localGateOpen({ task: { active: false } }).reason, 'no active task');
+});
+
+test('verdict labels: stale VM is VM_UNKNOWN, no task is LOCAL_UNKNOWN, green pinned task is LOCAL_PASS', () => {
+  assert.equal(vmVerdict({ stale: true, state: { score: 100, threshold: 90, complete: true } }).label, 'VM_UNKNOWN');
+  assert.equal(vmVerdict({ stale: false, state: { ok: false, score: null, threshold: null } }).label, 'VM_UNKNOWN');
+  assert.equal(vmVerdict({ stale: false, state: { score: 100, threshold: 90, complete: true } }).label, 'VM_PASS');
+  assert.equal(vmVerdict({ stale: false, state: { score: 10, threshold: 90, complete: false } }).label, 'VM_FAIL');
+  assert.equal(localVerdict({ task: { active: false } }).label, 'LOCAL_UNKNOWN');
+  const green = { task: { active: true, task: { id: 't1' }, score: 100 },
+    policy: { threshold: 100 }, pin: { pinned: true, ok: true }, below: false, proseOpen: false };
+  assert.equal(localVerdict(green).label, 'LOCAL_PASS');
+  assert.equal(localVerdict({ ...green, below: true }).label, 'LOCAL_FAIL');
 });
 
 test('taskFingerprint is deterministic and object-check key-order independent', () => {

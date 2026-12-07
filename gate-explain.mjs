@@ -67,7 +67,7 @@ const mark = (ok) => (ok === null ? 'n/a' : ok ? 'PASS' : 'FAIL');
 const rows = [
   {
     component: 'vm-cache',
-    ok: gate.stale ? false : true,
+    ok: gate.stale ? null : true,
     detail: `${gate.text} [file=${GATE_FILE} ts=${cache.ts ?? 'none'} age=${cache.ageSeconds ?? '?'}s]`,
     next: gate.stale
       ? 'refresh the VM gate: node ~/steroids-ai-harness/vm.mjs shell (once) → node vm.mjs status'
@@ -116,7 +116,9 @@ const rows = [
 // ---- what the real gate would print (prediction, NOT a verdict) ----
 const { state } = cache;
 function predictedGate() {
-  if (gate.stale) return `GATE CLOSED (stale cache ${GATE_FILE}) — refresh: node ~/steroids-ai-harness/vm.mjs status`;
+  if (gate.stale) return localVerdict.open
+    ? `GATE OPEN (local verdict — VM_UNKNOWN, cache ${GATE_FILE})`
+    : `GATE CLOSED (LOCAL_${task.active ? 'FAIL' : 'UNKNOWN'}: ${localVerdict.reason}) — VM_UNKNOWN is not the failure`;
   if (!(state.complete || Number(state.score) >= Number(state.threshold))) return `GATE CLOSED: ${state.score}/${state.threshold} — keep working`;
   if (pinCheck.pinned && !pinCheck.ok) return `GATE CLOSED (pin): ${pinCheck.reason}`;
   if (below) return `GATE CLOSED (task ${task.task?.id}): ${task.score}/${policy.threshold} — keep working`;

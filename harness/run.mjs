@@ -23,7 +23,7 @@ import { NODE } from '../node-bin.mjs';
 // `gate` fails closed: a VM status cache older than 15 minutes is not a pass.
 
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
-import { readGateCache, maybeRefresh, describeGate, formatAge, GATE_FILE, localGateOpen } from "./gate-cache.mjs";
+import { readGateCache, maybeRefresh, describeGate, formatAge, GATE_FILE, localGateOpen, localVerdict, vmVerdict } from "./gate-cache.mjs";
 import { runDoctor } from "./doctor.mjs";
 import { importLib } from "./paths.mjs";
 import { buildLessons, renderLessons, readJsonl } from "./lessons.mjs";
@@ -796,13 +796,18 @@ switch (command) {
       parity ? `PARITY ${parity.ok ? "OK" : `CLOSED (${parity.reason})`}` : null,
     ].filter(Boolean).join(" | ");
 
+    const localV = localVerdict({ task, policy, pin: pinCheck, below, proseOpen, pendingHuman, evidence, parity });
+    const vmV = vmVerdict(cache);
+
     if (command === "status") {
-      console.log(`${gate.text} | ${local}${evidenceLine ? ` | ${evidenceLine}` : ""} | ${simSummary()}`);
+      console.log(`${gate.text} | ${vmV.label} | ${localV.label}${localV.reason ? ` (${localV.reason})` : ""} | ${local}${evidenceLine ? ` | ${evidenceLine}` : ""} | ${simSummary()}`);
       break;
     }
 
     console.log(gate.text);
     console.log(`LOCAL: ${local}`);
+    console.log(`VM_VERDICT: ${vmV.label}${vmV.label === "VM_UNKNOWN" ? " (stale/unreachable cache is unknown, not a pass and not a local fail)" : ""}`);
+    console.log(`LOCAL_VERDICT: ${localV.label}${localV.reason ? ` — ${localV.reason}` : localV.taskId ? ` — task ${localV.taskId} ${localV.score}/${localV.threshold}` : ""}`);
     // `tick` uses this: a fresh VM cache is not a task, and an inactive or
     // unapproved task must not let the queue finish an item.
     const required = flag('require-task');
@@ -824,9 +829,15 @@ switch (command) {
       break;
     }
     if (gate.stale) {
-      // Fail closed: a score nobody refreshed is not evidence the work is done.
+      // VM is UNKNOWN (above), not a local fail. A passing pinned local task
+      // opens on the local verdict alone and never fakes a VM pass; anything
+      // else stays fail-closed with the LOCAL reason named, not "stale cache".
       maybeRefresh();
-      console.log(`GATE CLOSED (stale cache ${cache.file}) — refresh: node ~/vm-gate-status.mjs`);
+      if (localV.open) {
+        console.log(`GATE OPEN (local verdict — VM_UNKNOWN, cache ${cache.file}) — refresh: node ~/vm-gate-status.mjs`);
+        break;
+      }
+      console.log(`GATE CLOSED (${localV.label}: ${localV.reason}) — VM_UNKNOWN is not the failure; refresh: node ~/vm-gate-status.mjs`);
       process.exit(1);
     }
     if (!(state.complete || Number(state.score) >= Number(state.threshold))) {

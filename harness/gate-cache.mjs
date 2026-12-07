@@ -132,3 +132,24 @@ export function localGateOpen(parts = {}) {
     evidenceOk: !evidence || evidence.ok, parityOk: !parity || parity.ok,
   };
 }
+
+/**
+ * Truthful one-token verdicts so a dead VM cache stops masquerading as a
+ * local failure (546/547 below-gate runs taught agents to ignore the score).
+ * VM_UNKNOWN means only "we could not refresh the remote cache" — never a
+ * pass, never a local fail. LOCAL_UNKNOWN means no task to judge yet.
+ */
+export function localVerdict(parts = {}) {
+  const verdict = localGateOpen(parts);
+  if (!parts.task?.active) return { label: "LOCAL_UNKNOWN", open: false, reason: verdict.reason };
+  return verdict.open
+    ? { label: "LOCAL_PASS", open: true, ...verdict }
+    : { label: "LOCAL_FAIL", open: false, reason: verdict.reason };
+}
+
+export function vmVerdict(cache = {}) {
+  if (cache.stale || cache.missing || !cache.state || cache.state.ok === false) return { label: "VM_UNKNOWN", pass: false };
+  const { state } = cache;
+  const pass = Boolean(state.complete || Number(state.score) >= Number(state.threshold));
+  return { label: pass ? "VM_PASS" : "VM_FAIL", pass };
+}
