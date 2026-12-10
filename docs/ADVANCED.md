@@ -169,11 +169,11 @@ node harness/run.mjs memory stats                                # Layer stats
 
 ### Evaluation Harness
 ```bash
-node harness/run.mjs eval run --baseline --candidate             # Full eval
-node harness/run.mjs eval abc                                    # ABC checklist
-node harness/run.mjs eval code                                   # Code-based evals
-node harness/run.mjs eval llm-judge                              # Calibrated LLM judge
-node harness/run.mjs eval agent-judge                            # Trajectory eval
+node harness/run.mjs eval abc [--benchmark <profile.json>]       # ABC checklist (exit 0 only if all 29 pass; no profile = no evidence = fail)
+node harness/run.mjs eval code                                   # Deterministic evals on the project contract (exit 3 if none found)
+node harness/run.mjs eval run --baseline <b> --candidate <c>     # exit 3: agent execution still a stub in evals/harness-eval.mjs
+node harness/run.mjs eval llm-judge                              # exit 3: unverifiable until a judge is configured
+node harness/run.mjs eval agent-judge                            # exit 3: unverifiable until a trajectory judge is configured
 ```
 
 ### MCP Server

@@ -657,36 +657,74 @@ async function runMemoryCommand(subcommand) {
 }
 
 async function runEvalCommand(subcommand) {
+  // Flag values are the next token ONLY when it is not another flag:
+  // `--baseline --candidate` must not label the baseline "--candidate".
+  const evalFlag = (name) => {
+    const v = flag(name);
+    return v && !String(v).startsWith('--') ? v : undefined;
+  };
   switch (subcommand) {
     case 'run': {
-      const baseline = flag('baseline') || 'current';
-      const candidate = flag('candidate') || 'modified';
-      console.log(`Running evaluation: ${baseline} vs ${candidate}`);
-      console.log('Evaluation harness not yet wired - see evals/harness-eval.mjs');
+      // Honest unverifiable: EvaluationHarness.executeAgent is still a mock,
+      // so a baseline-vs-candidate decision here would be theatre. Exit 3.
+      console.error(`eval run (${evalFlag('baseline') || 'current'} vs ${evalFlag('candidate') || 'modified'}): agent execution not wired — evals/harness-eval.mjs executeAgent() is a stub.`);
+      console.error('Use `eval code` (real deterministic checks) or `eval abc --benchmark <profile.json>` meanwhile.');
+      process.exit(3);
       break;
     }
     case 'abc': {
-      console.log('Running ABC benchmark validity checklist...');
-      console.log('ABC checklist not yet wired - see evals/abc-checklist.mjs');
+      const { ABCChecklist } = await import(path.join(HERE, '..', 'evals', 'abc-checklist.mjs'));
+      const profilePath = evalFlag('benchmark') || evalFlag('profile') || 'evals/abc-profile.json';
+      const absProfile = path.resolve(profilePath);
+      let benchmark = {}, profileNote = `profile: ${profilePath} (not found — every check fails for lack of evidence)`;
+      try {
+        benchmark = JSON.parse(readFileSync(absProfile, 'utf8'));
+        profileNote = `profile: ${absProfile}`;
+      } catch { /* missing profile = no evidence, checks fail honestly */ }
+      const report = ABCChecklist.runFullChecklist(benchmark);
+      console.log(profileNote);
+      console.log(`ABC checklist: ${report.passedChecks}/${report.totalChecks} passed — verdict ${report.verdict}`);
+      console.log(`  outcome validity ${report.outcomeValidity.passed}/${report.outcomeValidity.total} · task validity ${report.taskValidity.passed}/${report.taskValidity.total} · reporting ${report.reporting.passed}/${report.reporting.total}`);
+      if (rest.includes('--json')) console.log(JSON.stringify(report, null, 2));
+      process.exit(report.verdict === 'PASS' ? 0 : 1);
       break;
     }
     case 'code': {
-      console.log('Running code-based evaluators...');
-      console.log('Code evaluators not yet wired - see evals/code-evaluators.mjs');
+      // Deterministic evals on real executed evidence: the project contract
+      // (cwd first, then this repo) must parse AND pass contract normalize().
+      const { normalize } = await import(path.join(HERE, 'done', 'contract.mjs'));
+      const candidates = [path.join(process.cwd(), 'steroids.contract.json'), path.join(HERE, '..', 'steroids.contract.json')];
+      const found = candidates.find((f) => existsSync(f));
+      if (!found) {
+        console.error('eval code: no steroids.contract.json in cwd or harness repo — nothing to evaluate');
+        process.exit(3);
+      }
+      let parsed = null, parseError = null;
+      try { parsed = JSON.parse(readFileSync(found, 'utf8')); } catch (e) { parseError = e.message; }
+      const checks = [];
+      checks.push({ name: 'contract-json-parses', passed: !parseError, detail: parseError || found });
+      if (parsed) {
+        const norm = normalize(parsed);
+        checks.push({ name: 'contract-normalizes', passed: norm.ok, detail: norm.ok ? `${norm.contract.checks.length} check(s)` : norm.errors.join('; ') });
+      }
+      for (const c of checks) console.log(`${c.passed ? '✓' : '✗'} ${c.name} — ${c.detail}`);
+      const passed = checks.every((c) => c.passed);
+      console.log(`eval code: ${passed ? 'PASS' : 'FAIL'} (${checks.filter((c) => c.passed).length}/${checks.length})`);
+      process.exit(passed ? 0 : 1);
       break;
     }
     case 'llm-judge': {
-      console.log('Running calibrated LLM judge...');
-      console.log('LLM judge not yet wired - see evals/llm-judge.mjs');
+      console.error('eval llm-judge: unverifiable — no calibrated judge configured (see evals/llm-judge.mjs). Exit 3, not a pass.');
+      process.exit(3);
       break;
     }
     case 'agent-judge': {
-      console.log('Running Agent-as-a-Judge trajectory evaluation...');
-      console.log('Agent judge not yet wired - see evals/agent-judge.mjs');
+      console.error('eval agent-judge: unverifiable — no trajectory judge configured (see evals/agent-judge.mjs). Exit 3, not a pass.');
+      process.exit(3);
       break;
     }
     default:
-      console.error('Usage: run.mjs eval <run|abc|code|llm-judge|agent-judge>');
+      console.error('Usage: run.mjs eval <run|abc|code|llm-judge|agent-judge>\n  eval abc [--benchmark <profile.json>] [--json]   exit 0 only if every ABC check passes\n  eval code                                       validate the project contract deterministically');
       process.exit(64);
   }
 }
