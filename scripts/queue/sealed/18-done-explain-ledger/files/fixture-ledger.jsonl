@@ -1,8 +1,0 @@
-{"ts":"2026-12-09T10:00:00.000Z","kind":"verify","verdict":"DONE_FAIL","failing":["npm-run-ci"]}
-{"ts":"2026-12-09T10:01:00.000Z","kind":"verify","verdict":"DONE_FAIL","failing":["npm-run-ci"]}
-{"ts":"2026-12-09T10:02:00.000Z","kind":"verify","verdict":"DONE_PASS","failing":[]}
-{"ts":"2026-12-09T10:03:00.000Z","kind":"install","verdict":"OK","failing":[]}
-{"ts":"2026-12-09T10:04:00.000Z","kind":"verify","verdict":"DONE_FAIL","failing":["lint-clean"]}
-{"ts":"2026-12-09T10:05:00.000Z","kind":"verify","verdict":"DONE_FAIL","failing":["lint-clean","npm-run-ci"]}
-{"ts":"2026-12-09T10:06:00.000Z","kind":"verify","verdict":"DONE_PASS","failing":[]}
-{"ts":"2026-12-09T10:07:00.000Z","kind":"verify","verdict":"DONE_FAIL","failing":["docs-current"]}
