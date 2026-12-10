@@ -1,0 +1,7 @@
+{
+  "status": "parked",
+  "attempts": 1,
+  "last_error": "✗ explain-last-block  exited 1 (expected 0); output is missing \"LAST-OK\"  (188ms) | ✗ explain-history  exited 1 (expected 0); output is missing \"HISTORY-OK\"  (152ms) | ✗ explain-repeats  exited 1 (expected 0); output is missing \"REPEATS-OK\"  (160ms) | DONE_FAIL",
+  "updated_at": "2026-12-10T13:26:47.207Z",
+  "parked_reason": "max verifier failures"
+}

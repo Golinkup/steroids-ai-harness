@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "sealed_at": "2026-12-10T13:26:46.312Z",
+  "files": {
+    "fixture-ledger.jsonl": "3860d3f9568135df75f3ff3895fec4f4ec47552e01c3c3de1d77c98ce123fc6f",
+    "ship.json": "acd16491a747404f3fdb51e5883d2ca309f6746e882a38d19d13c265d57ceb82",
+    "steroids.contract.json": "690a84369d47f6e8b820a04971306d4704df56a0a788d34d22bdf866abbdf00a",
+    "task.md": "04a25ccffdf9592be67a476c23f2cd2701f268b00fac79b53931863ec35fd9c7"
+  }
+}
