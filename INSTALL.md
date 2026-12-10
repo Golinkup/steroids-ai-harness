@@ -77,6 +77,22 @@ Smoke-tested end to end: gate closed/open transitions, evidence and parity
 verdicts, craft with real REA analysis and SIM recording, Laya router responses,
 plugin loading, and queue add/list. Test state was removed afterwards.
 
+## Global install (any machine)
+
+```bash
+npm link        # creates global commands from package.json's bin entries
+steroids done init --goal "checkout works" --check "npm test"
+steroids done verify
+```
+
+- `steroids` and `steroids-harness` both point at `harness/run.mjs`; Node ≥ 22,
+  zero runtime dependencies, so `npm link` is the whole install.
+- No contract in a project = the Stop hook is a no-op there. `done init` writes
+  one, `done lock` freezes it, `done install` wires it into Claude Code's
+  Stop hook, `done loop` drives agents that have no hook system.
+- If the shell presets `CLAUDE_PROJECT_DIR`, the CLI honours it over the cwd —
+  unset it when working outside that project.
+
 ## Real Laya (not the keyword shim)
 
 The harness talks to a Jev-compatible `/v1/systemone` endpoint on port 8766.
@@ -109,6 +125,38 @@ The launcher pins `LAYA_MODELS=english`, `LAYA_DEFAULT_MODEL=english` and
 `LAYA_PRELOAD=1`, so it never tries to fetch the two checkpoints that are not
 installed. Startup waits in `laya-core.mjs` and both `laya-advisor.js` copies
 were raised to 60 seconds so the model has time to load.
+
+One command installs the real thing on a fresh machine — it clones the upstream repo, runs
+its per-OS `setup_laya.sh`, then waits for the model on 8766 (ROADMAP.md §R1):
+
+```bash
+./setup-laya-upstream.sh    # env: LAYA_DIR, LAYA_REPO_URL, LOCAL_JEV_PORT
+```
+
+### No `~/laya` on this machine? The local stand-in gateway
+
+The wire contracts matter more than where the weights live. `laya-local-gateway.mjs`
+serves the SAME two endpoints the harness already talks to, backed by the z-ai
+SDK (GLM) instead of the upstream checkpoints — and says so in every response
+(`routing.standin: true`, `model: "glm-standin …"`):
+
+```bash
+npm run laya    # binds 127.0.0.1:8766 — the real Laya port
+```
+
+- Port takeover, not a fight: if the real model is running (`laya-server.mjs`),
+  the gateway cannot bind and exits quietly — the real model stays in charge.
+- `askLaya` / `askChoice` find it automatically (they already probe 8766). For
+  real image captions instead of the Pillow structural fallback, point
+  vision-core at it: `export LAYA_VISION_URL=http://127.0.0.1:8766/v1/chat/completions`.
+- The z-ai SDK is resolved dynamically and is OPTIONAL: without it the endpoints
+  return a structured 503 and the harness falls back exactly as designed
+  (Pillow captions, choice-B fallback). Zero new runtime dependencies.
+- Confidence from the stand-in is the model's self-report, not calibrated
+  logprobs (`confidence_source: "model-self-report"`). Laya stays advisory —
+  the task score still comes only from executed checks, never from Laya.
+- Tests: `npm run test:laya` — protocol tests always run; the real-model tests
+  skip, never fake, when no SDK is present.
 
 ## Steroids agent in OpenCode
 
