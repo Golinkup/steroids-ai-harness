@@ -1,0 +1,18 @@
+{
+  "goal": "queue-law.md documents the verifier-only removal rule with states, laws and resume commands",
+  "checks": [
+    {
+      "id": "rule-and-clauses",
+      "timeout_s": 20,
+      "run": "node -e \"const t=require('fs').readFileSync('queue-law.md','utf8');if(!/removed by Verifier PASS/.test(t))throw new Error('missing rule sentence');if(!/Agent DONE/.test(t))throw new Error('missing agent-done clause');for(const s of ['todo','in_progress','done','parked'])if(!t.includes(s))throw new Error('missing state: '+s);console.log('LAW-DOC-OK')\"",
+      "expect": { "stdout_contains": "LAW-DOC-OK" }
+    },
+    {
+      "id": "resume-commands-present",
+      "timeout_s": 20,
+      "run": "node -e \"const t=require('fs').readFileSync('queue-law.md','utf8');if(!t.includes('work-loop.mjs'))throw new Error('no resume command');if(!t.includes('--status'))throw new Error('no check command');console.log('RESUME-OK')\"",
+      "expect": { "stdout_contains": "RESUME-OK" }
+    }
+  ],
+  "limits": { "max_blocks": 3, "timeout_s": 120 }
+}

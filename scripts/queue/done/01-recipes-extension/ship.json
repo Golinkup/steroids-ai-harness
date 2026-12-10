@@ -1,0 +1,5 @@
+[
+  ["recipes/docker.json", "examples/recipes/docker.json"],
+  ["recipes/go.json", "examples/recipes/go.json"],
+  ["recipes/svelte.json", "examples/recipes/svelte.json"]
+]

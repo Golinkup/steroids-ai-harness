@@ -1,0 +1,18 @@
+{
+  "goal": "loop-runbook.md explains adding tasks, running, checking the board, failure handling and the audit trail",
+  "checks": [
+    {
+      "id": "runbook-commands",
+      "timeout_s": 20,
+      "run": "node -e \"const t=require('fs').readFileSync('loop-runbook.md','utf8');for(const s of ['work-loop.mjs','--status','log.jsonl','STATUS.md','error.log'])if(!t.includes(s))throw new Error('missing: '+s);console.log('RUNBOOK-OK')\"",
+      "expect": { "stdout_contains": "RUNBOOK-OK" }
+    },
+    {
+      "id": "failure-handling-explained",
+      "timeout_s": 20,
+      "run": "node -e \"const t=require('fs').readFileSync('loop-runbook.md','utf8');if(!/removed by Verifier PASS/.test(t))throw new Error('missing law');if(!/failed\\//.test(t))throw new Error('no parking explanation');console.log('FAILPATH-OK')\"",
+      "expect": { "stdout_contains": "FAILPATH-OK" }
+    }
+  ],
+  "limits": { "max_blocks": 3, "timeout_s": 120 }
+}

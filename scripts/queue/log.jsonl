@@ -1,0 +1,2 @@
+{"ts":"2026-12-10T13:26:00.128Z","id":"01-recipes-extension","event":"judged_without_agent","by":"rebuild-session","reason":"deliverable written outside the loop during Z.ai-chat rebuild; verifier judges"}
+{"ts":"2026-12-10T13:26:00.296Z","id":"01-recipes-extension","title":"Task: draft three more contract recipes (docker, go, svelte)","event":"verifier_pass","from":"in_progress","to":"done","attempts":0,"shipped":["examples/recipes/docker.json","examples/recipes/go.json","examples/recipes/svelte.json"]}

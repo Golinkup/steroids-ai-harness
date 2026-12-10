@@ -1,0 +1,13 @@
+{
+  "goal": "crash-resume-probe.json exists and states the resumption note",
+  "checks": [
+    { "id": "probe-valid", "type": "json", "run": "cat crash-resume-probe.json", "expect": { "path": "resumed_from", "contains": "in_progress" } },
+    {
+      "id": "note-present",
+      "timeout_s": 20,
+      "run": "node -e \"const j=JSON.parse(require('fs').readFileSync('crash-resume-probe.json','utf8'));if(!/resume, not deadlock/.test(j.note))throw new Error('note wrong');console.log('PROBE-OK')\"",
+      "expect": { "stdout_contains": "PROBE-OK" }
+    }
+  ],
+  "limits": { "max_blocks": 3, "timeout_s": 120 }
+}

@@ -1,0 +1,4 @@
+{
+  "resumed_from": "in_progress",
+  "note": "A mid-run stop must resume, not deadlock the queue."
+}

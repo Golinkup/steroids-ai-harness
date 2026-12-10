@@ -1,0 +1,13 @@
+{
+  "name": "docker",
+  "goal": "A recipe for a containerized app: the image builds and the service answers inside it.",
+  "contract": {
+    "goal": "The Docker image builds and the containerised app passes its tests.",
+    "checks": [
+      { "id": "build", "run": "docker build -t steroids-recipe-app .", "why": "Proves the Dockerfile builds from a clean context." },
+      { "id": "test", "run": "docker run --rm steroids-recipe-app npm test", "why": "Tests run against the exact artifact that ships, not the host node_modules." },
+      { "id": "lint", "run": "npm run lint", "why": "Lint on the host stays fast; the image check above covers the artifact." }
+    ],
+    "limits": { "max_blocks": 8, "timeout_s": 600 }
+  }
+}

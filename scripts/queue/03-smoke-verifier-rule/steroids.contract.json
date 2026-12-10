@@ -1,0 +1,13 @@
+{
+  "goal": "smoke.json exists, parses, and states the verifier-only removal rule",
+  "checks": [
+    { "id": "rule-stated", "type": "json", "run": "cat smoke.json", "expect": { "path": "rule", "contains": "removed by Verifier PASS" } },
+    {
+      "id": "states-ordered",
+      "timeout_s": 20,
+      "run": "node -e \"const j=JSON.parse(require('fs').readFileSync('smoke.json','utf8'));const s=j.states;const want=['todo','in_progress','done','parked'];if(JSON.stringify(s)!==JSON.stringify(want))throw new Error('states wrong: '+JSON.stringify(s));console.log('SMOKE-VALID')\"",
+      "expect": { "stdout_contains": "SMOKE-VALID" }
+    }
+  ],
+  "limits": { "max_blocks": 3, "timeout_s": 120 }
+}

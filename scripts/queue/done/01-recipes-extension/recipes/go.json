@@ -1,0 +1,13 @@
+{
+  "name": "go",
+  "goal": "A recipe for a Go project: vet is clean, tests pass and the binary builds.",
+  "contract": {
+    "goal": "go vet, go test and go build all succeed.",
+    "checks": [
+      { "id": "vet", "run": "go vet ./...", "why": "Static analysis catches the bugs tests often miss." },
+      { "id": "test", "run": "go test ./...", "why": "The Go test suite is the correctness signal." },
+      { "id": "build", "run": "go build ./...", "why": "Proves every package compiles and links." }
+    ],
+    "limits": { "max_blocks": 8, "timeout_s": 300 }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "goal": "three recipe files (docker, go, svelte) exist, parse as JSON, and are shaped like contracts",
+  "checks": [
+    {
+      "id": "all-json-parses",
+      "timeout_s": 20,
+      "run": "node -e \"const fs=require('fs');for(const f of ['docker','go','svelte']){const j=JSON.parse(fs.readFileSync('recipes/'+f+'.json','utf8'));if(j.name!==f)throw new Error('name mismatch in '+f);const c=j.contract||{};if(!c.goal)throw new Error('no contract.goal in '+f);if(!Array.isArray(c.checks)||c.checks.length<3)throw new Error('fewer than 3 checks in '+f);for(const k of c.checks)if(!k.id||!k.why||!(k.run||k.type==='web'||k.type==='http'))throw new Error('bad check shape in '+f);for(const k of c.checks)if(/npm install|go mod tidy|docker pull|cargo fmt|uv sync(?! --frozen)/.test(k.run||''))throw new Error('mutating command in '+f)};console.log('ALL-VALID')\"",
+      "expect": { "stdout_contains": "ALL-VALID" }
+    },
+    { "id": "docker-shape", "type": "json", "run": "cat recipes/docker.json", "expect": { "path": "contract.checks[0].id", "exists": true } },
+    { "id": "go-shape", "type": "json", "run": "cat recipes/go.json", "expect": { "path": "contract.checks[0].id", "exists": true } },
+    { "id": "svelte-shape", "type": "json", "run": "cat recipes/svelte.json", "expect": { "path": "contract.checks[0].id", "exists": true } }
+  ],
+  "limits": { "max_blocks": 3, "timeout_s": 120 }
+}

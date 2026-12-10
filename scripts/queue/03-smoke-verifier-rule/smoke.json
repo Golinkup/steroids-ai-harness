@@ -1,0 +1,4 @@
+{
+  "rule": "Queue item is only removed by Verifier PASS, never by Agent DONE.",
+  "states": ["todo", "in_progress", "done", "parked"]
+}

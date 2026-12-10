@@ -1,0 +1,18 @@
+{
+  "goal": "LOOPING.md exists, is substantive, and documents both loop layers without placeholders",
+  "checks": [
+    {
+      "id": "content",
+      "timeout_s": 20,
+      "run": "node -e \"const s=require('fs').readFileSync('LOOPING.md','utf8');if(s.length<1500)throw new Error('too short: '+s.length+' chars');for(const t of ['done loop','scripts/queue','ship.json','work-loop'])if(!s.includes(t))throw new Error('missing topic: '+t);if(/TODO|【|XXX|lorem ipsum/i.test(s))throw new Error('placeholder text found');console.log('DOC-VALID')\"",
+      "expect": { "stdout_contains": "DOC-VALID" }
+    },
+    {
+      "id": "structure",
+      "timeout_s": 20,
+      "run": "node -e \"const s=require('fs').readFileSync('LOOPING.md','utf8');const h=(s.match(/^#{1,3} /gm)||[]).length;if(h<3)throw new Error('fewer than 3 headings: '+h);if(!s.includes('\\\"\\\"\\\"')&&!s.includes('~~~'))throw new Error('no fenced code blocks');console.log('STRUCT-VALID')\"",
+      "expect": { "stdout_contains": "STRUCT-VALID" }
+    }
+  ],
+  "limits": { "max_blocks": 3, "timeout_s": 120 }
+}
