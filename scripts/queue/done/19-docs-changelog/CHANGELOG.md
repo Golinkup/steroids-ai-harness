@@ -1,0 +1,25 @@
+# Changelog
+
+## v0.1.3
+
+Rebuilt from the Z.ai session (2026-12-10):
+
+- 1f8c3c9 feat(queue): 19-docs-changelog — validated small task for the loop
+- 6a8a641 chore: executable bit on harness/run.mjs (npm bin linking)
+- eed8312 docs: INSTALL rebuild results — Laya live, REA engines healthy on Linux
+- 1da7129 fix(laya): serve local english checkpoint instead of re-downloading from Hub
+- d586bdf fix(hook): ledger floors the block counter — state deletion/forgery no longer resets it
+- a750317 docs: eight recipes, not five (docker/go/svelte shipped by queue task 01)
+- bc62616 feat(laya): local stand-in gateway + one-command upstream setup
+- d55675a feat(queue): verifier-gated chained work loop with waiting board
+- 9e9b3dd feat(done): stop-hook enforcement so an agent cannot finish while checks fail
+- 283a506 loop: 18-done-explain-ledger — Task: write `done explain` — print why the last block happened (verifier DONE_PASS)
+- d9a2edf loop: queue state after the run — 0 passed, 1 parked
+- 2c50c8c loop: 99-crash-resume-probe — Task: write the crash-resume probe (verifier DONE_PASS)
+- 9945dca loop: 05-docs-loop-runbook — Task: write the loop runbook (verifier DONE_PASS)
+- 6a91f6b loop: 04-docs-queue-law — Task: write the queue law document (verifier DONE_PASS)
+- b837c84 loop: 03-smoke-verifier-rule — Task: write the rule statement to smoke.json (verifier DONE_PASS)
+
+- feat(done): stop-hook enforcement so an agent cannot finish while checks fail
+- feat(queue): verifier-gated chained work loop with waiting board
+- feat(laya): local stand-in gateway + one-command upstream setup
