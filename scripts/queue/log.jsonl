@@ -4,3 +4,5 @@
 {"ts":"2026-12-10T13:26:00.613Z","id":"02-loop-docs","title":"Task: write LOOPING.md — how looping and queueing work in this harness","event":"verifier_fail","from":"in_progress","to":"todo","attempts":1,"error":"✗ content  exited 1 (expected 0)  (44ms) | ✗ structure  exited 1 (expected 0)  (44ms) | DONE_FAIL","agent_exit":null}
 {"ts":"2026-12-10T13:26:00.692Z","id":"03-smoke-verifier-rule","event":"judged_without_agent","by":"rebuild-session","reason":"deliverable written outside the loop during Z.ai-chat rebuild; verifier judges"}
 {"ts":"2026-12-10T13:26:00.857Z","id":"03-smoke-verifier-rule","title":"Task: write the rule statement to smoke.json","event":"verifier_pass","from":"in_progress","to":"done","attempts":0,"shipped":[]}
+{"ts":"2026-12-10T13:26:00.943Z","id":"04-docs-queue-law","event":"judged_without_agent","by":"rebuild-session","reason":"deliverable written outside the loop during Z.ai-chat rebuild; verifier judges"}
+{"ts":"2026-12-10T13:26:01.150Z","id":"04-docs-queue-law","title":"Task: write the queue law document","event":"verifier_pass","from":"in_progress","to":"done","attempts":0,"shipped":["docs/queue-law.md"]}
