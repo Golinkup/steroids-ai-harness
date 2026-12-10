@@ -8,3 +8,5 @@
 {"ts":"2026-12-10T13:26:01.150Z","id":"04-docs-queue-law","title":"Task: write the queue law document","event":"verifier_pass","from":"in_progress","to":"done","attempts":0,"shipped":["docs/queue-law.md"]}
 {"ts":"2026-12-10T13:26:01.239Z","id":"05-docs-loop-runbook","event":"judged_without_agent","by":"rebuild-session","reason":"deliverable written outside the loop during Z.ai-chat rebuild; verifier judges"}
 {"ts":"2026-12-10T13:26:01.441Z","id":"05-docs-loop-runbook","title":"Task: write the loop runbook","event":"verifier_pass","from":"in_progress","to":"done","attempts":0,"shipped":["docs/loop-runbook.md"]}
+{"ts":"2026-12-10T13:26:01.526Z","id":"99-crash-resume-probe","event":"judged_without_agent","by":"rebuild-session","reason":"deliverable written outside the loop during Z.ai-chat rebuild; verifier judges"}
+{"ts":"2026-12-10T13:26:01.700Z","id":"99-crash-resume-probe","title":"Task: write the crash-resume probe","event":"verifier_pass","from":"in_progress","to":"done","attempts":1,"shipped":[]}
