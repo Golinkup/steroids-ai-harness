@@ -8,6 +8,13 @@
 //
 // The Python server logs to ~/.local/state/laya-serve.log. If a server already
 // owns the port, it exits quietly and the health probe finds the live one.
+//
+// System-1 engine (2026-12-11): Vega by default. `vegaml` ships inside the
+// laya package (>=0.4.23); LAYA_VEGA_DEFAULT=1 routes ALL text to the Vega
+// engine (frozen reader + physics heads: conformal set, abstain, route)
+// instead of the classic encoder checkpoints under ~/laya/models. The wire
+// contract (/v1/systemone) is identical, so harness clients need no change.
+// Roll back to the classic encoders anytime: LAYA_VEGA_DEFAULT=0.
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -30,6 +37,15 @@ if (!fs.existsSync(PYTHON)) {
   process.exit(1);
 }
 
+// HF cache: prefer the default ~/.cache/huggingface when the Vega reader is
+// already cached there (Xet CAS blobs are symlinked from hub/blobs, so a
+// copied cache breaks). Falls back to ~/laya/.hf-cache (classic checkpoints).
+const DEFAULT_HF_HOME = path.join(HOME, '.cache', 'huggingface');
+const HF_HOME = process.env.HF_HOME
+  || (fs.existsSync(path.join(DEFAULT_HF_HOME, 'hub', 'models--Qwen--Qwen3.5-0.8B'))
+    ? DEFAULT_HF_HOME
+    : path.join(LAYA_ROOT, '.hf-cache'));
+
 fs.mkdirSync(path.dirname(LOG), { recursive: true });
 const log = fs.openSync(LOG, 'a');
 const env = {
@@ -37,18 +53,22 @@ const env = {
   LAYA_HOST: '127.0.0.1',
   LAYA_PORT: String(PORT),
   LAYA_PRELOAD: process.env.LAYA_PRELOAD || '1',
-  // Only the English checkpoint is installed here; don't preload or route to
-  // the multilingual / typed-decisions checkpoints that aren't on disk.
-  LAYA_MODELS: process.env.LAYA_MODELS || 'english',
-  // Serve the checkpoint setup_laya.sh already downloaded into ~/laya/models
+  // Vega by default (see header): preload only the vega lane, never the
+  // classic checkpoints. Set LAYA_VEGA_DEFAULT=0 to roll back to them.
+  LAYA_VEGA_DEFAULT: process.env.LAYA_VEGA_DEFAULT || '1',
+  LAYA_MODELS: process.env.LAYA_MODELS || (process.env.LAYA_VEGA_DEFAULT === '0' ? 'english' : 'vega'),
+  // Classic-encoder fallback wiring, only served when Vega is off. Point it
+  // at the checkpoint setup_laya.sh already downloaded into ~/laya/models
   // instead of re-downloading 842 MB from the Hub into an empty HF cache:
   // without this, snapshot_download(english) ignores the local weights.
-  ...(!process.env.LAYA_EXTRA_MODELS && fs.existsSync(path.join(LAYA_ROOT, 'models', 'laya', 'model.safetensors'))
-    ? { LAYA_EXTRA_MODELS: JSON.stringify({ english: path.join(LAYA_ROOT, 'models', 'laya') }) }
-    : {}),
-  LAYA_DEFAULT_MODEL: process.env.LAYA_DEFAULT_MODEL || 'english',
+  ...(process.env.LAYA_VEGA_DEFAULT !== '0' ? {} : {
+    ...(!process.env.LAYA_EXTRA_MODELS && fs.existsSync(path.join(LAYA_ROOT, 'models', 'laya', 'model.safetensors'))
+      ? { LAYA_EXTRA_MODELS: JSON.stringify({ english: path.join(LAYA_ROOT, 'models', 'laya') }) }
+      : {}),
+    LAYA_DEFAULT_MODEL: process.env.LAYA_DEFAULT_MODEL || 'english',
+  }),
   LAYA_AUTO_TASK: process.env.LAYA_AUTO_TASK || '0',
-  HF_HOME: process.env.HF_HOME || path.join(LAYA_ROOT, '.hf-cache'),
+  HF_HOME,
   HF_HUB_DISABLE_XET: '1',
   TOKENIZERS_PARALLELISM: 'false',
   USE_TF: '0',

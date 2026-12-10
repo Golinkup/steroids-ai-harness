@@ -156,10 +156,34 @@ node ~/steroids-ai-harness/laya-server.mjs
 curl -s http://127.0.0.1:8766/health
 ```
 
-The launcher pins `LAYA_MODELS=english`, `LAYA_DEFAULT_MODEL=english` and
-`LAYA_PRELOAD=1`, so it never tries to fetch the two checkpoints that are not
-installed. Startup waits in `laya-core.mjs` and both `laya-advisor.js` copies
-were raised to 60 seconds so the model has time to load.
+The launcher pins `LAYA_PRELOAD=1`. Since 2026-12-11 it defaults to the
+**Vega** engine (`LAYA_VEGA_DEFAULT=1`, `LAYA_MODELS=vega`): all text routes
+to vegaml's engine inside the laya package instead of the classic encoder
+checkpoints. Set `LAYA_VEGA_DEFAULT=0` for the old behaviour
+(`LAYA_MODELS=english`, `LAYA_DEFAULT_MODEL=english`, local checkpoint in
+`~/laya/models`). Startup waits in `laya-core.mjs` and both `laya-advisor.js`
+copies were raised to 60 seconds so the model has time to load.
+
+### System-1 stack: Vega (Before/During) + CLM-8B (After)
+
+```bash
+./setup-system1.sh          # Vega weights + CLM heads + Qwen3-8B encoder + pip pkgs (idempotent, resumable)
+./scripts/system1-up.sh     # restart :8766 on Vega + /v1/systemone smoke test
+node clm-rate.mjs --state "..." --candidate "..." --candidate "..."   # CLM trajectory ranking (advisory)
+```
+
+- CLM heads (`Contrastive-LM/CLM-v0.1-8B`, Apache-2.0) land in `~/clm/`.
+  The heads are encoder-locked to 4096-dim Qwen3-8B embeddings
+  (state_head input is 1536×4096), so the encoder is `Qwen3-8B-Q8_0.gguf`
+  (8.7GB quantized, `~/clm/qwen3-8b-gguf/`) served by llama.cpp on CPU —
+  chosen over the 16GB bf16 download by Laya vote; quantization drift must
+  be sanity-checked on known rankings before trusting it. Env overrides:
+  `CLM_CKPT`, `CLM_ENCODER_GGUF`, `CLM_ENCODER_DIR` (bf16 fallback),
+  `CLM_PYTHON` (defaults to the laya venv).
+- No GPU? `clm-trajectory.py` embeds on CPU (GGUF/llama.cpp preferred, bf16
+  transformers fallback, same last-token pooling) — slower, same vectors.
+  Without the encoder it exits 3 *unverifiable*, never a fake ranking. The
+  done-contract stays the stop/continue ground truth either way.
 
 One command installs the real thing on a fresh machine — it clones the upstream repo, runs
 its per-OS `setup_laya.sh`, then waits for the model on 8766 (ROADMAP.md §R1):

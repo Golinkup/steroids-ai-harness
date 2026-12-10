@@ -33,6 +33,29 @@ agent: "All done!"  ──►  Stop hook runs your contract  ──►  ✗ npm 
                                                            ✓ everything passes   ──►  ✅ allowed to stop
 ```
 
+## Why a dumb model + Steroids beats a smart model alone
+
+A cheap model alone guesses the plan, wanders mid-task, and grades its own homework — it says "Done! ✨" when nothing passed. Steroids doesn't try to make the model smarter. It **never lets the model be dumb alone**: a small System-1 layer guides it *before*, *during*, and *after* the work.
+
+```
+BEFORE   Vega plans        — typed next-step + skill route from the local
+                             System-1 server; the contract says what DONE means
+DURING   Harness steers    — secret-path edits blocked (check exit 2), the same
+                             failure 3× is STOP/BLOCKED (lessons), memory recalls
+                             past failures before they repeat
+AFTER    Contract verifies — done-contract checks run by the harness (tests,
+                             HTTP, screenshot): the model's opinion counts for 0.
+                             CLM-8B trajectory ranking is advisory on top —
+                             `node clm-rate.mjs`, exit 3 unverifiable without
+                             its encoder, never a fake score
+```
+
+- **Before** is the local Laya/Vega server (`laya-server.mjs`, port 8766, same `/v1/systemone` wire). It defaults to the **Vega** engine (`LAYA_VEGA_DEFAULT=1`: frozen reader + physics heads, conformal set + abstain + route) since 2026-12-11; set `LAYA_VEGA_DEFAULT=0` to roll back to the classic encoder checkpoints.
+- **During** is mostly deterministic — lessons mined from your own ledgers (the 3-strikes rule), `check` denylist, queue gate — with Vega's vote advisory only.
+- **After** is numbers, not opinions: `steroids.contract.json` checks are the ground truth. CLM (`Contrastive-LM/CLM-v0.1-8B` heads + a Qwen3-8B pooling encoder, `clm-trajectory.py`) can rank candidate trajectories against the state as a second opinion; it never overrides a failing contract check.
+
+The score that matters is the *system's*, not the model's: plan from System 1, steering from the harness, verdict from executed checks.
+
 ## 30-second proof (no API key, no network)
 
 ```bash
