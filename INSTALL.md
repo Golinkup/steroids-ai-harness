@@ -237,6 +237,10 @@ Toolchain on this host (nothing installed system-wide):
   returned a 404 stub — use the `adoptium/temurin21-binaries` GitHub release asset),
   `JAVA_HOME`/`GHIDRA_INSTALL_DIR` in `~/.config/uwsm/env.d/rea.conf` + `~/.bashrc`.
   Hopper is macOS-only and IDA needs a license: both stay unavailable by design.
+  Verified: `rea doctor` reports ghidra (incl. native decompiler — the shipped
+  `decompile` binary needs `chmod +x`) and jadx healthy; the JADX bridge jar is
+  REA's pinned `jadx-headless-mcp-0.8.0-all.jar` from
+  `1013503897/jadx-headless-mcp` releases (`REA_JADX_MCP_JAR`).
 
 Local links created (same layout as the macOS notes above, Linux paths):
 
