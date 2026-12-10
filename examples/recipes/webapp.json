@@ -1,0 +1,18 @@
+{
+  "name": "webapp",
+  "goal": "A recipe for a web app: tests pass and the page really renders in a browser.",
+  "contract": {
+    "goal": "Tests pass and the home page loads with the expected content.",
+    "checks": [
+      { "id": "test", "run": "npm test", "why": "The test suite covers the app's behaviour." },
+      { "id": "build", "run": "npm run build", "why": "Proves the production build succeeds." },
+      {
+        "id": "page", "type": "web",
+        "url": "http://localhost:3000", "start": "npm start",
+        "assert": { "status": 200, "non_empty": true, "no_console_errors": true },
+        "why": "A real browser load catches blank pages and runtime errors tests miss."
+      }
+    ],
+    "limits": { "max_blocks": 8, "timeout_s": 300 }
+  }
+}

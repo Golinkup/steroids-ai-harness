@@ -1,0 +1,18 @@
+{
+  "name": "api",
+  "goal": "A recipe for verifying a REST API with health checks and tests.",
+  "contract": {
+    "goal": "The API's tests pass and its health endpoint is responding correctly.",
+    "checks": [
+      { "id": "test", "run": "npm test", "why": "Runs the API's test suite to verify core functionality." },
+      { "id": "lint", "run": "npm run lint", "why": "Ensures the API's code adheres to style guidelines." },
+      {
+        "id": "health", "type": "http",
+        "url": "http://localhost:3000/api/health", "start": "npm start",
+        "assert": { "status": 200, "body_contains": "OK" },
+        "why": "Checks if the API's health endpoint is operational."
+      }
+    ],
+    "limits": { "max_blocks": 8, "timeout_s": 300 }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "ci",
+  "goal": "A recipe for a CI-friendly project: lint, tests and build must all pass.",
+  "contract": {
+    "goal": "Lint is clean, the test suite passes and the build succeeds.",
+    "checks": [
+      { "id": "lint", "run": "npm run lint", "why": "Catches style and obvious errors before tests run." },
+      { "id": "test", "run": "npm test", "why": "The test suite is the main correctness signal." },
+      { "id": "build", "run": "npm run build", "why": "Proves the project actually builds, not just that tests pass." }
+    ],
+    "limits": { "max_blocks": 8, "timeout_s": 300 }
+  }
+}

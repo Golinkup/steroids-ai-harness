@@ -1,0 +1,13 @@
+{
+  "name": "monorepo",
+  "goal": "A recipe for a monorepo root: each package's tests pass from the root contract.",
+  "contract": {
+    "goal": "Every package in the monorepo passes its own tests.",
+    "checks": [
+      { "id": "pkg-a-test", "run": "npm test --workspace=a", "why": "Package a must stay green. List one check per package." },
+      { "id": "pkg-b-test", "run": "npm test --workspace=b", "why": "Package b must stay green. Adjust to your workspace names." },
+      { "id": "build", "run": "npm run build", "why": "The root build proves the packages compose." }
+    ],
+    "limits": { "max_blocks": 8, "timeout_s": 300 }
+  }
+}

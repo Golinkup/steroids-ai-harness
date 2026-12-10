@@ -1,0 +1,13 @@
+{
+  "name": "python",
+  "goal": "A recipe for a Python project: pytest passes and the package imports cleanly.",
+  "contract": {
+    "goal": "The Python test suite passes and the package imports without error.",
+    "checks": [
+      { "id": "test", "run": "python3 -m pytest -q", "why": "pytest is the project's correctness signal." },
+      { "id": "import", "run": "python3 -c \"import src\"", "why": "Catches import-time breakage the tests might not reach. Adjust the module name." },
+      { "id": "syntax", "run": "python3 -m compileall -q src", "why": "Every module must at least compile. Adjust the path to your layout." }
+    ],
+    "limits": { "max_blocks": 8, "timeout_s": 300 }
+  }
+}

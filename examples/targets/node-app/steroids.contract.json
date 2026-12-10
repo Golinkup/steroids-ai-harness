@@ -1,0 +1,10 @@
+{
+  "goal": "The calculator functions behave as documented.",
+  "checks": [
+    {
+      "id": "tests",
+      "run": "node --test calc.test.mjs",
+      "why": "The unit tests are the proof that add and subtract return the right values."
+    }
+  ]
+}
