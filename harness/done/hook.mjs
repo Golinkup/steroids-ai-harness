@@ -33,6 +33,30 @@ export function clearState(root) {
   try { fs.rmSync(path.join(stateDir(root), "state"), { recursive: true, force: true }); return true; } catch { return false; }
 }
 
+// The ledger is the floor for the block counter: the state file is a cache an
+// agent with shell access can delete or forge, the append-only ledger is how
+// much evidence actually happened. Derivation therefore takes the MAX of the
+// two and believes `escalated` only when a ledger ESCALATED entry proves it.
+// Entries before the last DONE_PASS (this session) or RESET (any session) do
+// not count — a pass or a human `done reset` legitimately restarts the count.
+function ledgerFloor(root, sessionKey) {
+  let entries = [];
+  try {
+    entries = fs.readFileSync(path.join(stateDir(root), "ledger.jsonl"), "utf8")
+      .split("\n").map((l) => { try { return JSON.parse(l); } catch { return null; } })
+      .filter((e) => e && e.kind === "stop");
+  } catch { return { blocks: 0, escalated: false }; }
+  let cut = -1;
+  entries.forEach((e, i) => {
+    if (e.verdict === "RESET" || (e.verdict === "DONE_PASS" && e.session === sessionKey)) cut = i;
+  });
+  const mine = entries.slice(cut + 1).filter((e) => e.session === sessionKey);
+  return {
+    blocks: mine.reduce((m, e) => Math.max(m, Number(e.blocks) || 0), 0),
+    escalated: mine.some((e) => e.verdict === "ESCALATED"),
+  };
+}
+
 function escalate(root, loaded, report, max, why) {
   const lines = [
     "# Steroids: escalated to a human",
@@ -75,12 +99,16 @@ export async function decideStop({ root, input = {}, verifyCmd }) {
   // A tampered contract must not get to pick its own escape hatch: the human's locked limit wins.
   const max = tampered ? (lockInfo(root)?.max_blocks ?? loaded.contract.limits.max_blocks) : loaded.contract.limits.max_blocks;
   const st = readState(root, session);
+  const sessionKey = safe(session);
+  const floor = ledgerFloor(root, sessionKey);
+  st.blocks = Math.max(st.blocks || 0, floor.blocks);
+  st.escalated = floor.escalated;
 
   // 1. Tampered contract: don't even trust a "pass" against it.
   if (tampered) {
     st.blocks += 1;
-    appendLedger(root, { kind: "stop", verdict: "DONE_TAMPERED", blocks: st.blocks });
-    if (st.blocks > max) { escalate(root, loaded, null, max, "contract tampered"); writeState(root, session, { ...st, escalated: true }); return { action: "allow", verdict: "ESCALATED", message: `steroids: ESCALATED after ${max} attempts — contract was changed after it was locked. See .steroids/ESCALATED.md` }; }
+    appendLedger(root, { kind: "stop", session: sessionKey, verdict: "DONE_TAMPERED", blocks: st.blocks });
+    if (st.blocks > max) { escalate(root, loaded, null, max, "contract tampered"); appendLedger(root, { kind: "stop", session: sessionKey, verdict: "ESCALATED", blocks: st.blocks }); writeState(root, session, { ...st, escalated: true }); return { action: "allow", verdict: "ESCALATED", message: `steroids: ESCALATED after ${max} attempts — contract was changed after it was locked. See .steroids/ESCALATED.md` }; }
     writeState(root, session, st);
     return { action: "block", verdict: "DONE_TAMPERED", reason: renderFailure(null, { goal: loaded.contract.goal, attempt: st.blocks, max, verifyCmd, tampered: true }) };
   }
@@ -89,7 +117,7 @@ export async function decideStop({ root, input = {}, verifyCmd }) {
   const report = await verifyContract(loaded.contract, root);
   saveLatest(root, report, { fingerprint: loaded.fingerprint });
   const failing = report.results.filter((r) => r.status === "fail").map((r) => r.id);
-  appendLedger(root, { kind: "stop", verdict: report.verdict, failing, blocks: st.blocks, ms: report.ms });
+  appendLedger(root, { kind: "stop", session: sessionKey, verdict: report.verdict, failing, blocks: st.blocks, ms: report.ms });
 
   if (report.verdict === "DONE_PASS") {
     clearState(root);
@@ -112,9 +140,11 @@ export async function decideStop({ root, input = {}, verifyCmd }) {
   st.blocks += 1;
   if (st.blocks > max) {
     escalate(root, loaded, report, max, `failing: ${failing.join(", ")}`);
+    appendLedger(root, { kind: "stop", session: sessionKey, verdict: "ESCALATED", failing, blocks: st.blocks });
     writeState(root, session, { ...st, escalated: true });
     return { action: "allow", verdict: "ESCALATED", message: `steroids: ESCALATED after ${max} failed attempts (failing: ${failing.join(", ")}). Work is NOT verified. See .steroids/ESCALATED.md` };
   }
+  appendLedger(root, { kind: "stop", session: sessionKey, verdict: report.verdict, failing, blocks: st.blocks });
   writeState(root, session, st);
   return { action: "block", verdict: report.verdict, reason: renderFailure(report, { goal: loaded.contract.goal, attempt: st.blocks, max, repeats: st.repeats, verifyCmd }) };
 }

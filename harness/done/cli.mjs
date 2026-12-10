@@ -226,7 +226,7 @@ export async function main(argv) {
       lock(root, l.fingerprint, l.contract.limits.max_blocks); console.log("Locked. If the contract changes, the Stop hook blocks until it is restored or you run `done lock` again."); return 0;
     }
     case "unlock": console.log(unlock(root) ? "Unlocked." : "Was not locked."); return 0;
-    case "reset": clearState(root); try { fs.rmSync(path.join(stateDir(root), "ESCALATED.md"), { force: true }); } catch { /* ignore */ } console.log("Cleared block counters."); return 0;
+    case "reset": clearState(root); appendLedger(root, { kind: "stop", verdict: "RESET" }); try { fs.rmSync(path.join(stateDir(root), "ESCALATED.md"), { force: true }); } catch { /* ignore */ } console.log("Cleared block counters."); return 0;
     default:
       console.log(`steroids done — an agent cannot say "done" until independent checks pass.
 

@@ -148,6 +148,23 @@ test("hook: sessions are independent", async () => {
   assert.equal((await decideStop({ root: dir, input: { session_id: "b" } })).action, "block");
 });
 
+test("hook: deleting the state file does not reset the attempt counter (ledger is the floor)", async () => {
+  const dir = project({}, FAIL(8));
+  for (let i = 0; i < 2; i++) assert.equal((await decideStop({ root: dir, input: { session_id: "s" } })).action, "block");
+  fs.rmSync(path.join(dir, ".steroids", "state"), { recursive: true, force: true });
+  const d = await decideStop({ root: dir, input: { session_id: "s" } });
+  assert.equal(d.action, "block");
+  assert.match(d.reason, /attempt 3 of/, "the counter survives state-file deletion");
+});
+
+test("hook: a forged escalated flag in the state file is ignored without a ledger escalation", async () => {
+  const dir = project({}, FAIL(8));
+  fs.mkdirSync(path.join(dir, ".steroids", "state"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".steroids", "state", "hook-s.json"), JSON.stringify({ blocks: 0, lastSig: null, repeats: 0, escalated: true }));
+  const d = await decideStop({ root: dir, input: { session_id: "s" } });
+  assert.equal(d.action, "block", "state-file escalation alone must not disarm the hook");
+});
+
 test("hook: unverifiable allows the stop but says plainly it is not a pass", async () => {
   const dir = project({}, { checks: [{ id: "w", type: "web", url: "http://127.0.0.1:1" }] });
   const d = await decideStop({ root: dir, input: { session_id: "s" } });

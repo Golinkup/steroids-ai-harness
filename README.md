@@ -172,7 +172,7 @@ node examples/targets/demo.mjs           # verify both example target apps
 ## Honest limits
 
 - The Stop hook is built to Claude Code's documented hook format and tested at the protocol level (stdin/stdout JSON, block/allow decisions) — not inside a live Claude Code session.
-- The lock stops lazy shortcuts. It cannot stop a determined agent with full shell access (deleting `.steroids/` state resets the attempt counter) — that boundary is documented in the tests.
+- The lock stops lazy shortcuts. The block counter is floored by the append-only verdict ledger, so deleting or forging the hook state file no longer resets it (`done reset` is the legitimate way to clear counters) — but an agent with full shell access can still delete `.steroids/` wholesale or the lock file itself. That remaining boundary is documented in the tests.
 - `DONE_PASS` only proves your checks passed. Weak checks mean a weak guarantee; write checks that execute evidence, not vibes.
 - A fresh install is local-first: the optional VM gate is opt-in via `VM_HOST` and fails closed when unreachable (see `INSTALL.md`).
 
