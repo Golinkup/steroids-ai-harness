@@ -57,6 +57,9 @@ export function readGateCache(file = GATE_FILE) {
  */
 export function maybeRefresh(file = GATE_FILE) {
   if (process.env.HARNESS_NO_REFRESH) return false;
+  // Local-first default: with no VM_HOST configured there is no VM to refresh
+  // from — never SSH at a host nobody opted into.
+  if (!process.env.VM_HOST) return false;
   const stamp = `${file}.refresh`;
   const now = Date.now();
   try {

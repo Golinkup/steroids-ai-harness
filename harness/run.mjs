@@ -3,6 +3,7 @@ import { NODE } from '../node-bin.mjs';
 // run.mjs — runs the OpenCode plugins from a shell, which is how Steroids uses
 // them. OpenCode gave them a live session; this gives them a process.
 //
+//   node run.mjs done <init|verify|lock|install|hook|loop|status>   enforced "done contract" — start here
 //   node run.mjs context [--text "..."]   print the rules + lessons + gate they inject
 //   node run.mjs lessons [--json] [--days 30]
 //                                       mine the ledgers into at most 3 rules
@@ -67,6 +68,8 @@ const PLUGIN_DIR = path.join(HERE, "plugins");
 process.env.LAYA_REASON_PORT ||= "18767";
 
 const argv = process.argv.slice(2);
+// Local-first by default: the remote VM gate is opt-in (set VM_HOST=user@host to enable it).
+if (!process.env.VM_HOST && process.env.HARNESS_LOCAL_GATE === undefined) process.env.HARNESS_LOCAL_GATE = "1";
 const command = argv[0] ?? "status";
 const rest = argv.slice(1);
 const flag = (name) => {
@@ -434,6 +437,7 @@ async function runGraphCommand(subcommand) {
       const steps = [];
       const args = rest.slice(1);
       for (let i = 0; i < args.length; i += 1) {
+        if (args[i] === '--dot') continue; // boolean flag: no value to skip over
         if (String(args[i]).startsWith('--')) { i += 1; continue; }
         steps.push(args[i]);
       }
@@ -456,6 +460,17 @@ async function runGraphCommand(subcommand) {
       state.task.plan = plan;
       state.task.currentStep = 0;
       await graphEngine.checkpoint('Plan set');
+      if (flag('dot')) {
+        const q = (s) => String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        const lines = ['digraph plan {', '  rankdir=LR;', '  entry [shape=circle];'];
+        plan.forEach((p, i) => lines.push(`  s${i} [label="${q(p.description)}"];`));
+        lines.push('  done [shape=doublecircle];');
+        let prev = 'entry';
+        plan.forEach((p, i) => { lines.push(`  ${prev} -> s${i};`); prev = `s${i}`; });
+        lines.push(`  ${prev} -> done;`, '}');
+        console.log(lines.join('\n'));
+        break;
+      }
       console.log(`Plan set with ${plan.length} steps`);
       break;
     }
@@ -681,7 +696,49 @@ async function runServerCommand(subcommand) {
   }
 }
 
+const HELP = `steroids — an AI agent cannot say "done" until independent, executed checks pass.
+
+  Enforcement (the core):
+    done            contracts: init --preset, verify, lock, install, hook, loop, status
+    gate | status   the local gate: cached verdict, stale after 15 min, fails closed
+    evidence        what the harness captured itself — screenshots + sha256, readable
+    check           evidence actions (read / list) against captured runs
+
+  Memory & lessons:
+    lessons         the lessons ledger — what past sessions learned the hard way
+    memory          memory stats / record / recall across projects
+    context         pack rules + lessons + gate state into a prompt-ready block
+    probe           TAP probes: score a session's claims against executed evidence
+    eval            judge & score sessions (code evaluators, LLM judge, checklists)
+
+  Sessions & orchestration:
+    sessions        sessions seen by the harness        pin   pin a session for follow-up
+    graph           plan → step → checkpoint orchestration (resumable)
+    resume          resume an interrupted run from its checkpoint
+    server          registry of tool/MCP servers: list, connect, health
+    mcp:capabilities | mcp:inspect   inspect MCP servers' capabilities and resources
+    tools           discovered tools: catalog, call (schema-validated)
+    browser         autonomous browser goals + evidence (needs a driver)
+
+  Quality & craft:
+    craft           characterize → improve → verify, in one command
+    compare         two runs, identical conditions — what actually changed
+    skill           record a skill load (feeds laya-rate honestly)
+    doctor          environment + integration health; exit code is CI-safe
+
+  Start here:
+    steroids done init --preset node      # write a contract for this project
+    steroids done install                 # make Claude Code unable to stop while it fails
+    steroids done verify                  # run the contract yourself, right now
+
+  Full guides: README.md, INSTALL.md, ADVANCED.md, LOOPING.md, ROADMAP.md, COMPETITORS.md`;
+
 switch (command) {
+  case "done": {
+    const { main: doneMain } = await import("./done/cli.mjs");
+    process.exit(await doneMain(rest));
+  }
+
   case "context": {
     const text = flag("text");
     if (text) await runHooks(hooks.prompt, promptEvent({ text }), "prompt");
@@ -1398,9 +1455,16 @@ switch (command) {
     break;
   }
 
-  default:
-    console.error("usage: run.mjs <context|check|doctor|gate|status|skill|lessons|probe|sessions|pin|evidence|compare|craft|browser|graph|tools|memory|eval|server|resume|mcp:capabilities|mcp:inspect>");
+  case "help":
+  case "--help":
+  case "-h":
+    console.error(HELP);
+    break;
+
+  default: {
+    console.error(HELP);
     process.exit(64);
+  }
 }
 
 // Plugins start background loops and HTTP listeners; a CLI run ends now.

@@ -1,0 +1,129 @@
+// contract.mjs — the "done contract": what must be TRUE before an agent may stop.
+//
+// A contract lives in the project (steroids.contract.json), is owned by the human,
+// and is executed by the harness — never self-reported by the agent. Zero dependencies.
+//
+//   {
+//     "goal": "checkout page works",
+//     "checks": [
+//       { "id": "tests",  "run": "npm test" },
+//       { "id": "build",  "run": "npm run build", "expect": { "stdout_contains": "built" } },
+//       { "id": "page",   "type": "web", "url": "http://localhost:3000",
+//         "start": "npm start", "assert": { "status": 200, "text_contains": "Checkout" } },
+//       { "id": "report", "type": "file", "path": "dist/report.html", "min_bytes": 200 },
+//       { "id": "api",    "type": "http", "url": "http://localhost:3000/api/health",
+//         "start": "npm start",
+//         "assert": { "status": 200, "body_contains": "\"ok\"", "header_equals": { "content-type": "application/json" } } },
+//       { "id": "report-data", "type": "json", "run": "node scripts/emit-report.js",
+//         "expect": { "path": "summary.passed", "gte": 21 } }
+//     ],
+//     "limits": { "max_blocks": 8, "timeout_s": 300 }
+//   }
+
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import crypto from "node:crypto";
+
+export const CONTRACT_FILE = "steroids.contract.json";
+export const DEFAULT_LIMITS = Object.freeze({ max_blocks: 8, timeout_s: 300 });
+
+export function projectRoot() {
+  return path.resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+}
+export const contractPath = (root) => path.join(root, CONTRACT_FILE);
+export const stateDir = (root) => path.join(root, ".steroids");
+
+/** Locks live OUTSIDE the project so an agent editing the repo can't quietly re-bless a weaker contract. */
+export function lockDir() {
+  return path.join(process.env.STEROIDS_HOME || path.join(os.homedir(), ".steroids"), "locks");
+}
+const lockFile = (root) =>
+  path.join(lockDir(), `${crypto.createHash("sha256").update(root).digest("hex").slice(0, 16)}.json`);
+
+function stable(value) {
+  if (Array.isArray(value)) return value.map(stable);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().map((k) => [k, stable(value[k])]));
+  }
+  return value;
+}
+export const fingerprint = (obj) => crypto.createHash("sha256").update(JSON.stringify(stable(obj))).digest("hex");
+
+const inferType = (c) => c.type || (c.run ? (c.expect?.path ? "json" : "command") : c.url ? "web" : c.path ? "file" : null);
+// A bare `url` still infers "web" (real browser + screenshot evidence); a browserless
+// status/body/header check says `type: "http"` explicitly, and a `run` whose
+// `expect.path` is set infers "json".
+
+/** Validate + normalise. Never throws: returns { ok, errors, contract }. */
+export function normalize(raw) {
+  const errors = [];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, errors: ["contract must be a JSON object"], contract: null };
+  if (!Array.isArray(raw.checks) || raw.checks.length === 0) errors.push("`checks` must be a non-empty array");
+
+  const limits = { ...DEFAULT_LIMITS, ...(raw.limits && typeof raw.limits === "object" ? raw.limits : {}) };
+  limits.max_blocks = Math.min(50, Math.max(1, Math.trunc(Number(limits.max_blocks)) || DEFAULT_LIMITS.max_blocks));
+  limits.timeout_s = Math.min(3600, Math.max(1, Number(limits.timeout_s) || DEFAULT_LIMITS.timeout_s));
+
+  const seen = new Set();
+  const checks = (Array.isArray(raw.checks) ? raw.checks : []).map((c, i) => {
+    if (!c || typeof c !== "object") { errors.push(`checks[${i}] must be an object`); return null; }
+    const type = inferType(c);
+    const id = String(c.id || `check-${i + 1}`);
+    if (seen.has(id)) errors.push(`duplicate check id "${id}"`);
+    seen.add(id);
+    if (type === "command") {
+      if (!(typeof c.run === "string" && c.run.trim())) errors.push(`check "${id}": \`run\` must be a non-empty string`);
+      else if (c.expect && "path" in c.expect) errors.push(`check "${id}": \`expect.path\` needs type "json" (a command check reads raw stdout, not JSON paths)`);
+    }
+    else if (type === "web" && !/^https?:\/\//i.test(String(c.url || ""))) errors.push(`check "${id}": \`url\` must be http(s)`);
+    else if (type === "http" && !/^https?:\/\//i.test(String(c.url || ""))) errors.push(`check "${id}": \`url\` must be http(s)`);
+    else if (type === "file" && !(typeof c.path === "string" && c.path)) errors.push(`check "${id}": \`path\` is required`);
+    else if (type === "json") {
+      if (!(typeof c.run === "string" && c.run.trim())) errors.push(`check "${id}": \`run\` must be a non-empty string`);
+      else if (!(c.expect && typeof c.expect.path === "string" && c.expect.path)) errors.push(`check "${id}": \`expect.path\` is required (dot path into the JSON output, e.g. "summary.passed" or "results[0].id")`);
+      else if (!["equals", "exists", "contains", "gt", "gte", "lt", "lte"].some((k) => k in c.expect)) errors.push(`check "${id}": \`expect\` needs one of equals/exists/contains/gt/gte/lt/lte`);
+    }
+    else if (!["command", "web", "file", "http", "json"].includes(type)) errors.push(`check "${id}": unknown type (use run, url, path, or type "http"/"json")`);
+    return { ...c, id, type, timeout_s: Number(c.timeout_s) || limits.timeout_s };
+  }).filter(Boolean);
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    contract: { goal: typeof raw.goal === "string" ? raw.goal : "", checks, limits },
+  };
+}
+
+/** Read the contract from disk. { exists, ok, errors, contract, raw, fingerprint } */
+export function loadContract(root = projectRoot()) {
+  const file = contractPath(root);
+  if (!fs.existsSync(file)) return { exists: false, ok: false, errors: [], contract: null, file };
+  let raw;
+  try { raw = JSON.parse(fs.readFileSync(file, "utf8")); }
+  catch (e) { return { exists: true, ok: false, errors: [`${CONTRACT_FILE} is not valid JSON: ${e.message}`], contract: null, file }; }
+  const norm = normalize(raw);
+  return { exists: true, file, raw, fingerprint: fingerprint(raw), ...norm };
+}
+
+export function writeContract(root, contract) {
+  fs.writeFileSync(contractPath(root), `${JSON.stringify(contract, null, 2)}\n`);
+}
+
+export function lock(root, fp, maxBlocks = DEFAULT_LIMITS.max_blocks) {
+  fs.mkdirSync(lockDir(), { recursive: true });
+  fs.writeFileSync(lockFile(root), JSON.stringify({ root, sha256: fp, max_blocks: maxBlocks, at: new Date().toISOString() }, null, 2));
+}
+/** The human's lock record (or null). Its max_blocks wins over whatever a tampered contract claims. */
+export function lockInfo(root) {
+  try { return JSON.parse(fs.readFileSync(lockFile(root), "utf8")); } catch { return null; }
+}
+export function unlock(root) {
+  try { fs.unlinkSync(lockFile(root)); return true; } catch { return false; }
+}
+/** "unlocked" | "locked" (matches) | "tampered" (contract changed since the human locked it) */
+export function lockStatus(root, fp) {
+  let rec;
+  try { rec = JSON.parse(fs.readFileSync(lockFile(root), "utf8")); } catch { return "unlocked"; }
+  return rec.sha256 === fp ? "locked" : "tampered";
+}

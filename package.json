@@ -1,18 +1,23 @@
 {
   "name": "steroids-ai-harness",
-  "version": "0.0.2",
-  "description": "Steroids AI Harness - Graph-based agent orchestration with progressive tool discovery, 4-layer memory, and evaluation-first development",
+  "version": "0.1.3",
+  "description": "An AI agent cannot say 'done' until independent, executed checks pass. Stop-hook enforcement, real-browser evidence, graph orchestration, memory and MCP.",
   "type": "module",
   "main": "harness/run.mjs",
   "bin": {
+    "steroids": "harness/run.mjs",
     "steroids-harness": "harness/run.mjs"
   },
   "scripts": {
+    "done": "node harness/run.mjs done",
+    "demo": "node examples/early-exit/demo.mjs",
+    "laya": "node laya-local-gateway.mjs",
+    "test:done": "node --test evals/done-contract.test.mjs",
     "test": "node --test \"evals/*.test.mjs\"",
     "test:graph": "node --test evals/graph-checkpoint.test.mjs",
     "test:memory": "node --test evals/memory-core.test.mjs",
     "test:eval": "node --test evals/scoring-regression.test.mjs evals/auto-rate-regression.test.mjs evals/doctor-regression.test.mjs evals/evidence-regression.test.mjs evals/browser-wait.test.mjs",
-    "test:all": "npm run test:syntax && npm run test:graph && npm run test:memory && npm run test:tools && npm run test:eval && npm run test:cli",
+    "test:all": "npm run test:syntax && npm run test:done && npm run test:graph && npm run test:memory && npm run test:tools && npm run test:eval && npm run test:cli && npm run test:laya && npm run test:queue && npm run test:deps",
     "doctor": "node harness/run.mjs doctor --json",
     "gate": "node harness/run.mjs gate",
     "gate:local": "HARNESS_LOCAL_GATE=1 node harness/run.mjs gate",
@@ -55,19 +60,26 @@
     "test:syntax": "node --test evals/syntax.test.mjs",
     "test:tools": "node --test evals/mcp-core.test.mjs",
     "test:cli": "node --test evals/cli-surface.test.mjs",
-    "test:mcp": "node --test evals/mcp-core.test.mjs"
+    "test:laya": "node --test evals/laya-gateway.test.mjs",
+    "test:mcp": "node --test evals/mcp-core.test.mjs",
+    "test:queue": "node --test evals/queue-state.test.mjs evals/queue-backlog.test.mjs evals/queue-seal.test.mjs evals/queue-runner.test.mjs evals/loop-reply.test.mjs evals/loop-agent.test.mjs",
+    "test:deps": "node --test evals/deps.test.mjs"
   },
   "keywords": [
+    "agent-evaluation",
+    "agent-memory",
+    "agent-reliability",
     "ai-agents",
+    "autonomous-agents",
+    "claude-code",
     "cli",
+    "definition-of-done",
+    "developer-tools",
+    "graph-orchestration",
     "mcp",
     "model-context-protocol",
-    "developer-tools",
-    "autonomous-agents",
-    "agent-evaluation",
-    "graph-orchestration",
     "progressive-discovery",
-    "agent-memory"
+    "stop-hook"
   ],
   "author": "Steroids AI Harness Contributors",
   "license": "MIT",
@@ -82,16 +94,14 @@
   "engines": {
     "node": ">=22.0.0"
   },
-  "dependencies": {
-    "zod": "^3.22.0",
-    "sqlite3": "^5.1.0",
-    "sqlite": "^5.1.0"
-  },
   "devDependencies": {
     "oxlint": "^0.1.0",
     "typescript": "^5.5.0",
     "prettier": "^3.3.0",
     "@types/node": "^22.0.0"
   },
-  "packageManager": "npm@10.8.0"
+  "packageManager": "npm@10.8.0",
+  "optionalDependencies": {
+    "zod": "^3.22.0"
+  }
 }

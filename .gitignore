@@ -21,3 +21,14 @@ shots/
 screenshots/
 # harness runtime checkpoints
 .harness/
+
+# done-contract runtime state (ledger, screenshots, block counters)
+.steroids/
+
+# bytecode written by a Python contract check inside a task directory
+__pycache__/
+*.pyc
+
+# queue runtime views (regenerated on every run; the audit trail is log.jsonl + status.json)
+scripts/queue/STATUS.md
+scripts/queue/.runner-lock

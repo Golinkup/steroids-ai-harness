@@ -38,6 +38,7 @@ jobs:
       - run: node harness/run.mjs lessons --json
       - run: node harness/run.mjs tools catalog
       - run: node harness/run.mjs memory stats
+      - run: node examples/early-exit/demo.mjs
       - run: node harness/run.mjs server list
       - run: node harness/run.mjs mcp:inspect
       - name: Doctor (fails only when not ready)

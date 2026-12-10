@@ -7,7 +7,8 @@
 //   node vm.mjs status          refresh the harness VM-gate cache (calls vm-gate-status.mjs)
 //   node vm.mjs help            this text
 //
-// Host: VM_HOST env var or ubuntu@84.12.94.204 (same source as vm-gate-status.mjs).
+// Host: VM_HOST env var (same source as vm-gate-status.mjs). Local-first is
+// the default: with no VM_HOST set, every remote command refuses to run.
 // Fail-closed on purpose: nothing here uses StrictHostKeyChecking=accept-new.
 // First-time trust happens only in `shell`, where a human reads the fingerprint
 // and answers yes. Everything else uses BatchMode so it can never hang on a prompt.
@@ -15,7 +16,7 @@
 import process from 'node:process';
 import { execFile, execFileSync } from 'node:child_process';
 
-const HOST = process.env.VM_HOST || 'ubuntu@84.12.94.204';
+const HOST = process.env.VM_HOST || '';
 const GATE_SCRIPT = new URL('vm-gate-status.mjs', import.meta.url).pathname;
 const SSH_TIMEOUT = ['-o', 'ConnectTimeout=8'];
 // Optional: point at a pre-verified known_hosts file (e.g. /tmp/vm_known_hosts
@@ -40,6 +41,7 @@ Harness gate:                 node vm.mjs status`);
 };
 
 const die = (msg) => { console.error(`vm: ${msg}`); process.exit(1); };
+const needHost = () => { if (!HOST) die('VM_HOST is not set — set VM_HOST=user@host to use the VM CLI (local-first is the default)'); };
 
 function sh(cmd, args, opts = {}) {
   return new Promise((resolve) => {
@@ -51,6 +53,7 @@ function sh(cmd, args, opts = {}) {
 }
 
 async function doctor() {
+  needHost();
   console.log(`vm doctor — target ${HOST}`);
   const host = HOST.includes('@') ? HOST.split('@')[1] : HOST;
   const tcp = await sh('nc', ['-z', '-G', '5', host, '22']);
@@ -73,6 +76,7 @@ async function doctor() {
 }
 
 function shell(remoteCmd) {
+  needHost();
   const args = [...SSH_TIMEOUT, HOST, ...remoteCmd];
   try {
     execFileSync('ssh', args, { stdio: 'inherit' });
@@ -82,6 +86,7 @@ function shell(remoteCmd) {
 }
 
 async function run(remoteCmd) {
+  needHost();
   const r = await sh('ssh', [...SSH_TIMEOUT, ...KNOWN_HOSTS, '-o', 'BatchMode=yes', HOST, remoteCmd]);
   if (r.stdout) process.stdout.write(r.stdout);
   if (r.stderr) process.stderr.write(r.stderr);

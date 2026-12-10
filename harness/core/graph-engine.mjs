@@ -60,6 +60,22 @@ export class GraphEngine {
     return this.state;
   }
 
+  // Nodes where the run can END: nodes with no outgoing edges (dead end) or
+  // only conditional edges (all conditions may fail). A node with at least one
+  // unconditional edge always continues — it can never end the run itself.
+  // The invariant this exists to enforce: the verifier gate is the ONLY
+  // stop-capable node, so a worker has no path to END. Tested in
+  // evals/queue-state.test.mjs.
+  stopCapableNodes() {
+    const stops = [];
+    for (const [name, edges] of this.edges) {
+      if (!this.nodes.has(name)) continue;
+      // every() on an empty edge list is true — a dead-end node stops the run too
+      if (edges.every((e) => e.condition)) stops.push(name);
+    }
+    return stops.sort();
+  }
+
   // Initialize state for new task
   initialize(sessionId, taskId, description) {
     this.state = createInitialState(sessionId, taskId, description);

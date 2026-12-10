@@ -6,7 +6,15 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const OUT = process.env.HARNESS_GATE_CACHE || path.join(process.env.HOME || '/home/TWIG', 'vm-loop-status.json');
-const HOST = process.env.VM_HOST || 'ubuntu@84.12.94.204';
+const HOST = process.env.VM_HOST || '';
+if (!HOST) {
+  // Local-first default: the VM gate is opt-in. No VM_HOST = no SSH attempt;
+  // write the same fail-closed cache a failed refresh writes.
+  const cache = { ts: new Date().toISOString(), vm: null, ok: false, ageSeconds: 0, stale: true, error: 'VM_HOST not set — local-first mode, VM gate disabled. Set VM_HOST=user@host to enable it.' };
+  fs.writeFileSync(OUT, `${JSON.stringify(cache)}\n`);
+  console.error(`vm-gate-status: ${cache.error}`);
+  process.exit(1);
+}
 try {
   const raw = execFileSync('ssh', [
     '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5',
