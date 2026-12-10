@@ -77,6 +77,42 @@ test("verify: trivially-true command checks pass but carry a weak-check warning"
   assert.match(renderSummary(report), /weak check/i);
 });
 
+test("verify: retry re-runs failing checks with attempts recorded; normalize validates retry", async () => {
+  const dir = project();
+  // Counter-file flaky command: fails first run, passes after. Written as a
+  // script file so quoting stays simple across shells.
+  fs.writeFileSync(path.join(dir, "flaky.mjs"), "import fs from 'node:fs'; let n = 0; try { n = +fs.readFileSync('count.txt', 'utf8'); } catch {} fs.writeFileSync('count.txt', String(n + 1)); process.exit(n >= 1 ? 0 : 1);\n");
+  const run = async (check) => (await verifyContract({ checks: [check] }, dir)).results[0];
+  const noRetry = await run({ id: "f", type: "command", timeout_s: 5, run: "node flaky.mjs" });
+  assert.equal(noRetry.status, "fail", "without retry the flaky check fails");
+  assert.equal(noRetry.retries, undefined);
+  fs.rmSync(path.join(dir, "count.txt"), { force: true });
+  const retried = await run({ id: "f", type: "command", timeout_s: 5, run: "node flaky.mjs", retry: 2, retry_delay_ms: 10 });
+  assert.equal(retried.status, "pass", "retry rides out the flake");
+  assert.equal(retried.retries, 1);
+  assert.match(retried.detail, /attempt 2 of 3/);
+  assert.equal(normalize({ checks: [{ run: "x", retry: 9 }] }).ok, false, "retry > 5 rejected");
+  assert.equal(normalize({ checks: [{ run: "x", retry: 2 }] }).ok, true);
+});
+
+test("CLI verify --only: partial recorded in ledger, never overwrites latest.json or passes the hook", async () => {
+  const dir = project({}, { goal: "g", checks: [{ id: "good", run: "true" }, { id: "bad", run: "exit 1" }], limits: { max_blocks: 3 } });
+  const full = cli(dir, "verify");
+  assert.equal(full.status, 1, full.stdout + full.stderr);
+  const latestBefore = fs.readFileSync(path.join(dir, ".steroids", "evidence", "latest.json"), "utf8");
+  const partial = cli(dir, "verify", "--only", "good");
+  assert.equal(partial.status, 0, partial.stdout + partial.stderr);
+  assert.match(partial.stdout, /DONE_PASS/, "partial run reports its own subset verdict");
+  assert.equal(fs.readFileSync(path.join(dir, ".steroids", "evidence", "latest.json"), "utf8"), latestBefore,
+    "partial must not overwrite the full latest.json");
+  const ledger = fs.readFileSync(path.join(dir, ".steroids", "ledger.jsonl"), "utf8");
+  assert.match(ledger, /"kind":"verify-partial"/);
+  assert.match(ledger, /PARTIAL_DONE_PASS/);
+  // The hook still runs the FULL contract: a partial pass does not let it stop.
+  const stop = await decideStop({ root: dir, input: { session_id: "partial-test" } });
+  assert.equal(stop.action, "block", "hook ignores partial passes and blocks on the full contract");
+});
+
 test("command check: failure output tail reaches the agent, and ANSI colour is stripped", async () => {
   const dir = project();
   const r = (await verifyContract({ checks: [{ id: "c", type: "command", timeout_s: 5, run: "printf '\\033[31mBOOM\\033[0m\\n' >&2; exit 1" }] }, dir)).results[0];

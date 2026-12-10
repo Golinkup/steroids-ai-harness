@@ -85,6 +85,8 @@ export function normalize(raw) {
       else if (!["equals", "exists", "contains", "gt", "gte", "lt", "lte"].some((k) => k in c.expect)) errors.push(`check "${id}": \`expect\` needs one of equals/exists/contains/gt/gte/lt/lte`);
     }
     else if (!["command", "web", "file", "http", "json"].includes(type)) errors.push(`check "${id}": unknown type (use run, url, path, or type "http"/"json")`);
+    if (c.retry !== undefined && (!Number.isInteger(c.retry) || c.retry < 0 || c.retry > 5)) errors.push(`check "${id}": \`retry\` must be an integer 0-5`);
+    if (c.retry_delay_ms !== undefined && (!Number.isFinite(Number(c.retry_delay_ms)) || Number(c.retry_delay_ms) < 0 || Number(c.retry_delay_ms) > 10000)) errors.push(`check "${id}": \`retry_delay_ms\` must be 0-10000`);
     return { ...c, id, type, timeout_s: Number(c.timeout_s) || limits.timeout_s };
   }).filter(Boolean);
 

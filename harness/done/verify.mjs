@@ -281,11 +281,26 @@ export async function verifyContract(contract, root, { only } = {}) {
   const checks = only?.length ? contract.checks.filter((c) => only.includes(c.id)) : contract.checks;
   const results = [];
   for (const c of checks) {
-    const r = c.type === "command" ? runCommand(c, root)
+    const runOnce = () => c.type === "command" ? runCommand(c, root)
       : c.type === "file" ? runFile(c, root)
-      : c.type === "http" ? await runHttp(c, root)
+      : c.type === "http" ? runHttp(c, root)
       : c.type === "json" ? runJson(c, root)
-      : await runWeb(c, root);
+      : runWeb(c, root);
+    // D5: flaky-network retries. `retry: 2` = up to 2 extra attempts on FAIL
+    // only (never on pass/unverifiable), backoff retry_delay_ms doubling.
+    // Attempts are recorded on the result — a pass on attempt 3 says so.
+    const maxRetries = Math.min(5, Math.max(0, Math.trunc(Number(c.retry) || 0)));
+    let r = await runOnce();
+    let attempts = 1;
+    while (r.status === "fail" && attempts <= maxRetries) {
+      await sleep(Math.min(5000, (Number(c.retry_delay_ms) || 200) * 2 ** (attempts - 1)));
+      r = await runOnce();
+      attempts += 1;
+    }
+    if (attempts > 1) {
+      r.retries = attempts - 1;
+      r.detail = `${r.detail} (attempt ${attempts} of ${maxRetries + 1})`;
+    }
     const weak = weakCheckWarning(c);
     if (weak && r.status === "pass") r.warning = weak;
     results.push(r);

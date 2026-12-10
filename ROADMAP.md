@@ -15,8 +15,8 @@ Status legend: `[ ]` open · `[x]` shipped in v0.1.2 · `[~]` partially shipped 
 - [x] D1. `http` check type — status / `body_contains` / `header_equals`, optional `start` server, no browser (`verify.mjs runHttp`) · S · H
 - [x] D2. `json` check type — dot-path assertions (`equals/exists/contains/gt/gte/lt/lte`, `results[0].id` paths) on a command's JSON output (`verify.mjs runJson`) · S · H
 - [x] D3. Validation for both, incl. the trap where a `command` check silently ignores `expect.path` (contract.mjs normalize) · S · M
-- [ ] D4. `--only` on `done verify` feeds partial results into the Stop hook without weakening the verdict · S · M
-- [ ] D5. Check retries with backoff for flaky network checks (`retry: 2` field, retries logged in evidence) · S · M
+- [x] D4. `--only` partials recorded as `verify-partial` ledger entries (`PARTIAL_*` verdicts); never overwrite `latest.json`, hook always re-runs the full contract · S · M
+- [x] D5. `retry: 2` + `retry_delay_ms` (validated 0–5 / 0–10000): FAIL-only retries with doubling backoff, attempts recorded on the result · S · M
 - [ ] D6. Per-check `artifacts` — a failing check can name files the agent must read next (plumbs into renderFailure) · M · H
 - [ ] D7. Contract schema versioning (`schema: 2`) with migration on load, so old contracts keep working · M · M
 - [ ] D8. `done verify --changed-since <ref>` — only re-run checks whose inputs changed (hash check inputs; store in `.steroids/`) · M · M

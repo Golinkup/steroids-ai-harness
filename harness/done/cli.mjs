@@ -122,7 +122,12 @@ async function cmdVerify(flags, root) {
   const report = await verifyContract(loaded.contract, root, { only });
   const tampered = lockStatus(root, loaded.fingerprint) === "tampered";
   const verdict = tampered ? "DONE_TAMPERED" : report.verdict;
+  // D4: --only partials are recorded (kind "verify-partial", verdict prefixed
+  // PARTIAL_) so the Stop hook / humans can see them, but they never overwrite
+  // latest.json and never count as a full verdict — a partial PASS cannot
+  // weaken the gate. The hook always re-runs the FULL contract itself.
   if (!only.length) { saveLatest(root, report, { fingerprint: loaded.fingerprint }); appendLedger(root, { kind: "verify", verdict, failing: report.results.filter((r) => r.status === "fail").map((r) => r.id) }); }
+  else appendLedger(root, { kind: "verify-partial", verdict: `PARTIAL_${verdict}`, only, failing: report.results.filter((r) => r.status === "fail").map((r) => r.id) });
   if (flags.json) console.log(JSON.stringify({ verdict, tampered, goal: loaded.contract.goal, ...report }, null, 2));
   else {
     console.log(renderSummary(report));
