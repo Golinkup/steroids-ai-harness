@@ -547,7 +547,14 @@ async function runToolsCommand(subcommand) {
       // CLI catalog always lists the lightweight entries; the progressive
       // empty-for-model behaviour is getCatalogForModel(), used by graph runs.
       const catalog = toolDiscovery.catalog.getAll().map(({ name, description, server }) => ({ name, description, server }));
-      console.log(JSON.stringify(catalog, null, 2));
+      if (rest.includes('--markdown')) {
+        const cell = (v) => String(v ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+        console.log('| Tool | Server | Description |');
+        console.log('|---|---|---|');
+        for (const t of catalog) console.log(`| ${cell(t.name)} | ${cell(t.server)} | ${cell(t.description)} |`);
+      } else {
+        console.log(JSON.stringify(catalog, null, 2));
+      }
       break;
     }
     case 'meta': {
@@ -609,10 +616,18 @@ async function runMemoryCommand(subcommand) {
       break;
     }
     case 'record': {
-      const content = flag('content') || rest[1];
       const type = flag('type') || 'episodic';
+      // --stdin: pipe mode (B5) — content from stdin, so secrets/long text
+      // never land in argv or shell history. Checked FIRST: the positional
+      // fallback would otherwise pick up the literal "--stdin" token.
+      let content;
+      if (rest.includes('--stdin')) {
+        try { content = readFileSync(0, 'utf8').trim(); } catch { content = ''; }
+      } else {
+        content = flag('content') || (rest[1] && !rest[1].startsWith('--') ? rest[1] : undefined);
+      }
       if (!content) {
-        console.error('Usage: run.mjs memory record --content "..." --type <episodic|semantic|procedural|working>');
+        console.error('Usage: run.mjs memory record --content "..." --type <episodic|semantic|procedural|working>\n       run.mjs memory record --stdin --type <type>   (content piped on stdin)');
         process.exit(64);
       }
       const accepted = await memory.record({ type, content });

@@ -113,6 +113,23 @@ test("CLI verify --only: partial recorded in ledger, never overwrites latest.jso
   assert.equal(stop.action, "block", "hook ignores partial passes and blocks on the full contract");
 });
 
+test("CLI status: ESCALATED names the failing checks, evidence time, and smallest human step (D12)", () => {
+  const dir = project({}, { goal: "g", checks: [{ id: "t", run: "exit 1" }], limits: { max_blocks: 3 } });
+  fs.mkdirSync(path.join(dir, ".steroids", "evidence"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".steroids", "ESCALATED.md"), "# escalated\n");
+  fs.writeFileSync(path.join(dir, ".steroids", "evidence", "latest.json"), JSON.stringify({
+    verdict: "DONE_FAIL", startedAt: "2026-12-10T00:00:00.000Z",
+    results: [{ id: "t", status: "fail", detail: "exited 1 (expected 0)" }, { id: "ok", status: "pass", detail: "exited 0" }],
+  }));
+  const r = cli(dir, "status");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /ESCALATED/);
+  assert.match(r.stdout, /still failing: t \(exited 1/);
+  assert.match(r.stdout, /last verified: 2026-12-10T00:00:00\.000Z/);
+  assert.match(r.stdout, /done verify/);
+  assert.match(r.stdout, /done reset/);
+});
+
 test("command check: failure output tail reaches the agent, and ANSI colour is stripped", async () => {
   const dir = project();
   const r = (await verifyContract({ checks: [{ id: "c", type: "command", timeout_s: 5, run: "printf '\\033[31mBOOM\\033[0m\\n' >&2; exit 1" }] }, dir)).results[0];

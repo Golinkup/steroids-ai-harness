@@ -132,9 +132,12 @@ export class MemoryRetrieval {
       let score = 0;
       const payloadStr = JSON.stringify(event.payload ?? {}).toLowerCase();
       const metaStr = JSON.stringify(event.metadata ?? {}).toLowerCase();
+      // record()-shaped events carry top-level `content` only — score it too.
+      const contentStr = String(event.content ?? '').toLowerCase();
 
       for (const kw of keywords) {
         if (payloadStr.includes(kw)) score += 1.5;
+        if (contentStr.includes(kw)) score += 1.5;
         if (metaStr.includes(kw)) score += 1;
       }
 

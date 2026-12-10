@@ -23,7 +23,7 @@ Status legend: `[ ]` open · `[x]` shipped in v0.1.2 · `[~]` partially shipped 
 - [ ] D9. Windows path handling in `done install` + hook spawn (CONTRIBUTING good-first-issue) · M · M
 - [ ] D10. Hook adapter for OpenCode's stop/finish event and Gemini CLI / Aider / Codex CLI (CONTRIBUTING good-first-issue; `hook.mjs decideStop` is already CLI-agnostic). Priority raised by the COMPETITORS.md study: pipe-mode agents fire no hooks at all — `done loop` already covers them, adapters make it native · M · H
 - [x] D11. `done explain` — print why the last block happened, from `ledger.jsonl` (last 5 verdicts, first failure, repeats) · S · M — shipped by the queue (task 18): `harness/done/explain.mjs`, tests in `evals/done-contract.test.mjs`
-- [ ] D12. Escalation report upgrade: after `ESCALATED`, `done status` links the exact evidence + suggests the smallest human step · S · M
+- [x] D12. `done status` on ESCALATED prints still-failing checks, last-verified time, and the smallest human step (verify / reset) · S · M
 
 ## 2. `done loop` — driving hook-less agents (`harness/done/cli.mjs loop`)
 
@@ -139,8 +139,8 @@ Status legend: `[ ]` open · `[x]` shipped in v0.1.2 · `[~]` partially shipped 
 - [ ] B1. `done init --web` grows `--selector` / `--no-console-errors` (parseArgs → web assert plumbing) · S · M
 - [ ] B2. `done status --watch` — one-line verdict re-printed on change · S · M
 - [ ] B3. `doctor --json` includes gateway + laya-rate reachability in one report · S · M
-- [ ] B4. `tools catalog --markdown` export for docs · S · M
-- [ ] B5. `memory record --stdin` pipe mode · S · M
+- [x] B4. `tools catalog --markdown` export for docs · S · M
+- [x] B5. `memory record --stdin` pipe mode (content off argv) · S · M
 - [ ] B6. `graph plan --estimate` — sum of node timeout budgets before the run starts · S · M
 - [ ] B7. `eval run --filter` by id/tag for targeted regression runs · S · M
 - [ ] B8. `gate` prints the exact stale-cache age when it fails closed (15-min TTL) · S · M

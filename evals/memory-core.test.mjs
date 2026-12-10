@@ -13,6 +13,17 @@ test('episodic retrieval tolerates events without payload/metadata', async () =>
   assert.equal(out.length, 1);
 });
 
+test('episodic content recorded via record() is findable by retrieve and retrieval', async () => {
+  const m = new AgentMemory();
+  await m.record({ type: 'episodic', content: 'deploy uses pm2 on the vm' });
+  await m.processWriteQueue();
+  const hits = await m.retrieve('pm2');
+  assert.ok(hits.some((h) => String(h.content || '').includes('pm2')), 'AgentMemory.retrieve finds recorded content');
+  m.episodic.events.push({ id: '2', type: 'note', content: 'checkout page caches fonts', timestamp: new Date().toISOString() });
+  const [top] = await new MemoryRetrieval(m).retrieveEpisodic('fonts', 10);
+  assert.match(String(top.content || ''), /fonts/, 'MemoryRetrieval scores top-level content');
+});
+
 test('procedural retrieval tolerates workflows without steps', async () => {
   const m = new AgentMemory();
   m.procedural.workflows.push({ name: 'ship it', successCount: 1, failureCount: 0 });

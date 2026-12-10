@@ -177,6 +177,19 @@ test('CLI graph: init persists the current session so follow-up commands resume 
   const found = spawnSync(process.execPath, [RUN, 'tools', 'search', '--query', 'memory'], { encoding: 'utf8', env, timeout: 60000 });
   assert.equal(found.status, 0, found.stderr);
   assert.ok(JSON.parse(found.stdout).some((t) => t.name === 'memory'), 'tools search finds the memory tool');
+  // B4: markdown catalog export for docs.
+  const md = spawnSync(process.execPath, [RUN, 'tools', 'catalog', '--markdown'], { encoding: 'utf8', env, timeout: 60000 });
+  assert.equal(md.status, 0, md.stderr);
+  assert.match(md.stdout, /\| Tool \| Server \| Description \|/);
+  assert.match(md.stdout, /\| memory \|/);
+  // B5: memory record --stdin pipe mode (content never in argv).
+  const rec = spawnSync(process.execPath, [RUN, 'memory', 'record', '--stdin', '--type', 'episodic'], { encoding: 'utf8', env, timeout: 60000, input: 'piped-memory-fact\n' });
+  assert.equal(rec.status, 0, rec.stderr);
+  const memAfter = spawnSync(process.execPath, [RUN, 'memory', 'stats'], { encoding: 'utf8', env, timeout: 60000 });
+  assert.equal(JSON.parse(memAfter.stdout).episodic.events, 1, 'stdin record landed in episodic memory');
+  const hit = spawnSync(process.execPath, [RUN, 'memory', 'retrieve', '--query', 'piped-memory-fact'], { encoding: 'utf8', env, timeout: 60000 });
+  assert.equal(hit.status, 0, hit.stderr);
+  assert.match(hit.stdout, /piped-memory-fact/, 'retrieval returns the piped content, not the --stdin token');
   const initB = cli('init', '--task', 'task-b', '--goal', 'B');
   assert.equal(initB.status, 0, initB.stderr);
   assert.equal(cli('plan', 'b1').status, 0);

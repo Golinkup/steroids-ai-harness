@@ -117,7 +117,11 @@ export class AgentMemory {
   searchEpisodic(query) {
     const keywords = this.extractKeywords(query);
     return this.episodic.events
-      .filter(e => keywords.some(k => 
+      .filter(e => keywords.some(k =>
+        // Events recorded via record() carry top-level `content` (no
+        // payload/metadata) — searching only those two fields made every
+        // CLI-recorded fact unfindable.
+        String(e.content ?? '').toLowerCase().includes(k) ||
         JSON.stringify(e.payload ?? {}).toLowerCase().includes(k) ||
         JSON.stringify(e.metadata ?? {}).toLowerCase().includes(k)
       ))

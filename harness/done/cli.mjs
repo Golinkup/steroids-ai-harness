@@ -149,7 +149,18 @@ function cmdStatus(root) {
     const last = JSON.parse(lines[lines.length - 1]);
     console.log(`last:   ${last.verdict} at ${last.ts} (${lines.length} ledger entries)`);
   } catch { console.log("last:   never verified"); }
-  if (fs.existsSync(path.join(stateDir(root), "ESCALATED.md"))) console.log("⚠ ESCALATED — see .steroids/ESCALATED.md");
+  const escalatedPath = path.join(stateDir(root), "ESCALATED.md");
+  if (fs.existsSync(escalatedPath)) {
+    // D12: name the exact evidence + the smallest human step, not just a file.
+    console.log(`⚠ ESCALATED — ${path.relative(root, escalatedPath)}`);
+    try {
+      const latest = JSON.parse(fs.readFileSync(path.join(stateDir(root), "evidence", "latest.json"), "utf8"));
+      const failing = (latest.results || []).filter((r) => r.status === "fail");
+      if (failing.length) console.log(`  still failing: ${failing.map((r) => `${r.id} (${r.detail})`).join("; ")}`);
+      if (latest.startedAt) console.log(`  last verified: ${latest.startedAt}`);
+    } catch { /* no captured report — the ESCALATED.md text is the evidence */ }
+    console.log(`  smallest next step: read ${path.relative(root, escalatedPath)}, fix the checks above, then \`node harness/run.mjs done verify\` — or \`done reset\` if a human accepts the risk.`);
+  }
   return 0;
 }
 
