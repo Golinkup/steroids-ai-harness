@@ -30,6 +30,16 @@ export function tailOf(text) {
 const asList = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
 const sha256File = (f) => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");
 
+/** A check that passes without executing evidence weakens every guarantee built on it.
+ *  Warn (never change the verdict) so "DONE_PASS" is never silently vacuous. */
+export function weakCheckWarning(check) {
+  if (!check || (check.type && check.type !== "command") || !check.run) return null;
+  const cmd = String(check.run).trim().replace(/;\s*$/, "");
+  if (/^(true|exit 0|:)$/.test(cmd)) return "weak check: trivial command proves almost nothing — replace it with a check that executes evidence (tests, build, file contents, HTTP)";
+  if (/^echo\b/.test(cmd) && !check.expect?.stdout_contains) return "weak check: echo with no output expectation proves nothing was checked";
+  return null;
+}
+
 // ───────────────────────── command checks ─────────────────────────
 
 function runCommand(check, root) {
@@ -271,11 +281,14 @@ export async function verifyContract(contract, root, { only } = {}) {
   const checks = only?.length ? contract.checks.filter((c) => only.includes(c.id)) : contract.checks;
   const results = [];
   for (const c of checks) {
-    results.push(c.type === "command" ? runCommand(c, root)
+    const r = c.type === "command" ? runCommand(c, root)
       : c.type === "file" ? runFile(c, root)
       : c.type === "http" ? await runHttp(c, root)
       : c.type === "json" ? runJson(c, root)
-      : await runWeb(c, root));
+      : await runWeb(c, root);
+    const weak = weakCheckWarning(c);
+    if (weak && r.status === "pass") r.warning = weak;
+    results.push(r);
   }
   const verdict = results.some((r) => r.status === "fail") ? "DONE_FAIL"
     : results.some((r) => r.status === "unverifiable") ? "DONE_UNVERIFIABLE" : "DONE_PASS";
@@ -320,6 +333,8 @@ export function renderFailure(report, { goal, attempt, max, repeats = 1, verifyC
     if (r.evidence) lines.push(`    screenshot: ${r.evidence.file}`);
   }
   if (passed.length) lines.push("", `PASSING: ${passed.map((r) => r.id).join(", ")}`);
+  const weak = passed.filter((r) => r.warning);
+  if (weak.length) lines.push("", `WEAK CHECKS (passing, but they prove almost nothing): ${weak.map((r) => r.id).join(", ")} — strengthen them before claiming done.`);
   if (repeats >= 3) lines.push("", `This exact failure has now happened ${repeats} times in a row. Do NOT retry the same fix. Re-read the error, form a different hypothesis, and change approach. If you are genuinely blocked, say so plainly instead of claiming success.`);
   lines.push("", "Do not stop yet. Fix the root cause, then run the verifier yourself and only finish once it prints DONE_PASS:");
   if (verifyCmd) lines.push(`  ${verifyCmd}`);
@@ -327,5 +342,5 @@ export function renderFailure(report, { goal, attempt, max, repeats = 1, verifyC
 }
 
 export function renderSummary(report) {
-  return report.results.map((r) => `${r.status === "pass" ? "✓" : r.status === "fail" ? "✗" : "?"} ${r.id}  ${r.detail}  (${r.ms}ms)`).join("\n");
+  return report.results.map((r) => `${r.status === "pass" ? "✓" : r.status === "fail" ? "✗" : "?"} ${r.id}  ${r.detail}  (${r.ms}ms)${r.warning ? `\n  ⚠ ${r.warning}` : ""}`).join("\n");
 }

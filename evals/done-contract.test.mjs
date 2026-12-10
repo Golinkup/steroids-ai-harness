@@ -60,6 +60,23 @@ test("command check: pass, fail, expected exit, output expectations, timeout", a
   assert.match(slow.detail, /timed out/);
 });
 
+test("verify: trivially-true command checks pass but carry a weak-check warning", async () => {
+  const dir = project();
+  const run = async (check) => (await verifyContract({ checks: [check] }, dir)).results[0];
+  const trivial = await run({ id: "t", type: "command", timeout_s: 5, run: "true" });
+  assert.equal(trivial.status, "pass");
+  assert.match(trivial.warning || "", /weak check/i);
+  const real = await run({ id: "r", type: "command", timeout_s: 5, run: "node -e \"process.exit(0)\"" });
+  assert.equal(real.status, "pass");
+  assert.equal(real.warning, undefined);
+  const echoed = await run({ id: "e", type: "command", timeout_s: 5, run: "echo hello", expect: { stdout_contains: "hello" } });
+  assert.equal(echoed.status, "pass");
+  assert.equal(echoed.warning, undefined, "echo with an output expectation is an assertion, not a no-op");
+  const { renderSummary } = await import("../harness/done/verify.mjs");
+  const report = await verifyContract({ checks: [{ id: "t", type: "command", timeout_s: 5, run: "true" }] }, dir);
+  assert.match(renderSummary(report), /weak check/i);
+});
+
 test("command check: failure output tail reaches the agent, and ANSI colour is stripped", async () => {
   const dir = project();
   const r = (await verifyContract({ checks: [{ id: "c", type: "command", timeout_s: 5, run: "printf '\\033[31mBOOM\\033[0m\\n' >&2; exit 1" }] }, dir)).results[0];

@@ -159,9 +159,36 @@ The loop runs the agent, **ignores its claim of done**, runs the contract itself
 
 An agent that claims done without doing the work is failed by the verifier and sent back; after `WORK_LOOP_ATTEMPTS` real failures the task is parked for human review instead of disappearing. See [`LOOPING.md`](LOOPING.md) and [`docs/queue-law.md`](docs/queue-law.md). The waiting board (`node scripts/work-loop.mjs --status`) always shows what is queued when a run stops.
 
-## The rest of the harness
+## The full harness (v0.0.2 layer — still shipped)
 
-The gate, graph engine, 4-layer memory, progressive MCP tools and evaluation harness this layer grew out of are documented in [`docs/ADVANCED.md`](docs/ADVANCED.md) (the original README) and [`INSTALL.md`](INSTALL.md). `done explain` prints why the last block happened from the verdict ledger:
+The `done` enforcement above sits on a full agent harness that shipped as **v0.0.2** and is still in this repo, code and docs. Nothing here was removed — it lives in [`docs/ADVANCED.md`](docs/ADVANCED.md) (the original v0.0.2 README, preserved) and [`INSTALL.md`](INSTALL.md):
+
+| Layer | What | Built from |
+|---|---|---|
+| **Graph engine** | LangGraph-style state machine: checkpoints (SQLite+JSONL), human-in-loop, resume | [LangGraph](https://github.com/langchain-ai/langgraph) |
+| **4-layer memory** | Working + episodic + semantic + procedural, selective ranked retrieval, consolidation (`harness/core/memory.mjs`, `retrieval.mjs`, `consolidation.mjs`) | [Mem0](https://github.com/mem0ai/mem0) + [A-MEM](https://arxiv.org/abs/2510.16856) + [MongoDB](https://www.mongodb.com) patterns |
+| **Progressive tools** | 3-layer discovery against token bloat: `search` → `schema` → `call`; MCP tools + resources + prompts | [MCP Spec](https://modelcontextprotocol.io) + [Block](https://engineering.block.xyz/blog/blocks-playbook-for-designing-mcp-servers) |
+| **Evaluation-first** | Code evals + calibrated LLM judge + Agent-as-a-Judge (trajectories) + ABC checklist — evals frozen before agent code | [DeepEval](https://github.com/confident-ai/deepeval) + [Agent-as-a-Judge](https://arxiv.org/abs/2510.00001) + [NeurIPS 2025 ABC](https://arxiv.org/abs/2507.02825) |
+| **Tool design** | Idempotent, annotated, versioned tools; async memory writes never block the agent | [Anthropic](https://www.anthropic.com/engineering/writing-tools-for-agents) + MCP Spec |
+| **Gate** | Local-first labeled verdicts: `LOCAL_PASS` / `VM_UNKNOWN` / `BLOCKED`… | This repo |
+
+```bash
+node harness/run.mjs graph init --task demo-1 --goal "test graph engine"
+node harness/run.mjs graph plan "build context" "discover tools" "execute" "verify" "gate"
+node harness/run.mjs graph run --max-steps 10
+node harness/run.mjs memory stats        # 4-layer memory stats (needs a graph task)
+node harness/run.mjs memory record --content "…" --type episodic
+node harness/run.mjs memory retrieve --query "…"
+node harness/run.mjs memory consolidate
+node harness/run.mjs tools search --query "memory"   # → schema → call, on demand
+node harness/run.mjs tools catalog                    # every built-in tool
+node harness/run.mjs eval run --baseline --candidate  # + eval abc | code | llm-judge | agent-judge
+node harness/run.mjs mcp:capabilities                 # tools + resources + prompts
+node harness/run.mjs server list
+node harness/run.mjs resume --session <id>
+```
+
+`done explain` prints why the last block happened from the verdict ledger:
 
 ```bash
 node harness/done/explain.mjs            # last verdict, failing checks, repeats
@@ -173,7 +200,7 @@ node examples/targets/demo.mjs           # verify both example target apps
 
 - The Stop hook is built to Claude Code's documented hook format and tested at the protocol level (stdin/stdout JSON, block/allow decisions) — not inside a live Claude Code session.
 - The lock stops lazy shortcuts. The block counter is floored by the append-only verdict ledger, so deleting or forging the hook state file no longer resets it (`done reset` is the legitimate way to clear counters) — but an agent with full shell access can still delete `.steroids/` wholesale or the lock file itself. That remaining boundary is documented in the tests.
-- `DONE_PASS` only proves your checks passed. Weak checks mean a weak guarantee; write checks that execute evidence, not vibes.
+- `DONE_PASS` only proves your checks passed. Weak checks mean a weak guarantee; write checks that execute evidence, not vibes. Trivially-true commands (`true`, bare `echo`) now pass with a visible **weak-check warning** instead of failing silently — strengthen them.
 - A fresh install is local-first: the optional VM gate is opt-in via `VM_HOST` and fails closed when unreachable (see `INSTALL.md`).
 
 ## License

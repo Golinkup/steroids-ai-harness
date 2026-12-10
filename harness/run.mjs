@@ -159,6 +159,13 @@ async function initializeToolDiscovery() {
       { name: 'craft', description: 'REA -> parity -> CRSI SIM handoff', server: 'harness' },
       { name: 'status', description: 'One-line health check, always exit 0', server: 'harness' },
       { name: 'doctor', description: 'Full diagnosis (exit 1 = fail or gate closed)', server: 'harness' },
+      { name: 'graph', description: 'Graph orchestration: init/plan/step/run/checkpoint/resume with 4-layer memory state', server: 'harness' },
+      { name: 'tools', description: 'Progressive tool discovery: search catalog, inspect schema, call tools on demand', server: 'harness' },
+      { name: 'memory', description: '4-layer memory: working/episodic/semantic/procedural stats, record, retrieve, consolidate', server: 'harness' },
+      { name: 'eval', description: 'Evaluation harness: code evals, LLM/agent judges, ABC checklist', server: 'harness' },
+      { name: 'server', description: 'MCP server registry: list, connect, disconnect, health', server: 'harness' },
+      { name: 'resume', description: 'Resume an interrupted graph run from its last checkpoint', server: 'harness' },
+      { name: 'done', description: 'Done contract: init/verify/lock/install/hook/loop/status enforcement', server: 'harness' },
     ],
   };
   toolDiscovery.catalog.registerServer(harnessServer);
@@ -344,8 +351,27 @@ async function ensureGraphState(sessionId) {
   return graphEngine.resume(latest.id);
 }
 
+// Standalone CLI calls are fresh processes with no host session env: without
+// a persisted pointer, `graph init` minted a throwaway id and every follow-up
+// command orphaned (or, inside a host session, silently resumed THAT session
+// instead of the task just inited). init writes the pointer; other commands
+// (graph follow-ups AND memory, which reads the same graph state) resolve
+// flag > host env > pointer.
+function graphPointerFile() {
+  return path.join(path.dirname(checkpointStore.dbPath), 'current-session.json');
+}
+function readGraphPointer() {
+  try { return JSON.parse(readFileSync(graphPointerFile(), 'utf8')); } catch { return null; }
+}
+function resolveGraphSessionId({ fresh = false } = {}) {
+  return flag('session') || currentSessionId() ||
+    (!fresh ? readGraphPointer()?.sessionId : null) ||
+    uuidv4().replace(/-/g, '').slice(0, 20);
+}
+
 async function runGraphCommand(subcommand) {
-  const sessionId = flag('session') || currentSessionId() || uuidv4().replace(/-/g, '').slice(0, 20);
+  const pointerFile = graphPointerFile();
+  const sessionId = resolveGraphSessionId({ fresh: subcommand === 'init' });
 
   // Auto-resume from latest checkpoint for this session (except for init)
   if (subcommand !== 'init') {
@@ -363,6 +389,7 @@ async function runGraphCommand(subcommand) {
       const state = graphEngine.initialize(sessionId, taskId, description);
       // Save initial checkpoint
       await graphEngine.checkpoint('Initial state after init');
+      try { writeFileSync(pointerFile, `${JSON.stringify({ sessionId: state.sessionId, taskId: state.task.id, ts: new Date().toISOString() }, null, 2)}\n`); } catch { /* pointer is a convenience, checkpoints are the truth */ }
       console.log(`Initialized graph task: ${state.task.id} (session: ${sessionId})`);
       console.log(`State: ${JSON.stringify(state.task, null, 2)}`);
       break;
@@ -517,7 +544,9 @@ async function runToolsCommand(subcommand) {
       break;
     }
     case 'catalog': {
-      const catalog = toolDiscovery.getCatalogForModel();
+      // CLI catalog always lists the lightweight entries; the progressive
+      // empty-for-model behaviour is getCatalogForModel(), used by graph runs.
+      const catalog = toolDiscovery.catalog.getAll().map(({ name, description, server }) => ({ name, description, server }));
       console.log(JSON.stringify(catalog, null, 2));
       break;
     }
@@ -544,7 +573,7 @@ async function runToolsCommand(subcommand) {
 }
 
 async function runMemoryCommand(subcommand) {
-  const state = await ensureGraphState(flag('session') || currentSessionId());
+  const state = await ensureGraphState(resolveGraphSessionId());
   if (!state) {
     console.error('No active task. Run "graph init" first.');
     process.exit(1);

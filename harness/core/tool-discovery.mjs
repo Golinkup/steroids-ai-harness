@@ -72,12 +72,22 @@ export class ToolCatalog {
   search(query, limit = 10) {
     const keywords = this.extractKeywords(query, '');
     const scores = new Map();
+    const bump = (toolName, by) => scores.set(toolName, (scores.get(toolName) || 0) + by);
 
     for (const keyword of keywords) {
-      const tools = this.searchIndex.get(keyword);
-      if (tools) {
-        for (const toolName of tools) {
-          scores.set(toolName, (scores.get(toolName) || 0) + 1);
+      const exact = this.searchIndex.get(keyword);
+      if (exact) {
+        for (const toolName of exact) bump(toolName, 2);
+      }
+      // Substring fallback: "file" should find tools indexed under "files",
+      // "paths", "profile" — exact-token-only search returned [] for common
+      // queries, which read as a broken catalog.
+      if (keyword.length >= 3) {
+        for (const [indexed, tools] of this.searchIndex) {
+          if (indexed === keyword) continue;
+          if (indexed.includes(keyword) || keyword.includes(indexed)) {
+            for (const toolName of tools) bump(toolName, 1);
+          }
         }
       }
     }

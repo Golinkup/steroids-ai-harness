@@ -1,3 +1,5 @@
+> **This is the original v0.0.2 README, preserved.** The v0.0.2 layer — graph engine, 4-layer memory, progressive MCP tools, evaluation harness — is still shipped in the current release (see `VERSION`); the `done` enforcement layer described in the top-level [`README.md`](../README.md) was built on top of it. Badges/counts below are the v0.0.2 snapshot; run `node --test "evals/*.test.mjs"` for the current suite.
+
 <div align="center">
 
 # Steroids AI Harness
@@ -7,7 +9,7 @@
 [![Version](https://img.shields.io/badge/version-v0.0.2-blue)](VERSION)
 [![Node >=22](https://img.shields.io/badge/Node-%3E%3D22-339933?logo=node.js&logoColor=white)]
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Evals: 33/33 passing](https://img.shields.io/badge/evals-65%2F65%20passing-brightgreen)](evals/)
+[![Evals](https://img.shields.io/badge/evals-node%20--test%20evals-brightgreen)](../evals/)
 [![Gate: LOCAL_PASS|VM_UNKNOWN](https://img.shields.io/badge/gate-LOCAL__PASS%7CVM__UNKNOWN-blueviolet)]
 [![Memory: 4 layers](https://img.shields.io/badge/memory-4%20layers%20(working%2Fepisodic%2Fsemantic%2Fprocedural)-orange)]
 [![MCP: progressive](https://img.shields.io/badge/MCP-progressive%20discovery%20%2B%20resources%2Fprompts-purple)]
@@ -41,7 +43,7 @@
 ```bash
 git clone https://github.com/Golinkup/steroids-ai-harness.git
 cd steroids-ai-harness
-node --test "evals/*.test.mjs"         # 65 tests, 65 pass
+node --test "evals/*.test.mjs"         # full eval suite
 node harness/run.mjs doctor --json       # Environment + gate diagnosis (JSON schema)
 node harness/run.mjs gate                # Exit 0 = LOCAL_PASS; never report complete on exit 1
 node harness/run.mjs graph init --task demo-1 --goal "test graph engine"
@@ -95,7 +97,7 @@ git clone https://github.com/Golinkup/steroids-ai-harness.git
 cd steroids-ai-harness
 
 # Verify
-node --test "evals/*.test.mjs"         # 65/65 pass
+node --test "evals/*.test.mjs"         # full eval suite
 node harness/run.mjs doctor --json       # Full diagnosis (JSON schema)
 node harness/run.mjs gate                # LOCAL_PASS (exit 0)
 node harness/run.mjs status              # One-line health check
@@ -285,7 +287,7 @@ Requires Node.js 22+ and nothing else (stdlib runtime).
 ```bash
 git clone https://github.com/Golinkup/steroids-ai-harness.git
 cd steroids-ai-harness
-node --test "evals/*.test.mjs"         # 65/65 pass
+node --test "evals/*.test.mjs"         # full eval suite
 node harness/run.mjs doctor --json       # Full diagnosis
 node harness/run.mjs gate                # LOCAL_PASS (exit 0)
 ```
