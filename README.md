@@ -131,7 +131,7 @@ A preset inspects the real project — which npm scripts exist, `next.config.*`,
 `Cargo.toml` — and writes only the checks that can actually run: lint/tests/build, plus a
 real web check for Next.js. An inapplicable preset is an error, never an empty contract.
 
-Want copy-paste contracts instead? Five reviewed recipes live in [`examples/recipes/`](examples/recipes/) — CI, webapp, API, Python, monorepo.
+Want copy-paste contracts instead? Eight reviewed recipes live in [`examples/recipes/`](examples/recipes/) — CI, webapp, API, Python, monorepo, Docker, Go, Svelte.
 
 ## How the blocking works
 
