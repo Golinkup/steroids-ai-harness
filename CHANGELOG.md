@@ -1,6 +1,17 @@
 # Changelog
 
-## v0.1.3
+## Unreleased
+
+- docs (2026-12-10): restructured documentation into Learn / Guides /
+  Reference (`docs/learn.md`, `docs/guides.md`, `docs/reference.md`) with a
+  README documentation map; universal quick start at the top of
+  `INSTALL.md` (dated machine notes preserved below it); fixed stale
+  absolute home path, broken relative links in `docs/ADVANCED.md`, and
+  the `--help` pointer to `docs/ADVANCED.md`; `browser --help` no longer
+  crashes. `evals/docs.test.mjs` now checks every relative doc link and
+  reference coverage in `npm test`/CI.
+
+## v0.1.3 — 2026-12-10
 
 Rebuilt from the Z.ai session (2026-12-10):
 
@@ -19,7 +30,3 @@ Rebuilt from the Z.ai session (2026-12-10):
 - 9945dca loop: 05-docs-loop-runbook — Task: write the loop runbook (verifier DONE_PASS)
 - 6a91f6b loop: 04-docs-queue-law — Task: write the queue law document (verifier DONE_PASS)
 - b837c84 loop: 03-smoke-verifier-rule — Task: write the rule statement to smoke.json (verifier DONE_PASS)
-
-- feat(done): stop-hook enforcement so an agent cannot finish while checks fail
-- feat(queue): verifier-gated chained work loop with waiting board
-- feat(laya): local stand-in gateway + one-command upstream setup

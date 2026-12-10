@@ -6,12 +6,14 @@
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const HOME = process.env.HOME || "/Users/nsukusikepe";
+const HOME = process.env.HOME || os.homedir();
 const SHOT_DIR = path.join(HOME, "HARNESS-SHOTS");
 const DEMO_DIR = path.join(HOME, "HARNESS-DEMO-GIF");
-const HARNESS_ROOT = path.join(HOME, "steroids-ai-harness");
+const HARNESS_ROOT = process.env.HARNESS_ROOT || path.dirname(fileURLToPath(import.meta.url));
 const HARNESS_RUN = path.join(HARNESS_ROOT, "harness/run.mjs");
 const NODE = "node";
 

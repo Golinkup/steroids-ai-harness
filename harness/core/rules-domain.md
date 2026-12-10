@@ -8,7 +8,7 @@ Rules for editing this file, inherited from the paper: a line belongs here only
 if something measured backs it. No aspirations, no restated invariants. Cap it
 at ~10 lines — it is injected on every `run.mjs context` call.
 
-- APP: `/Users/nsukusikepe/steroids-ai-harness` (Node ESM, stdlib only, no build step). Run from here: `node harness/run.mjs <command>`.
+- APP: this repo (`steroids-ai-harness`, wherever cloned; Node ESM, stdlib only, no build step). Run from the repo root: `node harness/run.mjs <command>`.
 - GATE: `node vm-gate-status.mjs` writes a fresh cache at `~/vm-loop-status.json`; older than 15 min counts as closed, never as a pass.
 - EVIDENCE: `node harness/run.mjs evidence --shot <real.png>` (Pillow verifies a real image). Bare `evidence` uses macOS `screencapture`, which needs Screen Recording permission.
 - PARITY: `node harness/run.mjs compare --target <url-or-file> --build <url-or-file> --sizes 1440x900`; worst width must clear 95 by default.

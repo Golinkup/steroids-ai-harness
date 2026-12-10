@@ -18,6 +18,19 @@ node examples/early-exit/demo.mjs     # end-to-end smoke test (exit 0 = good)
 - **Keep claims checkable.** No statistic or citation goes in the docs without a source you actually opened.
 - Node 22+, ES modules, `node:test`.
 
+## Documentation
+
+Docs are checked like code. `evals/docs.test.mjs` (part of `npm test`)
+fails on any broken relative link in a published doc, any stale absolute
+home path, and any top-level command missing from
+[`docs/reference.md`](docs/reference.md). When you add or rename a
+command: add its reference entry (heading = command name), update
+[docs/learn.md](docs/learn.md) if it is a new concept, and grep every
+doc for the old name. Concepts live in Learn, tasks in
+[`docs/guides.md`](docs/guides.md), flags in Reference — one home per
+fact, links everywhere else. Numbers and dates in docs need a source you
+opened, dated and commit-pinned when they can move.
+
 ## Good first issues
 
 - ~~More check types (`http` without a browser, `json` path assertions)~~ — **done in v0.1.2**

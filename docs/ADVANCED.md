@@ -6,9 +6,9 @@
 
 **Graph-based agent orchestration with progressive tool discovery, 4-layer memory, and evaluation-first development — so an agent cannot say "done" until executed checks say so.**
 
-[![Version](https://img.shields.io/badge/version-v0.0.2-blue)](VERSION)
+[![Version](https://img.shields.io/badge/version-v0.0.2-blue)](../VERSION)
 [![Node >=22](https://img.shields.io/badge/Node-%3E%3D22-339933?logo=node.js&logoColor=white)]
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE)
 [![Evals](https://img.shields.io/badge/evals-node%20--test%20evals-brightgreen)](../evals/)
 [![Gate: LOCAL_PASS|VM_UNKNOWN](https://img.shields.io/badge/gate-LOCAL__PASS%7CVM__UNKNOWN-blueviolet)]
 [![Memory: 4 layers](https://img.shields.io/badge/memory-4%20layers%20(working%2Fepisodic%2Fsemantic%2Fprocedural)-orange)]
@@ -54,7 +54,7 @@ node harness/run.mjs memory stats        # 4-layer memory stats
 node harness/run.mjs mcp:capabilities    # Shows tools + resources + prompts
 ```
 
-**Demo:** [30-second zoom/cursor GIF](docs/demo.gif) showing `context` → `graph init` → `tools search` → `execute` → `verify` → `gate` loop.
+**Demo:** [30-second zoom/cursor GIF](demo.gif) showing `context` → `graph init` → `tools search` → `execute` → `verify` → `gate` loop.
 
 ---
 
@@ -271,7 +271,7 @@ node harness/run.mjs resume --session <id> [--step <n>]          # Resume latest
 - [x] **LICENSE** (MIT)
 - [x] **doctor** command with global `--json` envelope
 - [x] **Gate labels**: `VM_PASS|VM_UNKNOWN|LOCAL_PASS|LOCAL_CLOSED|LOCAL_BLOCKED|BLOCKED`
-- [x] **30s demo GIF** (docs/demo.gif) — zoom/cursor
+- [x] **30s demo GIF** ([demo.gif](demo.gif)) — zoom/cursor
 - [x] **MCP resources + prompts + progressive discovery**
 - [x] **GitHub topics**: `ai-agents`, `cli`, `mcp`, `model-context-protocol`, `developer-tools`, `autonomous-agents`, `agent-evaluation`
 - [x] **Social preview image** (OG card)
@@ -296,13 +296,13 @@ node harness/run.mjs gate                # LOCAL_PASS (exit 0)
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Everyone can use, modify, distribute, and sell copies.
+MIT — see [LICENSE](../LICENSE). Everyone can use, modify, distribute, and sell copies.
 
 ---
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) (to be added). The eval harness is the gate: all changes must pass the frozen evaluation contract.
+See [CONTRIBUTING.md](../CONTRIBUTING.md). The eval harness is the gate: all changes must pass the frozen evaluation contract.
 
 ---
 

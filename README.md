@@ -182,7 +182,9 @@ node harness/run.mjs memory retrieve --query "…"
 node harness/run.mjs memory consolidate
 node harness/run.mjs tools search --query "memory"   # → schema → call, on demand
 node harness/run.mjs tools catalog                    # every built-in tool
-node harness/run.mjs eval run --baseline --candidate  # + eval abc | code | llm-judge | agent-judge
+node harness/run.mjs eval abc                        # deterministic ABC checklist (exit 0 only if all pass)
+node harness/run.mjs eval code                       # validate steroids.contract.json (exit 3 if none exists)
+# eval run / llm-judge / agent-judge exit 3 (unverifiable) until their judges are wired — never a fake pass
 node harness/run.mjs mcp:capabilities                 # tools + resources + prompts
 node harness/run.mjs server list
 node harness/run.mjs resume --session <id>
@@ -195,6 +197,21 @@ node harness/done/explain.mjs            # last verdict, failing checks, repeats
 node examples/early-exit/demo.mjs        # 30-second proof, no API key or network
 node examples/targets/demo.mjs           # verify both example target apps
 ```
+
+## Documentation map
+
+| Need | Where |
+| --- | --- |
+| Learn the concepts, in order | [`docs/learn.md`](docs/learn.md) |
+| Do a specific task | [`docs/guides.md`](docs/guides.md) |
+| Look up an exact command/flag | [`docs/reference.md`](docs/reference.md) |
+| Install on any machine | [`INSTALL.md`](INSTALL.md) |
+| Loop + queue operation | [`LOOPING.md`](LOOPING.md) · [`docs/queue-law.md`](docs/queue-law.md) · [`docs/loop-runbook.md`](docs/loop-runbook.md) |
+| Why each design choice (v0.0.2 layer) | [`docs/ADVANCED.md`](docs/ADVANCED.md) · [`COMPETITORS.md`](COMPETITORS.md) |
+| Release history / contributing | [`CHANGELOG.md`](CHANGELOG.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) |
+
+Every relative link in these documents is checked by
+`evals/docs.test.mjs` in `npm test` and CI — docs cannot silently rot.
 
 ## Honest limits
 

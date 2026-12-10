@@ -1,8 +1,43 @@
-# Installation notes (macOS arm64, 4 Dec 2026)
+# Installation
 
-The published repo is a **partial snapshot**: it imports several modules that
-live on the original author's `$HOME` but were not committed. This install
-reconstructs those modules locally and links the expected `$HOME` paths here.
+## Quick start (any machine)
+
+Prerequisites: Node ≥ 22. No other runtime dependencies — `npm install`
+is only needed for the test/lint dev tooling, never to run the harness.
+
+```bash
+git clone https://github.com/Golinkup/steroids-ai-harness.git
+cd steroids-ai-harness
+node examples/early-exit/demo.mjs     # 30-second proof: expect PASS scene summary, exit 0
+node harness/run.mjs doctor           # exit 0 only when this machine is ready
+```
+
+Then put a contract on your project — from the clone, or globally after
+[Global install](#global-install-any-machine):
+
+```bash
+cd your-project
+node /path/to/steroids-ai-harness/harness/run.mjs done init --goal "checkout works" --lock
+node /path/to/steroids-ai-harness/harness/run.mjs done install   # Claude Code Stop hook
+node /path/to/steroids-ai-harness/harness/run.mjs done verify    # DONE_PASS only when checks pass
+```
+
+No contract in a project = the hook does nothing there. Optional pieces
+have their own documented homes: real Laya upstream and the local
+stand-in gateway below, the VM gate via `VM_HOST` (see
+[docs/learn.md](docs/learn.md) → Gate), and web checks via a one-time
+Playwright install (see [docs/guides.md](docs/guides.md)).
+
+## Machine notes (historical local setups)
+
+Everything below is a dated record of specific local installs (macOS
+arm64, 4 Dec 2026; Linux x86_64 rebuild, 10 Dec 2026), kept because it
+documents real reconstruction steps — not as universal instructions.
+In Dec 2026 the author's snapshot initially imported modules from their
+`$HOME` that were not yet committed; those were reconstructed locally
+and linked here. The published repo no longer needs that: CI clones it
+fresh on Ubuntu and runs the full suite (see
+`.github/workflows/harness.yml`).
 
 ## What was installed
 

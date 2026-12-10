@@ -813,7 +813,7 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
     steroids done install                 # make Claude Code unable to stop while it fails
     steroids done verify                  # run the contract yourself, right now
 
-  Full guides: README.md, INSTALL.md, ADVANCED.md, LOOPING.md, ROADMAP.md, COMPETITORS.md`;
+  Full guides: README.md, INSTALL.md, docs/ADVANCED.md, docs/learn.md, docs/guides.md, docs/reference.md, LOOPING.md, ROADMAP.md, COMPETITORS.md`;
 
 switch (command) {
   case "done": {
@@ -1510,6 +1510,10 @@ switch (command) {
   }
 
   case "browser": {
+    if (argv.includes("--help") || argv.includes("-h")) {
+      console.log('usage: run.mjs browser --goal "..." [--page <name>] [--elements <file.json>] [--history <file.json>] [--stdin]\n       run.mjs browser --execute --goal "..." --url <url> --text <text> [--session <id>] [--steps <n>]   (needs a driver)');
+      break;
+    }
     const { decide, runBrowserGoal } = await import("./browser-agent.mjs");
     const elementsFile = flag("elements");
     const historyFile = flag("history");
