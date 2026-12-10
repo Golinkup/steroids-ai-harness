@@ -40,6 +40,12 @@ const env = {
   // Only the English checkpoint is installed here; don't preload or route to
   // the multilingual / typed-decisions checkpoints that aren't on disk.
   LAYA_MODELS: process.env.LAYA_MODELS || 'english',
+  // Serve the checkpoint setup_laya.sh already downloaded into ~/laya/models
+  // instead of re-downloading 842 MB from the Hub into an empty HF cache:
+  // without this, snapshot_download(english) ignores the local weights.
+  ...(!process.env.LAYA_EXTRA_MODELS && fs.existsSync(path.join(LAYA_ROOT, 'models', 'laya', 'model.safetensors'))
+    ? { LAYA_EXTRA_MODELS: JSON.stringify({ english: path.join(LAYA_ROOT, 'models', 'laya') }) }
+    : {}),
   LAYA_DEFAULT_MODEL: process.env.LAYA_DEFAULT_MODEL || 'english',
   LAYA_AUTO_TASK: process.env.LAYA_AUTO_TASK || '0',
   HF_HOME: process.env.HF_HOME || path.join(LAYA_ROOT, '.hf-cache'),

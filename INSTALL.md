@@ -191,3 +191,68 @@ No Python or npm dependency — it spawns the same Node CLI as the shell.
 - `HARNESS_LOCAL_GATE=1` is opt-in and fail-closed: it only ever *ignores* an unreachable
   VM status cache and decides on the local task/pin/executed-checks/evidence verdict. It
   never fabricates a VM pass, and it stays closed with no valid approved pin.
+
+## Rebuild on this machine (Omarchy/Linux x86_64, 10 Dec 2026)
+
+Rebuilt end-to-end from the Z.ai session "Clone steroids-Ai-harness"
+(`https://chat.z.ai/s/dd59e3e6-b6c5-4755-883b-4a51bee5cfc3`; clone kept at
+`~/Projects/steroids-zai-chat-clone/`) onto upstream `ff5e7d2`. The v0.1.0 patch/zip
+uploads in that chat are owner-only (401 to guests), so the work was rebuilt by
+replaying the session's tool calls (done-layer Reads seeded the patch files) and
+re-running the queue live. Verified on this machine:
+
+- `node --test "evals/*.test.mjs"` — 159 tests: 155 pass, 4 skipped (z-ai-SDK-only
+  gateway tests skip, never fake), 0 fail. `npm run lint` — 0 warnings, 0 errors.
+- `node examples/early-exit/demo.mjs` — PASS, all four scenes (incl. the http-check
+  Scene 4). `node examples/targets/demo.mjs` — `TARGETS-OK` (node-app + python-app).
+- Live queue loop: claim-only agent → verifier FAIL → parked → `--requeue` → working
+  agent → verifier PASS → shipped `harness/done/explain.mjs` → runner commit → board
+  `QUEUE EMPTY`. Tasks 01/03/04/05/99 archived via `--verify-only` with real verdicts;
+  02 archived by hand with a logged human-override (its evolved document no longer
+  matches the original task contract — see `scripts/queue/log.jsonl`).
+
+Toolchain on this host (nothing installed system-wide):
+
+- Node 26 (system) + npm 11.21.3 unpacked to `~/.local/lib/npm` (`~/.local/bin/npm`,
+  `npx` symlinks) — the distro node package ships no npm. `npm install` in the repo
+  (lockfile intentionally not committed), Playwright via `npm i --no-save playwright`
+  + `npx playwright install chromium` (headless shell in `~/.cache/ms-playwright`).
+- Python: system 3.14 for harness helpers; Pillow 13 via
+  `uv pip install --target ~/.local/lib/python3.14/site-packages Pillow`, exposed via
+  `PYTHONPATH` in `~/.bashrc` and `~/.config/uwsm/env.d/steroids-pythonpath.conf`.
+- Laya: `uv python install 3.11` + `uv venv --python 3.11 ~/laya/.venv`, then
+  `./setup-laya-upstream.sh` (uv venvs have no pip — install it first with
+  `uv pip install --python .venv/bin/python pip`). Gotcha found on this host: the
+  server's preload re-downloads 842 MB from the Hub into an empty HF cache instead
+  of using the weights `setup_laya.sh` already placed in `~/laya/models/` —
+  `laya-server.mjs` now re-points `english` at the local directory via
+  `LAYA_EXTRA_MODELS` when it exists. Verified end-to-end: `/health` →
+  `{"status":"ok","loaded":["english"],"device":"cpu"}`,
+  `run.mjs context --text "book a flight to Berlin"` → real LAYA ADVISORY +
+  SKILL ROUTE scores, `doctor` → `laya: pass`. (The typed-decisions checkpoint
+  is fetched separately by `verify/checkpoints.py --fetch`; the harness pins
+  English only and does not need it.)
+- REA engines: CLI `rea-agents@6.5.0` (`npm i -g --prefix ~/.local`), Temurin JDK
+  21.0.13.1 + Ghidra 12.1.4 under `~/.local/lib/rea/` (the Adoptium binary API
+  returned a 404 stub — use the `adoptium/temurin21-binaries` GitHub release asset),
+  `JAVA_HOME`/`GHIDRA_INSTALL_DIR` in `~/.config/uwsm/env.d/rea.conf` + `~/.bashrc`.
+  Hopper is macOS-only and IDA needs a license: both stay unavailable by design.
+
+Local links created (same layout as the macOS notes above, Linux paths):
+
+```
+~/.steroids/harness                  -> <repo>/harness
+~/bin/steroids-queue.mjs             -> <repo>/bin/steroids-queue.mjs
+~/.local/bin/sim                     -> <repo>/sim-ledger.mjs
+~/.local/bin/rea                     -> ../lib/node_modules/rea-agents (npm global)
+~/.local/bin/steroids                -> wrapper: node ~/Projects/steroids-ai-harness/harness/run.mjs
+~/.local/share/laya/server-v2.mjs    -> <repo>/laya-server.mjs
+~/{laya-rate,harness-shot,visual-compare,vm-gate-status,memory-recall}.mjs -> <repo>/...
+~/.config/opencode/agents/steroids.md -> <repo>/agents/steroids.md
+```
+
+OpenCode on this machine is V2: the MCP server is registered with
+`opencode mcp add steroids --global -- node ~/Projects/steroids-ai-harness/steroids-mcp.mjs`
+(shape: `mcp.servers.steroids`, type `local`). Pushing this repo over HTTPS needs
+the `workflow` scope (`gh auth refresh -h github.com -s workflow`) because CI
+workflow files are part of the history.
