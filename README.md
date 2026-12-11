@@ -39,8 +39,8 @@ agent: "All done!"  ──►  Stop hook runs your contract  ──►  ✗ npm 
 
 ## What it takes (space and compute)
 
-Measured on the reference machine, 2026-12-11 (`du`, `free`, `ps`; full
-breakdown in [docs/inventory-2026-12-11.md](docs/inventory-2026-12-11.md)):
+Measured during development (`du`, `free`, `ps` on reference hardware;
+full breakdown in [docs/inventory-2026-12-11.md](docs/inventory-2026-12-11.md)):
 
 | Tier | What you get | Disk |
 | --- | --- | ---: |
@@ -51,10 +51,10 @@ breakdown in [docs/inventory-2026-12-11.md](docs/inventory-2026-12-11.md)):
 
 Compute for best performance:
 
-- **CPU:** any modern 4-thread CPU. Reference: Intel i7-7600U (4 threads)
-  runs Vega + CLM entirely on CPU; CLM ranks in ~17–19 s per candidate there.
+- **CPU:** any modern 4-thread CPU. Measured on a 4-thread laptop CPU:
+  Vega + CLM run entirely on CPU; CLM ranks in ~17–19 s per candidate there.
 - **RAM:** 16 GB minimum comfortable, **32 GB recommended** with Vega + CLM
-  + your coding agent resident — Vega server measured RSS ~4.9 GiB,
+  + your coding agent resident — Vega server RSS ~5 GB,
   full-stack budget ~12 GB.
 - **GPU:** none required. Optional only: ≥9 GB VRAM pins the Q8_0 encoder
   as-is (~5 GB with a Q4 quant, not shipped). The reference machine has no
@@ -70,28 +70,25 @@ the advisory routing and ranking get sharper.
 
 ### What runs in the background (and what it costs at idle)
 
-Measured 2026-12-11 on the reference machine (`ps` RSS, listening ports).
+Measured during development (`ps` RSS, listening ports).
 "Resident" = a daemon you will see in `ps`; "on-demand" = installed on
 disk, zero RAM/CPU until invoked. Stopping any row never changes a gate
 verdict — at most it removes an advisory signal.
 
 | Runner | Resident? | Idle cost (measured) | Runs when |
 | --- | --- | --- | --- |
-| **Vega / Laya server** (`laya.serve`, `:8766`) | Resident daemon (Tier 2+) | ~4.9 GiB RSS, single process — the heavyweight | Every `context` pack: advisory route/skill vote, 0 LLM tokens. CPU inference (`device: cpu` in `/health`) |
+| **Vega / Laya server** (`laya.serve`, `:8766`) | Resident daemon (Tier 2+) | ~5 GB RSS, single process — the heavyweight | Every `context` pack: advisory route/skill vote, 0 LLM tokens. CPU inference (`device: cpu` in `/health`) |
 | **CLM judge** (llama.cpp GGUF in-process) | On-demand only | 0 at idle (no llama process resident) | `node clm-rate.mjs` After-ranking; ~17–19 s CPU per candidate on the reference CPU. Missing encoder → exit 3, never a fake score |
 | **REA engines** (`rea` 6.5.0, ~228 MB on disk) | On-demand CLI | 0 at idle (no `rea` process resident) | Only `run.mjs craft` characterize/improve/verify calls it. Missing REA limits `craft` — never the gate |
 | **OpenCode host** (`opencode serve` + main sessions) | Resident (your agent host, not the harness) | serve ~624 MiB + ~330–400 MiB per main session | Always while agents work. Subagents run *inside* a main — they get no window of their own |
 | **steroids-mcp** (memory tools) | Per OpenCode session | ~53 MiB | `pro steroids_memory_*` propose/record/report calls |
-| **Agent-visibility stack** (preview `:4173`, room `:4175`, clones `:4176`, live-poller, cursor-tour, headed Chrome `:9335`) | Resident demo setup on the reference machine | Servers ~68 MiB total; poller ~71 MiB each (two instances seen — harmless duplicate, both write the same state file); tour ~78 MiB; headed-Chrome tree ~2.0 GiB | Only so an owner can *watch* agents. Kill all of it: harness unaffected. See `scripts/agent-visibility/` |
-| **Loop timers** (OpenCode automations: 5m / 15m / 1h) | Timers, not processes | 0 OS processes at idle | Fire a prompt into a main session on schedule (queue ticks, VM hunt). Bursts of work, then idle again |
-| **VM hunt loop** (`launch-steroids-ai.sh`) | Resident bash (opt-in) | ~4 MiB idle | External VM gate only. `VM_HOST` unset = local-first mode, gate disabled by design |
-| **NIM proxy** (`nim_proxy.py`, `:4000`) | Optional local | ~24 MiB | Only for Claude Code → NVIDIA NIM translation. The harness itself never needs it |
+| **Loop timers** (agent-host automations) | Timers, not processes | 0 OS processes at idle | Fire a prompt into the main session on schedule (e.g. queue ticks). Bursts of work, then idle again |
 
 Idle rule: **Vega is the only Tier-2/3 component that costs RAM while
-doing nothing** (~4.9 GiB). Everything else model-shaped (CLM, REA) pays
+doing nothing** (~5 GB RSS). Everything else model-shaped (CLM, REA) pays
 only when invoked — which is why the full stack fits a 16 GB machine, and
-why 32 GB is the comfortable recommendation once a coding agent and a
-browser are resident too.
+why 32 GB is the comfortable recommendation once a coding agent is
+resident too.
 
 ## Why a dumb model + Steroids beats a smart model alone
 

@@ -2,14 +2,17 @@
 
 ## Unreleased
 
+- docs (2026-12-11): privacy scrub — removed local-machine specifics from
+  published docs (host hardware, local demo ports/processes, third-party
+  local proxies, queue state). Tiers are now generic measured guidance;
+  `docs/inventory-2026-12-11.md` rewritten as resource tiers.
 - docs (2026-12-11): README top stickers reordered Claude-first — Claude
   Code (Stop hook), OpenCode (plugins), Cline CLI (plugin), Local-first
   badges now lead the badge row, each linking to its verified guide section.
 - docs (2026-12-11): compute chapter rewritten from live process evidence —
   README "What runs in the background" + inventory background-runner
-  roster (Vega resident ~4.9 GiB RSS on `:8766`; CLM/REA on-demand, 0 idle;
-  visibility stack itemized; timers vs processes; duplicate live-poller
-  flagged). Stopping any runner degrades advice, never a verdict.
+  roster (Vega resident on `:8766`; CLM/REA on-demand, 0 idle; timers vs
+  processes). Stopping any runner degrades advice, never a verdict.
 - feat(visibility) (2026-12-11, `6317914`): agent room (last-40-lines tail
   view) + cursor tour over live agent screens in `scripts/agent-visibility/`
   — owners SEE agents working instead of trusting chat claims.
