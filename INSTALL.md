@@ -184,6 +184,10 @@ node clm-rate.mjs --state "..." --candidate "..." --candidate "..."   # CLM traj
   transformers fallback, same last-token pooling) — slower, same vectors.
   Without the encoder it exits 3 *unverifiable*, never a fake ranking. The
   done-contract stays the stop/continue ground truth either way.
+- Space/compute for this stack: Tier 3 (Vega + CLM) totals ~12.8 GB disk
+  and ~12 GB RAM budget; GPU none required. Canonical tiers live in
+  [`README.md`](README.md#what-it-takes-space-and-compute) — measure yours
+  with `du -sh` on the model dirs before running setup.
 
 One command installs the real thing on a fresh machine — it clones the upstream repo, runs
 its per-OS `setup_laya.sh`, then waits for the model on 8766 (ROADMAP.md §R1):

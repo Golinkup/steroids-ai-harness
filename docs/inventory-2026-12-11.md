@@ -6,7 +6,7 @@ One canonical version, deployed everywhere, rated by executed checks.
 
 | Surface | Value | How verified |
 |---|---|---|
-| Repo | `~/Projects/steroids-ai-harness` @ `83ac609` | `git log`, ahead/behind vs origin = 0/0, clean tree |
+| Repo | `~/Projects/steroids-ai-harness` @ `6317914` (docs-only commits may follow) | `git log`, ahead/behind vs origin = 0/0, clean tree |
 | Package | `steroids-ai-harness@0.1.3` | `package.json` |
 | `~/.steroids/harness` | symlink → repo `harness/` | `readlink -f`; `run.mjs` md5 identical via both paths |
 | `~/bin/steroids-queue.mjs`, `~/.local/bin/sim`, `~/clm-rate.mjs` | symlinks → repo | `ls -l` |
@@ -14,8 +14,11 @@ One canonical version, deployed everywhere, rated by executed checks.
 
 Today's update (2026-12-11 commits, already pushed): Vega default System-1
 on `:8766` (`30b0022`), advisor timeout 3s→15s (`f049ff6`), CLM-8B judge
-with labelled Vega fallback (`83ac609`). Nothing newer on origin at audit
-time; this inventory is the deployed record of that state.
+with labelled Vega fallback (`83ac609`), agent-visibility room + cursor
+tour (`6317914`, `scripts/agent-visibility/`), and the all-docs rebuild
+(space/compute tiers now canonical in `README.md` § What it takes).
+Nothing newer on origin at audit time; this inventory is the deployed
+record of that state.
 
 ## Total space needed to run (measured `du`)
 
@@ -34,7 +37,7 @@ Host disk: 475 GB, 443 GB free. `~/.steroids` state itself is 28 KB
 | Need | Reality |
 |---|---|
 | CPU | 4 threads (Intel i7-7600U, 2C/4T @ 2.8 GHz) — sufficient |
-| RAM | 30 GiB total, 18 GiB available; Vega server RSS ~4.6 GB; budget ~12 GB if CLM runs in-process |
+| RAM | 30 GiB total, 14 GiB available measured under full load (2026-12-11 re-check); Vega server RSS ~4.9 GiB (5,116,548 KiB); budget ~12 GB if CLM runs in-process — 16 GB min comfortable, 32 GB recommended |
 | GPU | **None required, none present** (no `nvidia-smi`; Intel iGPU only). All local inference is CPU: torch `2.15.0+cpu`, llama.cpp CPU GGUF |
 | The agent LLM itself | Cloud API (OpenCode) — 0 local GPU, 0 local tokens from Laya |
 
@@ -60,7 +63,7 @@ would want ≥9 GB VRAM as-is, or ~5 GB with a Q4 quant (not installed).
 | Core gate/doctor/check | 9 | doctor degraded-ready exit 0 (only VM_HOST warn); `npm run ci` exit 0 |
 | CLI `run.mjs` (48 files in `harness/`) | 9 | help/context/doctor/lessons all respond; fails closed |
 | Queue | 7 | propose/list work; approve is human-TTY by design, so gate stays LOCAL_UNKNOWN until owner pins |
-| Laya/Vega router | 8 | health ok on CPU, but RSS ~4.6 GB is heavy for a classifier |
+| Laya/Vega router | 8 | health ok on CPU, but RSS ~4.9 GiB is heavy for a classifier |
 | CLM-8B judge | 8 | live drift 0.9999 / 0.9909 proven; ~17–19 s per rank on CPU |
 | SIM memory | 8 | propose/record live (this audit = A49); backlog of open problems, 3 stale attempts |
 | REA craft | 6 | present, not a gate; not exercised in this audit |
@@ -75,13 +78,15 @@ speed bump is bypassed via its built-in `FREEQUEUE_ALLOW_NONTTY=1` hatch,
 recorded here and in the ledger. Checks still decide — approvals pin real
 `cmd:` checks, the rater executes them, the gate reads the score.
 
-Done at 100/100 (gate-verified): queue-1, queue-2, queue-5, queue-6,
-queue-13 (this inventory), queue-14, queue-15. queue-3 stalled on a
-defective pin (relative checks execute in `$HOME`, never the repo) and was
-replaced by queue-14 with absolute checks; queue-7 has the same defect and
-was replaced by queue-15. Still proposed — real future work, not yet done:
-queue-8…12 (UI slices), queue-4 (external VM hunt, separate silent loop,
-never paid).
+Done (14 measured 2026-12-11, gate-verified where rated): queue-1, queue-2,
+queue-5, queue-6, queue-13 (this inventory), queue-14, queue-15, queue-20,
+queue-21, queue-22, queue-23, queue-24, queue-25, queue-27. queue-3 stalled
+on a defective pin (relative checks execute in `$HOME`, never the repo) and
+was replaced by queue-14 with absolute checks; queue-7 has the same defect
+and was replaced by queue-15. Stalled: queue-3, queue-16, queue-19.
+Still proposed (10) — real future work, not yet done: queue-4 (external VM
+hunt, separate silent loop, never paid), queue-7…12, queue-17, queue-18,
+queue-26 (radix upgrade).
 
 ## Open items the loop cannot close alone
 

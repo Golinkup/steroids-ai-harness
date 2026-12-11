@@ -33,6 +33,37 @@ agent: "All done!"  ──►  Stop hook runs your contract  ──►  ✗ npm 
                                                            ✓ everything passes   ──►  ✅ allowed to stop
 ```
 
+## What it takes (space and compute)
+
+Measured on the reference machine, 2026-12-11 (`du`, `free`, `ps`; full
+breakdown in [docs/inventory-2026-12-11.md](docs/inventory-2026-12-11.md)):
+
+| Tier | What you get | Disk |
+| --- | --- | ---: |
+| 1 — Harness only | Gate, contracts, queue, evidence, lessons. No models, works offline. | ~72 MB (code ~4 MB + `node_modules` 68 MB); runtime state ~28 KB |
+| 2 — + Vega System-1 | Before/During routing on `:8766` (advisory, 0 LLM tokens) | ~4.3 GB total (+4.2 GB: models 2.4 GB, Python venv 1.4 GB) |
+| 3 — + CLM judge (best performance) | Tier 2 + After trajectory ranking | ~12.8 GB total (+8.5 GB: Q8_0 GGUF 8.2 GB, bf16 encoder 306 MB, CLM heads 73 MB) |
+| 4 — Full dev machine (optional) | Tier 3 + Steroids app + UI-kit clones | ~17.8 GB total on the reference machine |
+
+Compute for best performance:
+
+- **CPU:** any modern 4-thread CPU. Reference: Intel i7-7600U (4 threads)
+  runs Vega + CLM entirely on CPU; CLM ranks in ~17–19 s per candidate there.
+- **RAM:** 16 GB minimum comfortable, **32 GB recommended** with Vega + CLM
+  + your coding agent resident — Vega server measured RSS ~4.9 GiB,
+  full-stack budget ~12 GB.
+- **GPU:** none required. Optional only: ≥9 GB VRAM pins the Q8_0 encoder
+  as-is (~5 GB with a Q4 quant, not shipped). The reference machine has no
+  GPU at all.
+- **Disk:** SSD recommended (model files load at server start). Keep
+  ~13 GB free for Tier 3, ~100 MB for Tier 1.
+- **Runtime:** Node ≥22 (measured v26.13.1). Python only enters at Tier 2+
+  (a 3.11 venv for Laya/CLM).
+
+Rule of thumb: Tier 1 is the product. Tiers 2–3 are speed-of-judgment
+upgrades — gate/contract verdicts are identical with or without them; only
+the advisory routing and ranking get sharper.
+
 ## Why a dumb model + Steroids beats a smart model alone
 
 A cheap model alone guesses the plan, wanders mid-task, and grades its own homework — it says "Done! ✨" when nothing passed. Steroids doesn't try to make the model smarter. It **never lets the model be dumb alone**: a small System-1 layer guides it *before*, *during*, and *after* the work.
@@ -232,6 +263,8 @@ node examples/targets/demo.mjs           # verify both example target apps
 | Loop + queue operation | [`LOOPING.md`](LOOPING.md) · [`docs/queue-law.md`](docs/queue-law.md) · [`docs/loop-runbook.md`](docs/loop-runbook.md) |
 | Why each design choice (v0.0.2 layer) | [`docs/ADVANCED.md`](docs/ADVANCED.md) · [`COMPETITORS.md`](COMPETITORS.md) |
 | Release history / contributing | [`CHANGELOG.md`](CHANGELOG.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) |
+| What it takes (space/compute) + deployed inventory | [`docs/inventory-2026-12-11.md`](docs/inventory-2026-12-11.md) |
+| See agents work live (room + cursor tour) | [`scripts/agent-visibility/room.html`](scripts/agent-visibility/room.html) · [`scripts/agent-visibility/cursor-tour.mjs`](scripts/agent-visibility/cursor-tour.mjs) |
 
 Every relative link in these documents is checked by
 `evals/docs.test.mjs` in `npm test` and CI — docs cannot silently rot.

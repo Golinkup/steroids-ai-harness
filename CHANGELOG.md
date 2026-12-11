@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- feat(visibility) (2026-12-11, `6317914`): agent room (last-40-lines tail
+  view) + cursor tour over live agent screens in `scripts/agent-visibility/`
+  — owners SEE agents working instead of trusting chat claims.
+- docs (2026-12-11): all published Markdown rebuilt/updated against live
+  code — README gains canonical **What it takes (space and compute)** tiers
+  (~72 MB core / ~4.3 GB +Vega / ~12.8 GB +CLM best-performance, CPU-only,
+  GPU optional ≥9 GB VRAM, 16 GB RAM min / 32 GB recommended);
+  `docs/inventory-2026-12-11.md` refreshed (HEAD, RSS ~4.9 GiB, queue
+  14 done / 3 stalled / 10 proposed); INSTALL + Guides link the one home.
 - docs (2026-12-10): restructured documentation into Learn / Guides /
   Reference (`docs/learn.md`, `docs/guides.md`, `docs/reference.md`) with a
   README documentation map; universal quick start at the top of

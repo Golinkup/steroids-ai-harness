@@ -189,3 +189,15 @@ node harness/run.mjs status   # gate + SIM summary in one line
 `doctor` separates pass/warn/fail per subsystem (node, core files, MCP
 tools, gate, queue, Laya, REA) so a degraded piece is named instead of
 surprising you mid-task.
+
+## Check space and compute requirements
+
+```bash
+du -sh . ~/laya ~/clm 2>/dev/null   # your tiers vs the measured ones
+free -h                              # Vega+CLM budget ~12 GB; 16 GB min, 32 GB recommended
+```
+
+Canonical numbers (72 MB core → ~12.8 GB full stack, CPU-only, GPU
+optional) live in [What it takes](../README.md#what-it-takes-space-and-compute);
+the measured breakdown is the
+[inventory](inventory-2026-12-11.md#total-space-needed-to-run-measured-du).
