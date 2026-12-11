@@ -87,7 +87,7 @@ async function ask(text, options, phase) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ state: { new_message: { text: `${phase}: ${text}` } }, questions: { route: { type: 'choice', instructions: 'Choose the best route for this tool call.', criteria } } }),
-    signal: AbortSignal.timeout(3000),
+    signal: AbortSignal.timeout(15000), // Vega inference is variable 1-6s/call (classic encoder was <1s); 3s timed out and dropped the advisory
   });
   const reply = await res.json();
   const a = reply?.answers?.route;
