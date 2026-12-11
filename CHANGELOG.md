@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- docs (2026-12-11): README top stickers reordered Claude-first — Claude
+  Code (Stop hook), OpenCode (plugins), Cline CLI (plugin), Local-first
+  badges now lead the badge row, each linking to its verified guide section.
 - docs (2026-12-11): compute chapter rewritten from live process evidence —
   README "What runs in the background" + inventory background-runner
   roster (Vega resident ~4.9 GiB RSS on `:8766`; CLM/REA on-demand, 0 idle;
