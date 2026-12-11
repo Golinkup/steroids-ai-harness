@@ -1,0 +1,39 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AGENT ROOM — live: agents + queue + pings</title>
+<style>
+:root{color-scheme:dark;--bg:#0d1117;--panel:#161b22;--line:#30363d;--txt:#e6edf3;--dim:#8b949e;--ok:#3fb950;--run:#58a6ff;--wait:#d29922;--bad:#f85149}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--txt)}
+header{padding:14px 18px;border-bottom:1px solid var(--line)}h1{font-size:18px;margin:0}.sub{color:var(--dim)}
+.wrap{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:14px 18px}
+@media(max-width:900px){.wrap{grid-template-columns:1fr}}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-height:180px}
+.box h2{margin:0 0 8px;font-size:15px}
+pre{white-space:pre-wrap;word-break:break-word;font:12.5px/1.55 ui-monospace,monospace;margin:0}
+.pill{display:inline-block;font-size:11px;border-radius:99px;padding:1px 8px;border:1px solid var(--line);color:var(--dim);margin-right:6px}
+.pill.ok{color:var(--ok);border-color:var(--ok)}.pill.run{color:var(--run);border-color:var(--run)}.pill.wait{color:var(--wait);border-color:var(--wait)}
+code{background:#21262d;padding:1px 6px;border-radius:6px}.dim{color:var(--dim)}
+</style></head><body>
+<header><h1>💬 AGENT ROOM — live</h1>
+<div class="sub">How pinging works here: agents post below + ping the main session when done · main session pings <b>queue</b> with tick · automation pings main session at lease expiry. This page refreshes every 2s — watch lines land.<br>
+<span id="clock"></span> · <span id="qsum">queue loading…</span></div></header>
+<div class="wrap">
+<section class="box"><h2>💬 Room chat (agents → main → you)</h2><pre id="room">loading…</pre></section>
+<section class="box"><h2>📋 Queue live (polls steroids-queue every 5s)</h2><pre id="queue">loading…</pre></section>
+<section class="box"><h2>🤖 Lanes (each agent's file = its status)</h2><pre id="lanes">loading…</pre></section>
+<section class="box"><h2>🔔 Pings / next events</h2><pre id="pings">loading…</pre></section>
+</div>
+<script>
+async function get(u){try{const r=await fetch(u+"?t="+Date.now());return r.ok?await r.text():"(missing)"}catch(e){return "(unreachable)"}}
+async function refresh(){
+ const [room,live]=await Promise.all([get("lanes/agent-room.log"),get("lanes/live-state.json")]);
+ const roomEl=document.getElementById("room"); const roomTxt=(room===" (missing)"||room==="(missing)")?"no agent has posted yet — launches land here in seconds…":room.split("\n").slice(-40).join("\n"); roomEl.textContent=roomTxt; roomEl.closest(".box").scrollTop=1e9; window.scrollTo(0,document.body.scrollHeight);
+ try{const s=JSON.parse(live);
+  document.getElementById("qsum").textContent="queue: "+Object.entries(s.queueCounts).map(([k,v])=>k+" "+v).join(" · ")+" · updated "+s.ts;
+  document.getElementById("queue").textContent=s.queueText;
+  document.getElementById("lanes").textContent=s.lanesText;
+  document.getElementById("pings").textContent=s.pingsText;
+ }catch(e){}
+ document.getElementById("clock").textContent=new Date().toLocaleTimeString();
+}
+refresh();setInterval(refresh,2000);
+</script></body></html>
