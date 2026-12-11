@@ -27,9 +27,14 @@ function run(args, env = {}) {
 }
 
 test("missing encoder exits 3 unverifiable, never fakes a ranking", { skip: !hasVenv && "no CLM_PYTHON venv on this machine" }, () => {
+  // --backend clm forces the judge: with a missing encoder it must exit 3.
+  // Without it, auto legitimately falls back to the live Vega router.
+  // Both encoder paths must be pointed at nothing: the GGUF file
+  // (CLM_ENCODER_GGUF / --encoder-gguf) is preferred over the bf16 dir,
+  // so overriding only CLM_ENCODER_DIR still finds the real GGUF.
   const { status, json } = run(
-    ["--state", "fix the failing tests", "--candidate", "fixed and reran tests"],
-    { CLM_ENCODER_DIR: "/nonexistent-clm-encoder-for-test" },
+    ["--backend", "clm", "--encoder-gguf", "/nonexistent-clm-encoder-for-test.gguf", "--state", "fix the failing tests", "--candidate", "fixed and reran tests"],
+    { CLM_ENCODER_DIR: "/nonexistent-clm-encoder-for-test", CLM_ENCODER_GGUF: "/nonexistent-clm-encoder-for-test.gguf" },
   );
   assert.equal(status, 3);
   assert.equal(json?.error, "unverifiable");

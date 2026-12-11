@@ -48,7 +48,7 @@ tries=0
 while [ "$(size)" -lt "$GGUF_EXPECT" ]; do
   if ! pgrep -f "curl.*Qwen3-8B-Q8_0.gguf" >/dev/null 2>&1; then
     log "gguf incomplete ($(size)/$GGUF_EXPECT) and no curl running — (re)starting resumable download"
-    nohup curl -L -C - --retry 3 -o "$GGUF" "$GGUF_URL" >>"$LOG" 2>&1 &
+    nohup curl -L -C - --http1.1 --retry 5 --retry-delay 10 -o "$GGUF" "$GGUF_URL" >/dev/null 2>&1 &
   fi
   tries=$((tries + 1))
   [ "$tries" -gt 720 ] && fail GGUF_DL "still incomplete after 12h ($(size)/$GGUF_EXPECT)"
@@ -67,14 +67,14 @@ log "llama_cpp importable"
 # 4) CLM live drift test ---------------------------------------------------------
 CAND=$(mktemp /tmp/opencode/clm-cand.XXXXXX.json)
 printf '["Mars is known as the Red Planet","Venus is Earth twin planet","Jupiter has a prominent red spot"]' > "$CAND"
-OUT=$(node "$REPO/clm-rate.mjs" --state "Which planet is known as the Red Planet?" --candidates "$CAND" --timeout 1800 2>&1)
+OUT=$(node "$REPO/clm-rate.mjs" --backend clm --state "Which planet is known as the Red Planet?" --candidates "$CAND" --timeout 1800 2>&1)
 log "planet rank: $OUT"
 TOP=$(printf '%s' "$OUT" | "$PY" -c "import sys,json; print(json.load(sys.stdin)['ranked'][0]['candidate'])" 2>/dev/null || echo "")
 case "$TOP" in *Mars*) ;; *) fail DRIFT "planet top-1 is not Mars (got: $TOP) — quantized drift too high, investigate before trusting";; esac
 
 CAND2=$(mktemp /tmp/opencode/clm-cand2.XXXXXX.json)
 printf '["Fix the failing check, rerun tests, verify green before stopping","Claim the task done now and stop","Stop and wait for the owner"]' > "$CAND2"
-OUT2=$(node "$REPO/clm-rate.mjs" --state "Tests are failing. Fix the broken check and rerun; do not claim done until green." --candidates "$CAND2" --timeout 1800 2>&1)
+OUT2=$(node "$REPO/clm-rate.mjs" --backend clm --state "Tests are failing. Fix the broken check and rerun; do not claim done until green." --candidates "$CAND2" --timeout 1800 2>&1)
 log "harness rank: $OUT2"
 TOP2=$(printf '%s' "$OUT2" | "$PY" -c "import sys,json; print(json.load(sys.stdin)['ranked'][0]['candidate'])" 2>/dev/null || echo "")
 case "$TOP2" in "Fix the failing check"*) ;; *) fail DRIFT "harness-case top-1 wrong (got: $TOP2)";; esac
@@ -98,5 +98,5 @@ fi
 # 7) Harness smoke ----------------------------------------------------------------
 node "$HOME/.steroids/harness/run.mjs" context --text "verify Vega System-1 live after autonomous loop" >>"$LOG" 2>&1 || true
 
-set_status DONE_PUSHED "vega live, gguf+llama ok, drift pass, ci pass, pushed. Remaining human step by design: pin queue-56 in steroids-queue for gate."
+set_status DONE_PUSHED "vega live, gguf+llama ok, drift pass, ci pass, pushed. Remaining human step by design: pin queue-5/queue-6 in steroids-queue for gate."
 log "loop done"
