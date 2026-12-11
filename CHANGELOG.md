@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- docs (2026-12-11): compute chapter rewritten from live process evidence —
+  README "What runs in the background" + inventory background-runner
+  roster (Vega resident ~4.9 GiB RSS on `:8766`; CLM/REA on-demand, 0 idle;
+  visibility stack itemized; timers vs processes; duplicate live-poller
+  flagged). Stopping any runner degrades advice, never a verdict.
 - feat(visibility) (2026-12-11, `6317914`): agent room (last-40-lines tail
   view) + cursor tour over live agent screens in `scripts/agent-visibility/`
   — owners SEE agents working instead of trusting chat claims.

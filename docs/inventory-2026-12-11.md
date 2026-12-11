@@ -36,13 +36,38 @@ Host disk: 475 GB, 443 GB free. `~/.steroids` state itself is 28 KB
 
 | Need | Reality |
 |---|---|
-| CPU | 4 threads (Intel i7-7600U, 2C/4T @ 2.8 GHz) — sufficient |
-| RAM | 30 GiB total, 14 GiB available measured under full load (2026-12-11 re-check); Vega server RSS ~4.9 GiB (5,116,548 KiB); budget ~12 GB if CLM runs in-process — 16 GB min comfortable, 32 GB recommended |
+| CPU | 4 threads (Intel i7-7600U, 2C/4T @ 2.8 GHz) — sufficient; load avg ~3.4 under full agent load 2026-12-11 10:58 |
+| RAM | 30 GiB total, 14 GiB available measured under full load (2026-12-11 re-check); Vega server RSS ~4.9 GiB; budget ~12 GB if CLM runs in-process — 16 GB min comfortable, 32 GB recommended |
 | GPU | **None required, none present** (no `nvidia-smi`; Intel iGPU only). All local inference is CPU: torch `2.15.0+cpu`, llama.cpp CPU GGUF |
 | The agent LLM itself | Cloud API (OpenCode) — 0 local GPU, 0 local tokens from Laya |
 
 Optional GPU note: the Q8_0 GGUF weights are 8.7 GB, so a GPU swap-in
 would want ≥9 GB VRAM as-is, or ~5 GB with a Q4 quant (not installed).
+
+## Background runners (measured 2026-12-11 10:58 SAST, `ps` RSS + ports)
+
+Rewritten from live process evidence. Canonical tiers live in
+`README.md` § What it takes; this roster is the measured snapshot.
+
+| Runner | Resident? | Idle cost | Wakes when |
+|---|---|---:|---|
+| Vega/Laya `laya.serve` `:8766` (health `ok`, `loaded:["vega"]`, `device:"cpu"`) | Resident daemon | 4,997 MiB RSS, 1 proc | Every `context` pack (advisory, 0 tokens) |
+| CLM / llama.cpp GGUF | On-demand, in-process | 0 (no llama proc resident) | `clm-rate.mjs`; ~17–19 s per rank on this CPU |
+| REA `rea@6.5.0` (~228 MB disk, `~/.local/bin/rea` symlink) | On-demand CLI | 0 (no `rea` proc resident) | `run.mjs craft` only; missing REA limits craft, never gate |
+| OpenCode `serve` + mains | Resident (agent host) | serve 624 MiB; mains 330 + 403 MiB (one main's tree measured 1,104 MiB incl. children) | While agents work; subagents live inside mains |
+| `steroids-mcp` | Per session | 53 MiB | Memory-tool calls |
+| Visibility stack: preview `:4173`, room `:4175`, clones `:4176` | Resident demo | 21 + 24 + 23 MiB | Owner watching agents (optional, killable) |
+| `live-poller.mjs` | Resident (×2 instances seen) | 71 MiB ×2 = 142 MiB | Writes `live-state.json` every few sec; duplicate is harmless but wasteful — kill one |
+| `cursor-tour.mjs` | Resident demo | 78 MiB | Sweeps headed-Chrome tabs with agent labels |
+| Headed Chrome `:9335` tree (pid 6330) | Resident demo | 14 procs, 2,020 MiB RSS | Visible agent screens; default-profile Chrome (separate tree, 1,900 MiB) is the owner's own browser, not harness compute |
+| Loop automations 5m/15m/1h + VM one-shot | Timers in OpenCode, not processes | 0 OS procs | Fire prompts into mains (next: 5m ~11:04 pattern, 15m 11:10, hourly 11:30 at audit time) |
+| VM hunt `launch-steroids-ai.sh` bash | Resident opt-in | 4 MiB | External VM gate; `VM_HOST` unset → local-first, disabled by design |
+| NIM proxy `:4000` | Optional local | 24 MiB, HTTP 200 on `/` | Claude Code → NVIDIA NIM only; harness never needs it |
+
+Idle-cost bottom line: Vega (~4.9 GiB) is the only model component that
+holds RAM at idle. CLM and REA are pay-per-call. The visibility stack
+(~2.4 GiB with headed Chrome) is this machine's demo theatre — budgeted
+here honestly, required by nothing.
 
 ## Under the hood
 
@@ -52,7 +77,11 @@ would want ≥9 GB VRAM as-is, or ~5 GB with a Q4 quant (not installed).
 3. Agent edits → `check` denylist blocks secret paths (exit 2).
 4. `probe`/`compare` decide by numbers (exit codes, pixel diff ≥95).
 5. `evidence` Pillow-verifies a real screenshot + sha256.
-6. `gate` reads a ≤15 min cache and fails closed; queue pin is human-TTY only.
+6. `gate` reads a ≤15 min cache and fails closed; queue pin is human-TTY
+   by default — under standing owner authorization the built-in
+   `FREEQUEUE_ALLOW_NONTTY=1` hatch pins instead (see Queue state below).
+   Background runners (§ above) are advisory/on-demand: none of them can
+   flip a verdict, and killing any of them degrades advice, never truth.
 7. SIM ledger: prediction before the attempt (`propose`), outcome after
    (`record`); lessons are mined from past gate failures, not vibes.
 

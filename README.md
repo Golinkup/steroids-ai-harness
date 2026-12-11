@@ -64,6 +64,31 @@ Rule of thumb: Tier 1 is the product. Tiers 2–3 are speed-of-judgment
 upgrades — gate/contract verdicts are identical with or without them; only
 the advisory routing and ranking get sharper.
 
+### What runs in the background (and what it costs at idle)
+
+Measured 2026-12-11 on the reference machine (`ps` RSS, listening ports).
+"Resident" = a daemon you will see in `ps`; "on-demand" = installed on
+disk, zero RAM/CPU until invoked. Stopping any row never changes a gate
+verdict — at most it removes an advisory signal.
+
+| Runner | Resident? | Idle cost (measured) | Runs when |
+| --- | --- | --- | --- |
+| **Vega / Laya server** (`laya.serve`, `:8766`) | Resident daemon (Tier 2+) | ~4.9 GiB RSS, single process — the heavyweight | Every `context` pack: advisory route/skill vote, 0 LLM tokens. CPU inference (`device: cpu` in `/health`) |
+| **CLM judge** (llama.cpp GGUF in-process) | On-demand only | 0 at idle (no llama process resident) | `node clm-rate.mjs` After-ranking; ~17–19 s CPU per candidate on the reference CPU. Missing encoder → exit 3, never a fake score |
+| **REA engines** (`rea` 6.5.0, ~228 MB on disk) | On-demand CLI | 0 at idle (no `rea` process resident) | Only `run.mjs craft` characterize/improve/verify calls it. Missing REA limits `craft` — never the gate |
+| **OpenCode host** (`opencode serve` + main sessions) | Resident (your agent host, not the harness) | serve ~624 MiB + ~330–400 MiB per main session | Always while agents work. Subagents run *inside* a main — they get no window of their own |
+| **steroids-mcp** (memory tools) | Per OpenCode session | ~53 MiB | `pro steroids_memory_*` propose/record/report calls |
+| **Agent-visibility stack** (preview `:4173`, room `:4175`, clones `:4176`, live-poller, cursor-tour, headed Chrome `:9335`) | Resident demo setup on the reference machine | Servers ~68 MiB total; poller ~71 MiB each (two instances seen — harmless duplicate, both write the same state file); tour ~78 MiB; headed-Chrome tree ~2.0 GiB | Only so an owner can *watch* agents. Kill all of it: harness unaffected. See `scripts/agent-visibility/` |
+| **Loop timers** (OpenCode automations: 5m / 15m / 1h) | Timers, not processes | 0 OS processes at idle | Fire a prompt into a main session on schedule (queue ticks, VM hunt). Bursts of work, then idle again |
+| **VM hunt loop** (`launch-steroids-ai.sh`) | Resident bash (opt-in) | ~4 MiB idle | External VM gate only. `VM_HOST` unset = local-first mode, gate disabled by design |
+| **NIM proxy** (`nim_proxy.py`, `:4000`) | Optional local | ~24 MiB | Only for Claude Code → NVIDIA NIM translation. The harness itself never needs it |
+
+Idle rule: **Vega is the only Tier-2/3 component that costs RAM while
+doing nothing** (~4.9 GiB). Everything else model-shaped (CLM, REA) pays
+only when invoked — which is why the full stack fits a 16 GB machine, and
+why 32 GB is the comfortable recommendation once a coding agent and a
+browser are resident too.
+
 ## Why a dumb model + Steroids beats a smart model alone
 
 A cheap model alone guesses the plan, wanders mid-task, and grades its own homework — it says "Done! ✨" when nothing passed. Steroids doesn't try to make the model smarter. It **never lets the model be dumb alone**: a small System-1 layer guides it *before*, *during*, and *after* the work.
