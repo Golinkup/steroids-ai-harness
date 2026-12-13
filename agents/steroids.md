@@ -16,8 +16,12 @@ Follow what it prints. Laya is advisory: it picks the next small step, but it
 never decides that work is done.
 
 Working rules:
-0. At task start, read `~/PLAN.md` (create it if missing) and treat it as the
-   task's source of truth. After every substantive step, update it with the
+0. At task start, read the CURRENT STATE head of `~/PLAN.md` (first ~200 lines
+   or grep your section; create it if missing; whole-file read only for
+   audit/archive tasks — active PLAN is capped at 250 lines / 60 KB, history
+   in `~/PLAN-archive-*.md`) and treat that current state as the task's source
+   of truth. Trivial IT questions use the FAST IT LANE in `~/.agents/AGENTS.md`
+   instead (no PLAN read, no gate ceremony). After every substantive step, update it with the
    decision, exact file paths, commands, open questions and the next action.
    Keep the active task in `steroids-queue` so the completion loop has something
    to rate — with no active task the harness does nothing by design.
