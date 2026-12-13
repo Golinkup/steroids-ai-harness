@@ -427,6 +427,15 @@ export function renderFailure(report, { goal, attempt, max, repeats = 1, verifyC
   const lines = [`STEROIDS: NOT done — independent verification failed${attempt ? ` (attempt ${attempt} of ${max})` : ""}. The harness ran every check itself; its evidence is below.`];
   if (goal) lines.push(`Goal: ${goal}`);
   if (tampered) lines.push("", "⚠ steroids.contract.json was changed after the human locked it. Restore the original contract (e.g. `git checkout -- steroids.contract.json`). Never edit or weaken the contract to make it pass.");
+  // Explicit stage ladder: an agent must pass through the stages in order —
+  // diagnose before touching anything, fix root cause only, change approach
+  // when repeating, and nothing after the last block is a pass.
+  const stage = !attempt ? null
+    : attempt >= max ? "STAGE 4/4 LAST BLOCK — fix the root cause and re-verify now; after this the stop escalates to NOT_VERIFIED (visible, never DONE_PASS)."
+    : repeats >= 3 || attempt >= max - 2 ? "STAGE 3/4 CHANGE APPROACH — repetition detected; new hypothesis required, do not retry the same fix."
+    : attempt === 1 ? "STAGE 1/4 DIAGNOSE — read the decisive lines below before changing anything."
+    : "STAGE 2/4 FIX + RE-VERIFY — change the root cause only, then run the verifier again.";
+  if (stage) lines.push("", stage);
   const failed = report?.results.filter((r) => r.status === "fail") ?? [];
   const passed = report?.results.filter((r) => r.status === "pass") ?? [];
   const unchecked = report?.results.filter((r) => r.status === "unverifiable") ?? [];

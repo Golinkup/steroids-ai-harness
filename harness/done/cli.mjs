@@ -123,7 +123,7 @@ function cmdInit(flags, root) {
     return 2;
   }
   const mb = Number(one(flags, "max-blocks"));
-  const contract = { goal: String(one(flags, "goal") || presetGoal || ""), checks, limits: { max_blocks: mb > 0 ? mb : 8 } };
+  const contract = { goal: String(one(flags, "goal") || presetGoal || ""), checks, limits: { max_blocks: mb > 0 ? mb : 12 } };
   writeContract(root, contract);
   console.log(`Wrote ${CONTRACT_FILE}${detected ? " (checks auto-detected — edit to taste)" : ""}:`);
   for (const c of checks) console.log(`  • ${c.id}: ${c.run || c.url || c.path}`);

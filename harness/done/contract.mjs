@@ -17,7 +17,7 @@
 //       { "id": "report-data", "type": "json", "run": "node scripts/emit-report.js",
 //         "expect": { "path": "summary.passed", "gte": 21 } }
 //     ],
-//     "limits": { "max_blocks": 8, "timeout_s": 300 }
+//     "limits": { "max_blocks": 12, "timeout_s": 300 }
 //   }
 
 import fs from "node:fs";
@@ -26,7 +26,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 
 export const CONTRACT_FILE = "steroids.contract.json";
-export const DEFAULT_LIMITS = Object.freeze({ max_blocks: 8, timeout_s: 300 });
+export const DEFAULT_LIMITS = Object.freeze({ max_blocks: 12, timeout_s: 300 });
 
 export function projectRoot() {
   return path.resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd());

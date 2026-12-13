@@ -12,7 +12,7 @@ import { activeState, writeTask } from '../../evals/harness-score.mjs';
 import { rateTask, checkSpec } from '../auto-rate.mjs';
 
 const COOLDOWN_MS = 8000;
-const MAX_REPROMPTS = 3;
+const MAX_REPROMPTS = 6;
 const PENDING_TTL_MS = 60000;
 // ctx.session.wait() stops resolving after an OpenCode reload in this build.
 // A timer keeps the loop alive; lastActiveAt stops it nagging a busy tab.

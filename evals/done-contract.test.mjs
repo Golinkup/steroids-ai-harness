@@ -12,7 +12,7 @@ const RUN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "ha
 process.env.STEROIDS_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "steroids-home-"));
 process.env.STEROIDS_DISABLE_BROWSER = "1"; // browser behaviour is covered separately, below
 
-const { normalize, loadContract, lock, lockStatus, fingerprint } = await import("../harness/done/contract.mjs");
+const { normalize, loadContract, lock, lockStatus, fingerprint, DEFAULT_LIMITS } = await import("../harness/done/contract.mjs");
 const { verifyContract, renderFailure, decisiveLines, likelyCause } = await import("../harness/done/verify.mjs");
 const { decideStop, toHookOutput } = await import("../harness/done/hook.mjs");
 const { parseArgs, detectChecks } = await import("../harness/done/cli.mjs");
@@ -545,6 +545,12 @@ test("renderFailure: decisive line + likely cause + since-last-attempt, no blame
   assert.match(out, /next step:/);
   assert.match(out, /Since the previous attempt: fixed: old · still failing: mod/);
   assert.match(renderFailure(report, { goal: "g", attempt: 3, max: 8, repeats: 3 }), /Do NOT retry the same fix/);
+  // Stage ladder: diagnose -> fix+reverify -> change approach -> last block.
+  assert.match(renderFailure(report, { goal: "g", attempt: 1, max: 12 }), /STAGE 1\/4 DIAGNOSE/);
+  assert.match(out, /STAGE 2\/4 FIX \+ RE-VERIFY/);
+  assert.match(renderFailure(report, { goal: "g", attempt: 3, max: 12, repeats: 3 }), /STAGE 3\/4 CHANGE APPROACH/);
+  assert.match(renderFailure(report, { goal: "g", attempt: 12, max: 12 }), /STAGE 4\/4 LAST BLOCK.*escalates to NOT_VERIFIED/);
+  assert.equal(DEFAULT_LIMITS.max_blocks, 12);
   const cause = likelyCause({ detail: "exited 1", tail: "Error: Cannot find module 'x'\n    at f (/tmp/a/x.js:12:3)" });
   assert.match(cause.cause, /not installed/);
   assert.match(String(cause.site), /x\.js:12/);
