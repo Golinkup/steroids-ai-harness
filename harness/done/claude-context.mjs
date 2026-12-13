@@ -3,8 +3,9 @@
 // (rules, mined lessons, SIM failures, gate state) into Claude Code,
 // which previously only ever got the Stop hook at the very end.
 //
-// Protocol (Claude Code 2.1.x hooks): stdin is one JSON object with
-// hook_event_name (+ prompt for UserPromptSubmit); stdout must be
+// Protocol (Claude Code 2.x hooks): stdin is one JSON object carrying
+// hook_event_name (snake_case, legacy) and
+// hookEventName (camelCase, current Claude Code protocol); stdout must be
 // exactly one JSON object {"hookSpecificOutput":{"hookEventName":...,
 // "additionalContext": "..."}} — plain text also works, never both.
 // additionalContext is capped at 10,000 chars by Claude Code; we cap
@@ -52,7 +53,7 @@ async function main() {
       if (s.trim()) input = JSON.parse(s);
     }
   } catch { input = {}; }
-  const event = input.hook_event_name || process.argv[2] || "SessionStart";
+  const event = input.hook_event_name || input.hookEventName || process.argv[2] || "SessionStart";
   const text = event === "UserPromptSubmit"
     ? shortContext()
     : fullContext(String(input.prompt || "").slice(0, 300));

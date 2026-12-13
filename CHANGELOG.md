@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- feat(queue) (2026-12-13): `repin` subcommand — a human re-pins goal/checks
+  (and workdir) on an approved task, recomputes the fingerprint, and sets the
+  item back to pending. TTY-gated like `approve`; refuses `proposed` (approve
+  first) and `done` (terminal); prose-only checks need `--allow-prose`.
+  Policy (threshold/parity/requireEvidence/requireParity) is never changed.
+  `evals/queue-repin.test.mjs` covers it.
+- fix(hook) (2026-12-13): `harness/done/claude-context.mjs` reads both
+  `hook_event_name` (snake_case, legacy) and `hookEventName` (camelCase,
+  current Claude Code protocol), so `UserPromptSubmit` now fires the short
+  rules-only form (~2.1 KB) instead of the full `SessionStart` dump (~6.8 KB).
 - docs (2026-12-11): privacy scrub — removed local-machine specifics from
   published docs (host hardware, local demo ports/processes, third-party
   local proxies, queue state). Tiers are now generic measured guidance;

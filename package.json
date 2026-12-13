@@ -64,7 +64,7 @@
     "test:laya": "node --test evals/laya-gateway.test.mjs",
     "test:clm": "node --test evals/clm-trajectory.test.mjs",
     "test:mcp": "node --test evals/mcp-core.test.mjs",
-    "test:queue": "node --test evals/queue-state.test.mjs evals/queue-backlog.test.mjs evals/queue-seal.test.mjs evals/queue-runner.test.mjs evals/loop-reply.test.mjs evals/loop-agent.test.mjs",
+    "test:queue": "node --test evals/queue-state.test.mjs evals/queue-backlog.test.mjs evals/queue-seal.test.mjs evals/queue-runner.test.mjs evals/loop-reply.test.mjs evals/loop-agent.test.mjs evals/queue-repin.test.mjs",
     "test:deps": "node --test evals/deps.test.mjs"
   },
   "keywords": [

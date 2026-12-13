@@ -6,6 +6,7 @@ import { NODE } from '../node-bin.mjs';
 //
 //   node ~/bin/steroids-queue.mjs add "fix X" [--checks a b ...] [--session <id>]
 //   node ~/bin/steroids-queue.mjs approve <id>   # a HUMAN does this: pins the checks
+//   node ~/bin/steroids-queue.mjs repin <id>     # a HUMAN re-pins goal/checks on an approved task
 //   node ~/bin/steroids-queue.mjs ack <id>       # a HUMAN confirms the prose steps
 //   node ~/bin/steroids-queue.mjs list
 //   node ~/bin/steroids-queue.mjs tick     # one pass, for tests
@@ -401,6 +402,57 @@ if (cmd === "add") {
   console.log(JSON.stringify(out, null, 2));
   log({ event: out.ok ? "approved" : "approve-refused", id, reason: out.reason });
   if (!out.ok) process.exit(1);
+} else if (cmd === "repin") {
+  // A HUMAN re-pins goal/checks on an approved task. Deliberate like approve:
+  // the fingerprint pins the checked inputs, so only a person may re-pin it.
+  requireHumanTTY("repin");
+  const id = rest[0];
+  if (!id || id.startsWith("--")) {
+    console.error('usage: steroids-queue.mjs repin <id> [--goal "..."] [--checks "c1" "c2" ...] [--workdir w] [--allow-prose]');
+    process.exit(64);
+  }
+  const flag = (n) => { const i = rest.indexOf(`--${n}`); return i >= 0 ? rest[i + 1] : undefined; };
+  const ci = rest.indexOf("--checks");
+  // Stop at the next flag: same shape as the `add` branch, so a trailing flag
+  // is never swallowed into the checks list.
+  const afterChecks = ci >= 0 ? rest.slice(ci + 1) : [];
+  const stop = afterChecks.findIndex((a) => a.startsWith("--"));
+  const newChecks = ci >= 0 ? (stop >= 0 ? afterChecks.slice(0, stop) : afterChecks) : undefined;
+  const hasGoal = rest.includes("--goal");
+  const hasWorkdir = rest.includes("--workdir");
+  const allowProseArg = rest.includes("--allow-prose");
+  const out = withLock(() => {
+    const q = readQueue();
+    const it = q.items.find((i) => i.id === id);
+    if (!it) return { ok: false, reason: "no such item" };
+    if (it.status === "proposed") return { ok: false, reason: "status is proposed — approve first, then repin" };
+    if (it.status === "done") return { ok: false, reason: "status is done, terminal" };
+    const goal = hasGoal ? (flag("goal") ?? it.goal) : it.goal;
+    const checks = newChecks !== undefined ? newChecks : it.checks;
+    const workdir = hasWorkdir ? flag("workdir") : it.workdir;
+    const runnable = checks.filter((c) => checkSpec(c).runnable).length;
+    if (runnable === 0 && !allowProseArg) {
+      return { ok: false, reason: `${checks.length} prose check(s), 0 runnable. Add "cmd: <shell>" checks or pass --allow-prose` };
+    }
+    const now = new Date().toISOString();
+    it.goal = goal;
+    it.checks = checks;
+    if (hasWorkdir) it.workdir = workdir;
+    // Policy (threshold/parity/requireEvidence/requireParity) is never edited;
+    // the fingerprint just re-pins whatever the item already holds.
+    it.allowProse = allowProseArg ? true : it.allowProse;
+    it.fingerprint = taskFingerprint(goal, checks, { workdir, ...taskPolicy(it) });
+    it.approvedAt = now;
+    it.repinnedAt = now;
+    it.status = "pending";
+    // sessionID/claimedAt/startedAt survive a re-pin: the next tick's pin()
+    // re-writes the task file + sidecar at claim with the fresh fingerprint.
+    writeQueue(q);
+    return { ok: true, id: it.id, fingerprint: it.fingerprint, goal: it.goal, checks: it.checks, workdir: it.workdir ?? null, allowProse: it.allowProse === true };
+  });
+  console.log(JSON.stringify(out, null, 2));
+  log({ event: out.ok ? "repinned" : "repin-refused", id, reason: out.reason });
+  if (!out.ok) process.exit(1);
 } else if (cmd === "ack") {
   // "Passed, pending human": a person confirms the prose steps were done. This
   // is the only way the task becomes completable again.
@@ -446,6 +498,6 @@ if (cmd === "add") {
     await sleep(15000);
   }
 } else {
-  console.error("usage: steroids-queue.mjs <add|list|tick|serve>");
+  console.error("usage: steroids-queue.mjs <add|list|repin|tick|serve>");
   process.exit(64);
 }

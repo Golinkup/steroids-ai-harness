@@ -106,6 +106,7 @@ node harness/run.mjs evidence --session ses_x --shot <real.png>
 node harness/run.mjs compare --session ses_x --target a.png --build b.png --sizes 320x200
 node harness/run.mjs craft --target a.png --build b.png --artifact app.js
 node ~/bin/steroids-queue.mjs add "goal" --checks "cmd: true"
+node ~/bin/steroids-queue.mjs repin <id> --goal "new goal" --checks "cmd: true"   # HUMAN re-pin: replaces goal/checks, recomputes the fingerprint
 ```
 
 Smoke-tested end to end: gate closed/open transitions, evidence and parity
@@ -250,7 +251,7 @@ No Python or npm dependency — it spawns the same Node CLI as the shell.
   `evidence` / URL capture. Pass `--shot <png>` until permission is granted.
 - REA native/Ghidra providers may need extra host tooling; JavaScript artifact
   analysis worked in the craft smoke test. `craft` treats REA gaps as warnings.
-- The queue's `approve`/`ack` deliberately require an interactive TTY.
+- The queue's `approve`/`ack`/`repin` deliberately require an interactive TTY.
 - `HARNESS_LOCAL_GATE=1` is opt-in and fail-closed: it only ever *ignores* an unreachable
   VM status cache and decides on the local task/pin/executed-checks/evidence verdict. It
   never fabricates a VM pass, and it stays closed with no valid approved pin.

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createQueueOnce } from '../../harness/queue-once.mjs';
 import { activeState, writeTask } from '../../evals/harness-score.mjs';
-import { rateTask } from '../../harness/auto-rate.mjs';
+import { rateTask, checkSpec } from '../../harness/auto-rate.mjs';
 
 const COOLDOWN_MS = 8000;
 const MAX_REPROMPTS = 3;
@@ -82,9 +82,28 @@ export function gateText(s, failures = [], waitingOnHuman = []) {
     : wantsShot
       ? 'Capture REAL screenshot evidence now: node ~/harness-shot.mjs screen <label> (or: node ~/harness-shot.mjs url <url> <label>). Then rate with: node ~/laya-rate.mjs --task <id> --require-screenshot --screenshot <path> --passed <n> --total <n>.'
       : 'Keep working: run the checks, fix what failed, and rerun laya-rate.mjs with the new evidence.';
+  // The verdict is measured, so print the measurement: counts, the failing
+  // checks the harness actually executed, and the one command to reread.
+  const auto = s.autoRate;
+  const counts = auto && Number.isFinite(auto.total)
+    ? `${auto.passed ?? 0}/${auto.total} checks passing`
+    : '';
+  const shown = failures.slice(0, 2)
+    .map((f) => String(f).split(/\r?\n/).slice(0, 2).join(' ').trim());
+  // execute() results carry {name, pass, output} — no cmd. Recover the first
+  // failing check's command from the task's own checks via checkSpec.
+  const cmdByName = new Map((Array.isArray(s.task?.checks) ? s.task.checks : [])
+    .map((c, i) => { const sp = checkSpec(c, i); return [sp.name, sp.cmd]; })
+    .filter(([, cmd]) => cmd));
+  const failedResult = (Array.isArray(auto?.results) ? auto.results : [])
+    .find((r) => r.pass === false);
+  const firstCmd = failedResult?.cmd || cmdByName.get(failedResult?.name);
   return [
     `COMPLETION LOOP ACTIVE — ${s.task.id} is rated ${s.score}/100; the gate is ${s.threshold}/100.`,
-    `Not done yet — rated ${s.score}/100 against a ${s.threshold}/100 gate. Fix the root cause of any failing check below, rerun the checks yourself, and only finish once the rating clears the gate.`,
+    `NOT DONE: rated ${s.score}/100 against a gate of ${s.threshold}/100${counts ? `, ${counts}` : ''}. The harness ran the task's checks itself, so this is what it measured rather than an opinion of the work.${shown.length ? ` Failing checks: ${shown.join('; ')}.` : ''}`,
+    firstCmd
+      ? `Smallest next step: run \`${firstCmd}\` and read its output before changing anything; fix the root cause it reports, then let the harness re-rate.`
+      : 'Smallest next step: run the failing checks yourself, fix the root cause they report, then rerun the checks before finishing.',
     `Laya's next action: ${d}.`,
     next,
     'Screenshots are required whenever Laya asks for them or the task needs visual verification; do not claim visual work is done without one.',
