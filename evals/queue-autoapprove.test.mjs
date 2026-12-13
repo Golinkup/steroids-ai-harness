@@ -1,0 +1,175 @@
+// Harness auto-approve/pin, hermetically.
+//
+//   Owner directive (2026-12-13): the harness itself does the
+//   sha256(goal + checks + workdir + policy) approve/pin and drives the
+//   queue to done — no human TTY. `tick`/`serve` auto-approve proposed
+//   items and auto-repin stalled ones (capped); `approve --auto` is the
+//   deliberate one-item harness path. The plain TTY approve stays guarded,
+//   and STEROIDS_QUEUE_AUTO_APPROVE=0 restores the human-only path.
+//
+// Everything runs with HOME=<mkdtempSync> so the real
+// ~/.local/state/steroids-247/queue.json is never touched.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { taskFingerprint, taskPolicy } from './harness-score.mjs';
+
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CLI = path.join(REPO, 'bin', 'steroids-queue.mjs');
+const OLD = '2026-01-01T00:00:00.000Z';
+
+const REAL_QUEUE = path.join(process.env.HOME || '/home/TWIG', '.local/state/steroids-247/queue.json');
+function realQueueSnapshot() {
+  try { return { content: readFileSync(REAL_QUEUE, 'utf8'), mtimeMs: statSync(REAL_QUEUE).mtimeMs }; }
+  catch { return null; }
+}
+const realBefore = realQueueSnapshot();
+
+function scratch(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'qauto-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function seed(dir, items) {
+  const state = path.join(dir, '.local/state/steroids-247');
+  mkdirSync(state, { recursive: true });
+  writeFileSync(path.join(state, 'queue.json'), `${JSON.stringify({ nextId: items.length + 1, items }, null, 2)}\n`);
+}
+
+function spawn(dir, args, env = {}) {
+  const childEnv = { ...process.env, HOME: dir, HARNESS_DIR: path.join(REPO, 'harness'), ...env };
+  // A test opts in to the non-TTY hatch only when it says so.
+  delete childEnv.FREEQUEUE_ALLOW_NONTTY;
+  if (env.FREEQUEUE_ALLOW_NONTTY) childEnv.FREEQUEUE_ALLOW_NONTTY = env.FREEQUEUE_ALLOW_NONTTY;
+  if (env.STEROIDS_QUEUE_AUTO_APPROVE === undefined) delete childEnv.STEROIDS_QUEUE_AUTO_APPROVE;
+  const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', timeout: 30000, env: childEnv });
+  return { status: r.status, out: `${r.stdout}${r.stderr}` };
+}
+
+const readQueue = (dir) => JSON.parse(readFileSync(path.join(dir, '.local/state/steroids-247/queue.json'), 'utf8'));
+const item = (dir, id) => readQueue(dir).items.find((i) => i.id === id);
+
+function history(dir, event, id) {
+  const file = path.join(dir, '.local/state/steroids-247/queue-history.jsonl');
+  if (!existsSync(file)) return null;
+  const rows = readFileSync(file, 'utf8').trim().split(/\r?\n/).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  return rows.filter((r) => r.event === event && r.id === id).pop() ?? null;
+}
+
+const PROPOSED = {
+  id: 'queue-1',
+  goal: 'Fix the flaky login test',
+  checks: ['cmd: true', 'cmd: node --version'],
+  workdir: '/tmp/workdir-a',
+  threshold: 100,
+  parityThreshold: 95,
+  requireEvidence: false,
+  requireParity: false,
+  status: 'proposed',
+  createdAt: OLD,
+};
+const expectedFp = (it) => taskFingerprint(it.goal, it.checks, { workdir: it.workdir, ...taskPolicy(it) });
+
+test('tick auto-approves a proposed item (policy fingerprint), claims it FIFO, and pins task file + sidecar', (t) => {
+  const dir = scratch(t);
+  seed(dir, [structuredClone(PROPOSED)]);
+
+  const r = spawn(dir, ['tick']);
+  assert.equal(r.status, 0, r.out);
+  const envelope = JSON.parse(r.out.slice(r.out.indexOf('{'), r.out.lastIndexOf('}') + 1));
+  assert.equal(envelope.status, 'claimed', r.out);
+  assert.equal(envelope.id, 'queue-1');
+
+  const after = item(dir, 'queue-1');
+  assert.equal(after.status, 'active');
+  assert.equal(after.approvedBy, 'harness-auto');
+  assert.equal(after.fingerprint, expectedFp(after), 'fingerprint = sha256(goal+checks+workdir+policy)');
+  assert.ok(Date.parse(after.approvedAt) > Date.now() - 60 * 1000, 'approvedAt is fresh');
+
+  const evt = history(dir, 'approved', 'queue-1');
+  assert.ok(evt, 'history has the approved event');
+  assert.equal(evt.by, 'harness-auto');
+
+  const taskFile = path.join(dir, 'HARNESS-TASKS', `${after.sessionID}.json`);
+  assert.ok(existsSync(taskFile), 'pin() wrote the task file under the scratch HOME');
+  assert.equal(JSON.parse(readFileSync(taskFile, 'utf8')).fingerprint, after.fingerprint);
+  const sidecar = JSON.parse(readFileSync(`${taskFile}.pin`, 'utf8'));
+  assert.equal(sidecar.fingerprint, after.fingerprint, 'pin sidecar carries the same fingerprint');
+});
+
+test('STEROIDS_QUEUE_AUTO_APPROVE=0 restores the human-only path: tick leaves proposed untouched', (t) => {
+  const dir = scratch(t);
+  seed(dir, [structuredClone(PROPOSED)]);
+
+  const r = spawn(dir, ['tick'], { STEROIDS_QUEUE_AUTO_APPROVE: '0' });
+  assert.equal(r.status, 0, r.out);
+  const after = item(dir, 'queue-1');
+  assert.equal(after.status, 'proposed');
+  assert.equal(after.fingerprint, undefined);
+  assert.equal(history(dir, 'approved', 'queue-1'), null);
+});
+
+test('tick auto-repins a stalled item once and claims it; at the cap it stays stalled', (t) => {
+  const stalled = {
+    ...structuredClone(PROPOSED),
+    status: 'stalled',
+    sessionID: 'ses_queue_queue-1',
+    claimedAt: OLD,
+    startedAt: OLD,
+    fingerprint: 'staleHex0000000000000000000000000000000000000000000000000000000000',
+    approvedAt: OLD,
+  };
+
+  const dir = scratch(t);
+  seed(dir, [structuredClone(stalled)]);
+  const r = spawn(dir, ['tick']);
+  assert.equal(r.status, 0, r.out);
+  const after = item(dir, 'queue-1');
+  assert.equal(after.status, 'active', 'auto-repinned then claimed in the same tick');
+  assert.equal(after.approvedBy, 'harness-auto-repin');
+  assert.equal(after.autoRepins, 1);
+  assert.equal(after.fingerprint, expectedFp(after));
+  assert.equal(history(dir, 'repinned', 'queue-1')?.by, 'harness-auto-repin');
+
+  const dir2 = scratch(t);
+  seed(dir2, [{ ...structuredClone(stalled), autoRepins: 3 }]);
+  const r2 = spawn(dir2, ['tick']);
+  assert.equal(r2.status, 0, r2.out);
+  const capped = item(dir2, 'queue-1');
+  assert.equal(capped.status, 'stalled', 'cap reached: left stalled for a human');
+  assert.equal(capped.autoRepins, 3);
+});
+
+test('approve --auto works without a TTY and stamps approvedBy; plain approve still refuses non-TTY', (t) => {
+  const dir = scratch(t);
+  seed(dir, [structuredClone(PROPOSED)]);
+
+  const refused = spawn(dir, ['approve', 'queue-1']);
+  assert.equal(refused.status, 1, refused.out);
+  assert.match(refused.out, /requires an interactive TTY/);
+  assert.equal(item(dir, 'queue-1').status, 'proposed', 'refusal mutated nothing');
+
+  const r = spawn(dir, ['approve', 'queue-1', '--auto']);
+  assert.equal(r.status, 0, r.out);
+  const after = item(dir, 'queue-1');
+  assert.equal(after.status, 'pending');
+  assert.equal(after.approvedBy, 'harness-auto');
+  assert.equal(after.fingerprint, expectedFp(after));
+  const envelope = JSON.parse(r.out.slice(r.out.indexOf('{'), r.out.lastIndexOf('}') + 1));
+  assert.equal(envelope.approvedBy, 'harness-auto');
+});
+
+test('the real ~/.local/state/steroids-247/queue.json is not touched by any spawn', () => {
+  const after = realQueueSnapshot();
+  if (realBefore === null) {
+    assert.equal(after, null, 'the real queue file must not have been created by the tests');
+  } else {
+    assert.deepEqual(after.content, realBefore.content, 'the real queue file must be unchanged');
+    assert.equal(after.mtimeMs, realBefore.mtimeMs, 'the real queue file mtime must be unchanged');
+  }
+});

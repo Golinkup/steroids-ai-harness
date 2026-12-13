@@ -5,16 +5,18 @@ import { NODE } from '../node-bin.mjs';
 // OpenCode restarts (it is a systemd service, not a chat-side timer).
 //
 //   node ~/bin/steroids-queue.mjs add "fix X" [--checks a b ...] [--session <id>]
-//   node ~/bin/steroids-queue.mjs approve <id>   # a HUMAN does this: pins the checks
+//   node ~/bin/steroids-queue.mjs approve <id>   # pins the checks (TTY human, or --auto: harness)
 //   node ~/bin/steroids-queue.mjs repin <id>     # a HUMAN re-pins goal/checks on an approved task
 //   node ~/bin/steroids-queue.mjs ack <id>       # a HUMAN confirms the prose steps
 //   node ~/bin/steroids-queue.mjs list
 //   node ~/bin/steroids-queue.mjs tick     # one pass, for tests
 //   node ~/bin/steroids-queue.mjs serve    # systemd entrypoint
 //
-// `add` only proposes. Nothing is claimed until a human runs `approve`, which
-// is when `sha256(goal + checks + workdir)` is pinned. That is the control an
-// agent with shell access cannot give itself.
+// `add` only proposes. Approval pins `sha256(goal + checks + workdir +
+// policy)`. Owner directive (2026-12-13): the harness itself approves —
+// `tick`/`serve` auto-approve every proposed item (and auto-repin stalled
+// ones, capped), so the queue drains without a human TTY. Opt out with
+// STEROIDS_QUEUE_AUTO_APPROVE=0, which restores the human-only path.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -50,6 +52,11 @@ const REQUIRE_TASK_FLAG = "require-task";
 // A claim with no fresh ledger row is a stuck worker: it holds the single
 // active slot forever and blocks the FIFO. Recover it after a TTL.
 const CLAIM_TTL_MS = Number(process.env.FREEQUEUE_CLAIM_TTL_MS) || 30 * 60 * 1000;
+// Harness self-approval (owner directive): tick/serve approve + pin proposed
+// items themselves and auto-repin stalled ones up to a cap, then claim FIFO.
+// STEROIDS_QUEUE_AUTO_APPROVE=0 restores the human-TTY-only path.
+const AUTO_APPROVE = process.env.STEROIDS_QUEUE_AUTO_APPROVE !== "0";
+const MAX_AUTO_REPINS = 3;
 const DEFAULT_CHECKS = [
   "plan and scope", "research existing code", "implement smallest change",
   "run tests", "lint/format", "typecheck", "review diff",
@@ -196,10 +203,24 @@ function pin(item) {
     { stdio: "ignore", timeout: 30000 });
 }
 
+// The one place approval happens: pin sha256(goal + checks + workdir +
+// policy) and move the item to pending. Used by the TTY `approve` command
+// (by="human"), `approve --auto` (by="harness-auto"), and tick's drain.
+function approveItem(it, by) {
+  it.fingerprint = taskFingerprint(it.goal, it.checks, {
+    workdir: it.workdir, ...taskPolicy(it),
+  });
+  it.approvedAt = new Date().toISOString();
+  it.approvedBy = by;
+  it.status = "pending";
+}
+
 function tick() {
   // Claiming is a read-modify-write: two `tick` calls from the service and a
   // manual run could both claim the same item. Do it under the lock.
   const stalled = [];
+  const autoApproved = [];
+  const autoRepinned = [];
   const claim = withLock(() => {
     const q = readQueue();
     const now = Date.now();
@@ -226,14 +247,33 @@ function tick() {
         recovered = true;
       }
     }
+    // Persistent drain: the harness approves/pins itself. Every proposed
+    // item becomes pending with a fresh fingerprint; stalled items are
+    // auto-repinned (same inputs, fresh claim) up to MAX_AUTO_REPINS so a
+    // dead worker cannot jam the FIFO forever.
+    let drained = false;
+    if (AUTO_APPROVE) {
+      for (const it of q.items) {
+        if (it.status === "proposed") {
+          approveItem(it, "harness-auto");
+          autoApproved.push(it.id);
+          drained = true;
+        } else if (it.status === "stalled" && (it.autoRepins || 0) < MAX_AUTO_REPINS) {
+          approveItem(it, "harness-auto-repin");
+          it.autoRepins = (it.autoRepins || 0) + 1;
+          autoRepinned.push(it.id);
+          drained = true;
+        }
+      }
+    }
     const active = q.items.find((i) => i.status === "active");
     const next = q.items.find((i) => i.status === "pending");
     if (!active && !next) {
-      if (recovered) writeQueue(q);
+      if (recovered || drained) writeQueue(q);
       return recovered ? { recoveredOnly: true } : null;
     }
     if (active) {
-      if (recovered) writeQueue(q);
+      if (recovered || drained) writeQueue(q);
       return { item: { ...active }, fresh: false };
     }
     next.status = "active";
@@ -244,6 +284,8 @@ function tick() {
     return { item: { ...next }, fresh: true };
   });
   for (const id of stalled) log({ event: "stalled", id, reason: "claim lease expired" });
+  for (const id of autoApproved) log({ event: "approved", id, by: "harness-auto" });
+  for (const id of autoRepinned) log({ event: "repinned", id, by: "harness-auto-repin" });
   if (!claim) return { status: "idle", summary: "queue empty" };
   if (claim.recoveredOnly) return { status: "recovered", ids: stalled };
 
@@ -380,24 +422,23 @@ if (cmd === "add") {
     console.error(`note: ${checks.length} prose check(s), 0 runnable — --allow-prose set, so this task parks until a human runs ack.`);
   }
   console.log(JSON.stringify({ ...result, runnableChecks: runnable, checks: result.queued ? checks : undefined }));
-  if (result.queued) console.error(`proposed ${result.queued}: review the checks, then run: node ~/bin/steroids-queue.mjs approve ${result.queued}`);
+  if (result.queued) console.error(`proposed ${result.queued}: next tick/serve auto-approves + pins it, or run: node ~/bin/steroids-queue.mjs approve ${result.queued} --auto`);
   if (result.queued === false) process.exit(0);
 } else if (cmd === "approve") {
-  requireHumanTTY("approve");
-  const id = rest[0];
-  if (!id) { console.error("usage: steroids-queue.mjs approve <id>"); process.exit(64); }
+  // --auto is the harness path (no TTY): tick/serve use it via approveItem
+  // directly; exposed here so a script can approve one item deliberately.
+  const auto = rest.includes("--auto");
+  if (!auto) requireHumanTTY("approve");
+  const id = rest.find((a) => !a.startsWith("--"));
+  if (!id) { console.error("usage: steroids-queue.mjs approve <id> [--auto]"); process.exit(64); }
   const out = withLock(() => {
     const q = readQueue();
     const it = q.items.find((i) => i.id === id);
     if (!it) return { ok: false, reason: "no such item" };
     if (it.status !== "proposed") return { ok: false, reason: `status is ${it.status}, only proposed items can be approved` };
-    it.fingerprint = taskFingerprint(it.goal, it.checks, {
-      workdir: it.workdir, ...taskPolicy(it),
-    });
-    it.approvedAt = new Date().toISOString();
-    it.status = "pending";
+    approveItem(it, auto ? "harness-auto" : "human");
     writeQueue(q);
-    return { ok: true, id: it.id, fingerprint: it.fingerprint, checks: it.checks, workdir: it.workdir ?? null };
+    return { ok: true, id: it.id, fingerprint: it.fingerprint, approvedBy: it.approvedBy, checks: it.checks, workdir: it.workdir ?? null };
   });
   console.log(JSON.stringify(out, null, 2));
   log({ event: out.ok ? "approved" : "approve-refused", id, reason: out.reason });
@@ -498,6 +539,6 @@ if (cmd === "add") {
     await sleep(15000);
   }
 } else {
-  console.error("usage: steroids-queue.mjs <add|list|repin|tick|serve>");
+  console.error("usage: steroids-queue.mjs <add|approve|ack|repin|list|tick|serve>");
   process.exit(64);
 }
