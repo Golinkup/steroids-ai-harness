@@ -92,7 +92,7 @@ export async function decideStop({ root, input = {}, verifyCmd }) {
     return { action: "block", verdict: "DONE_TAMPERED", reason: `STEROIDS: steroids.contract.json ${what} after the human locked it. Restore it (e.g. git checkout -- steroids.contract.json). If YOU removed or broke it on purpose, run \`done unlock\` — never escape a check by making the contract unreadable.` };
   }
   if (!loaded.exists) return { action: "allow" };
-  if (!loaded.ok) return { action: "allow", verdict: "CONTRACT_INVALID", message: `steroids: contract is invalid and is NOT being enforced — ${loaded.errors.join("; ")}` };
+  if (!loaded.ok) return { action: "allow", verdict: "CONTRACT_INVALID", message: `steroids: NOT_VERIFIED — contract is invalid and is NOT being enforced — ${loaded.errors.join("; ")}` };
 
   const session = input.session_id;
   const tampered = lockStatus(root, loaded.fingerprint) === "tampered";
@@ -108,13 +108,19 @@ export async function decideStop({ root, input = {}, verifyCmd }) {
   if (tampered) {
     st.blocks += 1;
     appendLedger(root, { kind: "stop", session: sessionKey, verdict: "DONE_TAMPERED", blocks: st.blocks });
-    if (st.blocks > max) { escalate(root, loaded, null, max, "contract tampered"); appendLedger(root, { kind: "stop", session: sessionKey, verdict: "ESCALATED", blocks: st.blocks }); writeState(root, session, { ...st, escalated: true }); return { action: "allow", verdict: "ESCALATED", message: `steroids: ESCALATED after ${max} attempts — contract was changed after it was locked. See .steroids/ESCALATED.md` }; }
+    if (st.blocks > max) { escalate(root, loaded, null, max, "contract tampered"); appendLedger(root, { kind: "stop", session: sessionKey, verdict: "ESCALATED", blocks: st.blocks }); writeState(root, session, { ...st, escalated: true }); return { action: "allow", verdict: "ESCALATED", message: `steroids: NOT_VERIFIED — ESCALATED after ${max} attempts — contract was changed after it was locked. See .steroids/ESCALATED.md` }; }
     writeState(root, session, st);
     return { action: "block", verdict: "DONE_TAMPERED", reason: renderFailure(null, { goal: loaded.contract.goal, attempt: st.blocks, max, verifyCmd, tampered: true }) };
   }
 
-  // 2. Run the real checks.
+  // 2. Run the real checks. Capture the previous report first so the
+  // failure message can say what changed since the last attempt.
   const report = await verifyContract(loaded.contract, root);
+  let prev = null;
+  try {
+    const old = JSON.parse(fs.readFileSync(path.join(stateDir(root), "evidence", "latest.json"), "utf8"));
+    if (Array.isArray(old.results)) prev = { failing: old.results.filter((r) => r.status === "fail").map((r) => r.id), checks: Object.fromEntries(old.results.map((r) => [r.id, r.status])) };
+  } catch { /* no previous report — first attempt */ }
   saveLatest(root, report, { fingerprint: loaded.fingerprint });
   const failing = report.results.filter((r) => r.status === "fail").map((r) => r.id);
   appendLedger(root, { kind: "stop", session: sessionKey, verdict: report.verdict, failing, blocks: st.blocks, ms: report.ms });
@@ -127,7 +133,7 @@ export async function decideStop({ root, input = {}, verifyCmd }) {
 
   if (report.verdict === "DONE_UNVERIFIABLE") {
     const what = report.results.filter((r) => r.status === "unverifiable").map((r) => `${r.id}: ${r.detail}`).join("; ");
-    return { action: "allow", verdict: report.verdict, message: `steroids: DONE_UNVERIFIABLE — could not check: ${what}. NOT a pass; a human needs to verify.` };
+    return { action: "allow", verdict: report.verdict, message: `steroids: NOT_VERIFIED (DONE_UNVERIFIABLE) — could not check: ${what}. NOT a pass; a human needs to verify.` };
   }
 
   // 3. DONE_FAIL — keep the agent working, within limits.
@@ -135,18 +141,18 @@ export async function decideStop({ root, input = {}, verifyCmd }) {
   st.repeats = sig === st.lastSig ? st.repeats + 1 : 1;
   st.lastSig = sig;
 
-  if (st.escalated) { writeState(root, session, st); return { action: "allow", verdict: "ESCALATED", message: `steroids: still failing (${failing.join(", ")}) — previously escalated, not blocking again. See .steroids/ESCALATED.md` }; }
+  if (st.escalated) { writeState(root, session, st); return { action: "allow", verdict: "ESCALATED", message: `steroids: NOT_VERIFIED — still failing (${failing.join(", ")}) — previously escalated, not blocking again. See .steroids/ESCALATED.md` }; }
 
   st.blocks += 1;
   if (st.blocks > max) {
     escalate(root, loaded, report, max, `failing: ${failing.join(", ")}`);
     appendLedger(root, { kind: "stop", session: sessionKey, verdict: "ESCALATED", failing, blocks: st.blocks });
     writeState(root, session, { ...st, escalated: true });
-    return { action: "allow", verdict: "ESCALATED", message: `steroids: ESCALATED after ${max} failed attempts (failing: ${failing.join(", ")}). Work is NOT verified. See .steroids/ESCALATED.md` };
+    return { action: "allow", verdict: "ESCALATED", message: `steroids: NOT_VERIFIED — ESCALATED after ${max} failed attempts (failing: ${failing.join(", ")}). Work is NOT verified. See .steroids/ESCALATED.md` };
   }
   appendLedger(root, { kind: "stop", session: sessionKey, verdict: report.verdict, failing, blocks: st.blocks });
   writeState(root, session, st);
-  return { action: "block", verdict: report.verdict, reason: renderFailure(report, { goal: loaded.contract.goal, attempt: st.blocks, max, repeats: st.repeats, verifyCmd }) };
+  return { action: "block", verdict: report.verdict, reason: renderFailure(report, { goal: loaded.contract.goal, attempt: st.blocks, max, repeats: st.repeats, verifyCmd, prev }) };
 }
 
 /** Translate a decision into what Claude Code's Stop hook protocol expects on stdout. */

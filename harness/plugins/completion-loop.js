@@ -84,7 +84,7 @@ export function gateText(s, failures = [], waitingOnHuman = []) {
       : 'Keep working: run the checks, fix what failed, and rerun laya-rate.mjs with the new evidence.';
   return [
     `COMPLETION LOOP ACTIVE — ${s.task.id} is rated ${s.score}/100; the gate is ${s.threshold}/100.`,
-    'NOT DONE. Do not claim completion, do not summarize as finished, do not stop.',
+    `Not done yet — rated ${s.score}/100 against a ${s.threshold}/100 gate. Fix the root cause of any failing check below, rerun the checks yourself, and only finish once the rating clears the gate.`,
     `Laya's next action: ${d}.`,
     next,
     'Screenshots are required whenever Laya asks for them or the task needs visual verification; do not claim visual work is done without one.',

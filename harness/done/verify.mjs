@@ -301,8 +301,10 @@ export async function verifyContract(contract, root, { only } = {}) {
       r.retries = attempts - 1;
       r.detail = `${r.detail} (attempt ${attempts} of ${maxRetries + 1})`;
     }
+    // A trivial check that FAILS is the most diagnostic fact available: the
+    // contract itself was hollow, so a pass here would have proved nothing.
     const weak = weakCheckWarning(c);
-    if (weak && r.status === "pass") r.warning = weak;
+    if (weak && (r.status === "pass" || r.status === "fail")) r.warning = weak;
     results.push(r);
   }
   const verdict = results.some((r) => r.status === "fail") ? "DONE_FAIL"
@@ -332,26 +334,140 @@ export function failureSignature(report) {
   return crypto.createHash("sha1").update(norm).digest("hex").slice(0, 12);
 }
 
+// ───────────────────────── diagnosis: deterministic, no model, no network ─────────────────────────
+//
+// A blocked agent needs the DECISIVE lines, not 40 lines of tail it has to re-read
+// every attempt. Nothing here calls a model or the router: the harness runs on
+// every Stop hook, so it must be fast and never depend on a service being up.
+
+/** A line that says why the run failed, rather than what it was doing. */
+const SIGNAL = /^\s*(?:>\s*)?(?:not ok \d|\w*Error\b|\w*Exception\b|AssertionError|FAIL(?:ED|URE)?\b|failing\b|SyntaxError|TypeError|ReferenceError|RangeError|error\[|panic:|fatal:|Error:|Cannot find module|Cannot read properties|is not defined|is not a function|command not found|No such file or directory|no matching manifest)/im;
+/** A stack frame: `at fn (/abs/path/file.ts:12:34)`, `at file.ts:12:34`, `file.ts:12:34`. */
+const FRAME = /^\s*(?:at\s+)?(?:(?:[\w$.<>[\]"']+)\s*\()?([^\s()]+\.(?:mjs|js|jsx|ts|tsx|cjs|py|rs|go|java|rb)):(\d+)(?::(\d+))\)?/;
+
+/**
+ * The ≤3 lines that actually decide the failure: the first error/assert, the line
+ * right after it (the message body), and the first stack frame that names a file.
+ * Empty when the output has no recognizable error — the caller then shows the tail.
+ */
+export function decisiveLines(text, limit = 3) {
+  const lines = String(text ?? "").split(/\r?\n/);
+  const firstSignal = lines.findIndex((l) => SIGNAL.test(l));
+  const firstFrame = lines.findIndex((l) => FRAME.test(l));
+  const picks = [...new Set([
+    firstSignal,
+    firstSignal >= 0 ? firstSignal + 1 : -1,
+    firstFrame,
+  ].filter((i) => typeof i === "number" && i >= 0))];
+  return picks
+    .slice(0, Math.max(1, Number(limit) || 3))
+    .map((i) => lines[i].trim())
+    .filter(Boolean);
+}
+
+/** First `file:line` in the output — where a model should look first. */
+export function firstFrameSite(text) {
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const m = line.match(FRAME);
+    if (m) return `${m[1]}:${m[2]}${m[3] ? `:${m[3]}` : ""}`;
+  }
+  const m = String(text ?? "").match(/([^\s()]+\.(?:mjs|js|jsx|ts|tsx|cjs|py|rs|go|java|rb)):(\d+)(?::(\d+))?/);
+  return m ? `${m[1]}:${m[2]}${m[3] ? `:${m[3]}` : ""}` : null;
+}
+
+// Ordered: the first pattern that matches is the hypothesis. Confidence is the
+// rule's strength, not a guess about the codebase — the message says so.
+const CAUSE_RULES = [
+  { re: /timed out after/i, cause: "the check ran out of its time budget before finishing", confidence: 0.85, next: "raise this check's timeout_s, or make the command faster (cache, parallelism, narrower scope)" },
+  { re: /could not run:|MODULE_NOT_FOUND|Cannot find module|command not found/i, cause: "a dependency or binary the check needs is not installed", confidence: 0.85, next: "run the project's install/build step first (npm ci / uv sync / cargo build), then re-verify" },
+  { re: /the start command exited early/i, cause: "the server the check was told to start died during startup", confidence: 0.8, next: "run the start command yourself and read its startup error before touching the check" },
+  { re: /was not reachable|ECONNREFUSED|EADDRINUSE/i, cause: "nothing was listening on the checked URL — the app never came up", confidence: 0.75, next: "start the app yourself and confirm the port answers before blaming the check" },
+  { re: /not valid JSON/i, cause: "the check command did not print JSON to stdout", confidence: 0.9, next: "make the command print only JSON, or use a plain `run` check instead of type \"json\"" },
+  { re: /HTTP 5\d\d/i, cause: "the server answered with a 5xx — the app crashed or errored on that request", confidence: 0.8, next: "read the server log in the tail, reproduce the request by hand, fix the handler" },
+  { re: /HTTP 4\d\d/i, cause: "the server answered with a 4xx — wrong route, method, auth or payload", confidence: 0.7, next: "check the route, method and credentials against what the handler expects" },
+  { re: /browser failed to launch|no browser driver/i, cause: "no browser driver is available for the web check", confidence: 0.95, next: "install one (npm i -D playwright && npx playwright install chromium), or set STEROIDS_DISABLE_BROWSER so this reports UNVERIFIABLE honestly" },
+  { re: /blank page|no visible text/i, cause: "the page rendered but produced no visible text — a render error or an empty root", confidence: 0.65, next: "open the page yourself, read the browser console, check the root element actually mounts" },
+  { re: /selector .* not found|page text is missing|body is missing/i, cause: "the rendered output does not contain the content the check asserts", confidence: 0.6, next: "diff what the page actually renders against the expected string; check for a build-time, routing or i18n difference" },
+  { re: /does not exist|No such file or directory|ENOENT/i, cause: "the artifact the check reads was never produced", confidence: 0.8, next: "run the step that produces it and confirm where it writes, before re-verifying" },
+  { re: /does not contain|output is missing|expect\.path/i, cause: "the check ran but its output did not match the declared expectation", confidence: 0.55, next: "compare expected vs actual in the detail above; the expectation may be wrong — if so, say so and ask the human instead of editing the contract" },
+  { re: /exited \d+|by signal/i, cause: "the command failed with a non-zero exit", confidence: 0.45, next: "read the decisive line above and the file it names" },
+];
+
+/**
+ * A hypothesis for one failing check, from its own detail + output.
+ * Deterministic and offline: a Stop hook runs on every attempt and must never
+ * depend on a router or an API being up. Returns null when nothing matches.
+ */
+export function likelyCause(result) {
+  if (!result) return null;
+  const source = `${result.detail ?? ""}\n${result.tail ?? ""}`;
+  for (const rule of CAUSE_RULES) {
+    if (!rule.re.test(source)) continue;
+    const site = firstFrameSite(result.tail);
+    return {
+      cause: rule.cause,
+      confidence: rule.confidence,
+      next: site && /file|selector|dependency|module|server|render|route/i.test(rule.next)
+        ? `${rule.next} — start at ${site}`
+        : rule.next,
+      site,
+    };
+  }
+  return null;
+}
+
 const indent = (s) => s.split("\n").map((l) => `    ${l}`).join("\n");
 
-/** The message the agent reads when it is told it isn't done. Specific, actionable, hard to misread. */
-export function renderFailure(report, { goal, attempt, max, repeats = 1, verifyCmd, tampered = false } = {}) {
-  const lines = [`STEROIDS: you are NOT done. Independent verification failed${attempt ? ` (attempt ${attempt} of ${max})` : ""}.`];
+/**
+ * The message a blocked agent reads. It must answer the four questions it cannot
+ * answer by re-reading its own scrollback: what failed, why, what changed since
+ * last time, and the smallest next step. Every claim here comes from the report.
+ */
+export function renderFailure(report, { goal, attempt, max, repeats = 1, verifyCmd, tampered = false, prev = null } = {}) {
+  const lines = [`STEROIDS: NOT done — independent verification failed${attempt ? ` (attempt ${attempt} of ${max})` : ""}. The harness ran every check itself; its evidence is below.`];
   if (goal) lines.push(`Goal: ${goal}`);
   if (tampered) lines.push("", "⚠ steroids.contract.json was changed after the human locked it. Restore the original contract (e.g. `git checkout -- steroids.contract.json`). Never edit or weaken the contract to make it pass.");
   const failed = report?.results.filter((r) => r.status === "fail") ?? [];
   const passed = report?.results.filter((r) => r.status === "pass") ?? [];
+  const unchecked = report?.results.filter((r) => r.status === "unverifiable") ?? [];
+
+  // What changed since the previous attempt. Without this a blocked agent cannot
+  // tell "my fix worked but broke something else" from "nothing moved at all".
+  if (prev && (prev.failing?.length || prev.checks)) {
+    const was = new Set(prev.failing || []);
+    const now = new Set(failed.map((r) => r.id));
+    const fixed = [...was].filter((id) => !now.has(id));
+    const broken = failed.filter((r) => !was.has(r.id) && prev.checks?.[r.id] === "pass").map((r) => r.id);
+    const still = failed.filter((r) => was.has(r.id)).map((r) => r.id);
+    const parts = [
+      fixed.length ? `fixed: ${fixed.join(", ")}` : "",
+      broken.length ? `newly broken: ${broken.join(", ")}` : "",
+      still.length ? `still failing: ${still.join(", ")}` : "",
+    ].filter(Boolean);
+    if (parts.length) lines.push("", `Since the previous attempt: ${parts.join(" · ")}.`);
+  }
+
   if (failed.length) lines.push("", "FAILED:");
   for (const r of failed) {
+    const cause = likelyCause(r);
     lines.push(`  ✗ ${r.id} — ${r.label}`, `    ${r.detail}`);
-    if (r.tail) lines.push(indent(r.tail));
-    if (r.evidence) lines.push(`    screenshot: ${r.evidence.file}`);
+    if (r.evidence?.http_status != null) lines.push(`    server answered HTTP ${r.evidence.http_status} with ${r.evidence.bytes} bytes`);
+    if (r.evidence?.file) lines.push(`    evidence: ${r.evidence.file}${r.evidence.sha256 ? ` (sha256 ${r.evidence.sha256.slice(0, 12)})` : ""}`);
+    if (r.retries) lines.push(`    tried ${r.retries + 1} time(s) — still failing`);
+    if (r.warning) lines.push(`    ⚠ ${r.warning} — and it still failed`);
+    const decisive = decisiveLines(r.tail);
+    if (decisive.length) {
+      for (const l of decisive) lines.push(`    > ${l}`);
+      if (String(r.tail ?? "").split("\n").length > decisive.length) lines.push(`    (further output: run the check yourself)`);
+    } else if (r.tail) lines.push(indent(r.tail));
+    if (cause) lines.push(`    likely cause (${Math.round(cause.confidence * 100)}%): ${cause.cause}`, `    next step: ${cause.next}`);
   }
   if (passed.length) lines.push("", `PASSING: ${passed.map((r) => r.id).join(", ")}`);
+  if (unchecked.length) lines.push("", `UNVERIFIED (not a pass): ${unchecked.map((r) => `${r.id} — ${r.detail}`).join("; ")}`);
   const weak = passed.filter((r) => r.warning);
   if (weak.length) lines.push("", `WEAK CHECKS (passing, but they prove almost nothing): ${weak.map((r) => r.id).join(", ")} — strengthen them before claiming done.`);
   if (repeats >= 3) lines.push("", `This exact failure has now happened ${repeats} times in a row. Do NOT retry the same fix. Re-read the error, form a different hypothesis, and change approach. If you are genuinely blocked, say so plainly instead of claiming success.`);
-  lines.push("", "Do not stop yet. Fix the root cause, then run the verifier yourself and only finish once it prints DONE_PASS:");
+  lines.push("", "Fix the root cause, then run the verifier yourself and only finish once it prints DONE_PASS:");
   if (verifyCmd) lines.push(`  ${verifyCmd}`);
   return lines.join("\n");
 }

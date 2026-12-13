@@ -1,6 +1,6 @@
 // cli.mjs — `run.mjs done <command>`: the enforced "done contract".
 //
-//   done init [--goal t] [--check cmd]... [--preset node|nextjs|python-uv|rust] [--web url [--start cmd] [--text s]] [--file p] [--lock]
+//   done init [--goal t] [--check cmd]... [--preset node|nextjs|python-uv|rust] [--from-queue <id>] [--web url [--start cmd] [--text s]] [--file p] [--lock]
 //   done verify [--json] [--only id]...     exit 0 DONE_PASS | 1 DONE_FAIL | 3 UNVERIFIABLE | 4 TAMPERED | 2 no contract
 //   done lock | unlock                      freeze the contract so the agent can't weaken it
 //   done install [--dry-run]                add the Stop hook to .claude/settings.json
@@ -79,8 +79,26 @@ function cmdInit(flags, root) {
 
   let presetGoal = "";
   let detected = false;
-  const preset = one(flags, "preset");
-  if (typeof preset === "string") {
+  const fromQueue = one(flags, "from-queue");
+  if (typeof fromQueue === "string") {
+    const queueFile = process.env.STEROIDS_QUEUE_FILE || path.join(process.env.HOME || "/home/twig", ".local/state/steroids-247/queue.json");
+    let item = null;
+    try { item = (JSON.parse(fs.readFileSync(queueFile, "utf8")).items || []).find((i) => i.id === fromQueue); } catch { /* unreadable below */ }
+    if (!item) { console.error(`Queue item ${fromQueue} not found in ${queueFile}. List: node ~/bin/steroids-queue.mjs list`); return 2; }
+    let skipped = 0;
+    for (const c of item.checks || []) {
+      const raw = typeof c === "string" ? c : (c && typeof c === "object" ? (c.cmd || c.run || "") : "");
+      const m = String(raw).match(/^\s*(?:cmd|run):\s*([\s\S]+)$/);
+      const run = m ? m[1].trim() : "";
+      if (!run) { skipped += 1; continue; }
+      add({ id: slug(run), run });
+    }
+    if (skipped) console.error(`Skipped ${skipped} prose check(s) — a contract needs runnable "cmd: <shell>" checks.`);
+    if (!checks.length) { console.error(`Queue item ${fromQueue} has no runnable checks. Rewrite its checks as "cmd: <shell>" first.`); return 2; }
+    presetGoal = item.goal || "";
+    if (item.workdir) console.error(`Note: queue workdir "${item.workdir}" ignored — the contract is written to the current project (${root}). Run this from the project dir the checks belong to.`);
+  } else if (typeof one(flags, "preset") === "string") {
+    const preset = one(flags, "preset");
     const p = expandPreset(preset, root);
     if (p.error) { console.error(p.error); return 2; }
     for (const c of p.checks) add({ ...c, id: c.id || slug(c.run || c.url || c.path || "check") });
@@ -173,10 +191,18 @@ function cmdInstall(flags, root) {
   const command = `node "${RUN_MJS}" done hook`;
   const already = settings.hooks.Stop.some((g) => (g.hooks || []).some((h) => /done hook/.test(h.command || "")));
   if (!already) settings.hooks.Stop.push({ hooks: [{ type: "command", command, timeout: 900 }] });
+  // Reach during work, not only punishment at the end: inject the same
+  // context OpenCode gets (rules, lessons, gate state) at session start
+  // and a fast short form on every prompt. Fail-open wrapper, capped.
+  const ctxCommand = `node "${path.join(path.dirname(RUN_MJS), "done", "claude-context.mjs")}"`;
+  const hasCtx = (ev) => (settings.hooks[ev] || []).some((g) => (g.hooks || []).some((h) => /claude-context/.test(h.command || "")));
+  if (!hasCtx("SessionStart")) (settings.hooks.SessionStart ??= []).push({ hooks: [{ type: "command", command: ctxCommand, timeout: 30 }] });
+  if (!hasCtx("UserPromptSubmit")) (settings.hooks.UserPromptSubmit ??= []).push({ hooks: [{ type: "command", command: ctxCommand, timeout: 30 }] });
   if (flags["dry-run"]) { console.log(JSON.stringify(settings, null, 2)); return 0; }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
   console.log(already ? `Stop hook already installed in ${file}` : `Installed Stop hook in ${file}`);
+  console.log("Also installed SessionStart + UserPromptSubmit context hooks (claude-context.mjs, fail-open).");
   console.log("Claude Code will now refuse to finish while steroids.contract.json fails. (No contract = no effect.)");
   return 0;
 }
@@ -246,7 +272,7 @@ export async function main(argv) {
     default:
       console.log(`steroids done — an agent cannot say "done" until independent checks pass.
 
-  done init [--goal t] [--check cmd]... [--preset node|nextjs|python-uv|rust] [--web url [--start cmd] [--text s]] [--file p] [--lock]
+  done init [--goal t] [--check cmd]... [--preset node|nextjs|python-uv|rust] [--from-queue <id>] [--web url [--start cmd] [--text s]] [--file p] [--lock]
   done verify [--json] [--only id]     exit 0 PASS | 1 FAIL | 3 UNVERIFIABLE | 4 TAMPERED | 2 no contract
   done lock | unlock                   freeze / release the contract
   done install [--dry-run]             add the Stop hook to .claude/settings.json

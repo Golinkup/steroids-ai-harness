@@ -16,3 +16,4 @@ at ~10 lines — it is injected on every `run.mjs context` call.
 - REA: `~/.local/bin/rea` (rea-agents 6.5.0) is used only by `run.mjs craft`; missing REA is a limitation, not a gate.
 - SIM: `~/.local/bin/sim` (this repo's `sim-ledger.mjs`) records CRSI-style predictions before outcomes.
 - CHECKS: `node harness/run.mjs check <path>` exits 2 on secret/credential paths; `node harness/run.mjs probe --a "<cmd>" --b "<cmd>"` decides by numbers.
+- VENDOR: before overriding a package surface, grep its dist for every baked value (e.g. border-beam bakes both `border-radius` AND `clip-path: inset(0 round Npx)`) — override all of them or use the package's own option.

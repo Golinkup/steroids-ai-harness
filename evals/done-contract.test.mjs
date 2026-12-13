@@ -13,7 +13,7 @@ process.env.STEROIDS_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "steroids-home
 process.env.STEROIDS_DISABLE_BROWSER = "1"; // browser behaviour is covered separately, below
 
 const { normalize, loadContract, lock, lockStatus, fingerprint } = await import("../harness/done/contract.mjs");
-const { verifyContract } = await import("../harness/done/verify.mjs");
+const { verifyContract, renderFailure, decisiveLines, likelyCause } = await import("../harness/done/verify.mjs");
 const { decideStop, toHookOutput } = await import("../harness/done/hook.mjs");
 const { parseArgs, detectChecks } = await import("../harness/done/cli.mjs");
 
@@ -241,6 +241,7 @@ test("hook: unverifiable allows the stop but says plainly it is not a pass", asy
   assert.equal(d.action, "allow");
   assert.equal(d.verdict, "DONE_UNVERIFIABLE");
   assert.match(d.message, /NOT a pass/);
+  assert.match(d.message, /NOT_VERIFIED/, "unverifiable must carry the NOT_VERIFIED token, never render as green");
 });
 
 test("tamper: weakening a locked contract blocks even though the weak contract passes", async () => {
@@ -528,4 +529,64 @@ test("explain: prints why the last block happened (ROADMAP D11)", () => {
   assert.ok(!missing.stdout.includes("EXPLAIN"));
   const empty = project({ "l.jsonl": "{}\n" });
   assert.equal(runExplain(path.join(empty, "l.jsonl"), empty).status, 1);
+});
+
+test("renderFailure: decisive line + likely cause + since-last-attempt, no blame headline", () => {
+  const report = { verdict: "DONE_FAIL", results: [
+    { id: "mod", label: "mod", status: "fail", detail: "exited 1", tail: "boot ok\nError: Cannot find module 'x'\n    at f (/tmp/a/x.js:12:3)\nnoise line" },
+    { id: "ok1", label: "ok1", status: "pass", detail: "ok" },
+  ] };
+  const out = renderFailure(report, { goal: "g", attempt: 2, max: 8, prev: { failing: ["mod", "old"], checks: { mod: "fail", old: "fail", ok1: "pass" } } });
+  assert.match(out, /NOT done/);
+  assert.doesNotMatch(out, /you are NOT done/);
+  assert.match(out, /Cannot find module/);
+  assert.match(out, /x\.js:12/);
+  assert.match(out, /likely cause \(\d+%\)/);
+  assert.match(out, /next step:/);
+  assert.match(out, /Since the previous attempt: fixed: old · still failing: mod/);
+  assert.match(renderFailure(report, { goal: "g", attempt: 3, max: 8, repeats: 3 }), /Do NOT retry the same fix/);
+  const cause = likelyCause({ detail: "exited 1", tail: "Error: Cannot find module 'x'\n    at f (/tmp/a/x.js:12:3)" });
+  assert.match(cause.cause, /not installed/);
+  assert.match(String(cause.site), /x\.js:12/);
+  const picked = decisiveLines("a\nTypeError: boom\n    at f (x.js:1:1)\nz");
+  assert.ok(picked.some((l) => l.includes("TypeError: boom")));
+  assert.ok(picked.some((l) => l.includes("x.js:1")));
+});
+
+test("CLI init --from-queue: converts cmd: checks, skips prose, refuses overwrite/missing/prose-only", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "steroids-qhome-"));
+  const qf = path.join(home, ".local/state/steroids-247/queue.json");
+  fs.mkdirSync(path.dirname(qf), { recursive: true });
+  fs.writeFileSync(qf, JSON.stringify({ nextId: 100, items: [
+    { id: "queue-99", goal: "Ship the thing", checks: ["cmd: true", "a prose wish", "cmd: exit 0"] },
+    { id: "queue-98", goal: "g", checks: ["only prose"] },
+  ] }));
+  const prevEnv = process.env.STEROIDS_QUEUE_FILE;
+  process.env.STEROIDS_QUEUE_FILE = qf;
+  try {
+    const d = project();
+    assert.equal(cli(d, "init", "--from-queue", "queue-99").status, 0);
+    const c = loadContract(d);
+    assert.equal(c.contract.goal, "Ship the thing");
+    assert.deepEqual(c.contract.checks.map((x) => x.run), ["true", "exit 0"]);
+    assert.equal(cli(d, "init", "--from-queue", "queue-99").status, 2, "must not clobber an existing contract");
+    assert.equal(cli(project(), "init", "--from-queue", "queue-98").status, 2, "prose-only item is an error, not an empty contract");
+    assert.equal(cli(project(), "init", "--from-queue", "queue-nope").status, 2);
+  } finally {
+    if (prevEnv === undefined) delete process.env.STEROIDS_QUEUE_FILE; else process.env.STEROIDS_QUEUE_FILE = prevEnv;
+  }
+});
+
+test("CLI install: also wires SessionStart/UserPromptSubmit context hooks exactly once", () => {
+  const d = project();
+  fs.mkdirSync(path.join(d, ".claude"));
+  const f = path.join(d, ".claude", "settings.json");
+  fs.writeFileSync(f, "{}");
+  assert.equal(cli(d, "install").status, 0);
+  assert.equal(cli(d, "install").status, 0);
+  const s = JSON.parse(fs.readFileSync(f, "utf8"));
+  assert.equal(s.hooks.SessionStart.length, 1);
+  assert.match(s.hooks.SessionStart[0].hooks[0].command, /claude-context\.mjs/);
+  assert.equal(s.hooks.UserPromptSubmit.length, 1);
+  assert.match(s.hooks.UserPromptSubmit[0].hooks[0].command, /claude-context\.mjs/);
 });
