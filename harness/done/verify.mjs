@@ -358,10 +358,10 @@ export function decisiveLines(text, limit = 3) {
     firstSignal,
     firstSignal >= 0 ? firstSignal + 1 : -1,
     firstFrame,
-  ].filter((i) => typeof i === "number" && i >= 0))];
+  ].filter((i) => typeof i === "number" && i >= 0 && i < lines.length))];
   return picks
     .slice(0, Math.max(1, Number(limit) || 3))
-    .map((i) => lines[i].trim())
+    .map((i) => (lines[i] || "").trim())
     .filter(Boolean);
 }
 

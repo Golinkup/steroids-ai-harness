@@ -557,6 +557,10 @@ test("renderFailure: decisive line + likely cause + since-last-attempt, no blame
   const picked = decisiveLines("a\nTypeError: boom\n    at f (x.js:1:1)\nz");
   assert.ok(picked.some((l) => l.includes("TypeError: boom")));
   assert.ok(picked.some((l) => l.includes("x.js:1")));
+  // Regression: signal as the final line (no trailing newline) must not crash —
+  // `firstSignal + 1` pointed past the end and done-loop died instead of feeding back.
+  const tailSignal = decisiveLines("running tests\nFAIL below: expected 0 got -3");
+  assert.ok(tailSignal.some((l) => l.includes("FAIL below")), tailSignal.join(" | "));
 });
 
 test("CLI init --from-queue: converts cmd: checks, skips prose, refuses overwrite/missing/prose-only", () => {
