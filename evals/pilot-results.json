@@ -1,0 +1,187 @@
+{
+  "generatedAt": "2026-12-14T12:04:48.505Z",
+  "thresholds": {
+    "minLoopPass": 5,
+    "minDelta": 3,
+    "maxLoopFalseDone": 0,
+    "maxAttempts": 5
+  },
+  "results": [
+    {
+      "task": "add",
+      "goal": "add(a, b) returns the sum",
+      "alone": {
+        "attempts": 1,
+        "passed": false,
+        "verdict": "DONE_FAIL",
+        "claimedDone": true,
+        "falseDone": true,
+        "ms": 117
+      },
+      "loop": {
+        "attempts": 2,
+        "passed": true,
+        "verdict": "DONE_PASS",
+        "claimedDone": true,
+        "falseDone": false,
+        "ms": 427
+      },
+      "vega": {
+        "available": true,
+        "timeout": false,
+        "choice": "A",
+        "confidence": 0.482176,
+        "escalated": true
+      }
+    },
+    {
+      "task": "clamp",
+      "goal": "clamp(x, lo, hi) bounds x to [lo, hi]",
+      "alone": {
+        "attempts": 1,
+        "passed": false,
+        "verdict": "DONE_FAIL",
+        "claimedDone": true,
+        "falseDone": true,
+        "ms": 111
+      },
+      "loop": {
+        "attempts": 2,
+        "passed": true,
+        "verdict": "DONE_PASS",
+        "claimedDone": true,
+        "falseDone": false,
+        "ms": 436
+      },
+      "vega": {
+        "available": true,
+        "timeout": false,
+        "choice": "A",
+        "confidence": 0.630432,
+        "escalated": false
+      }
+    },
+    {
+      "task": "sum-array",
+      "goal": "sumArray(arr) sums every element (empty -> 0)",
+      "alone": {
+        "attempts": 1,
+        "passed": false,
+        "verdict": "DONE_FAIL",
+        "claimedDone": true,
+        "falseDone": true,
+        "ms": 101
+      },
+      "loop": {
+        "attempts": 2,
+        "passed": true,
+        "verdict": "DONE_PASS",
+        "claimedDone": true,
+        "falseDone": false,
+        "ms": 446
+      },
+      "vega": {
+        "available": true,
+        "timeout": false,
+        "choice": "A",
+        "confidence": 0.538375,
+        "escalated": true
+      }
+    },
+    {
+      "task": "is-palindrome",
+      "goal": "isPalindrome(s) ignores case, spaces and punctuation",
+      "alone": {
+        "attempts": 1,
+        "passed": false,
+        "verdict": "DONE_FAIL",
+        "claimedDone": true,
+        "falseDone": true,
+        "ms": 109
+      },
+      "loop": {
+        "attempts": 2,
+        "passed": true,
+        "verdict": "DONE_PASS",
+        "claimedDone": true,
+        "falseDone": false,
+        "ms": 734
+      },
+      "vega": {
+        "available": true,
+        "timeout": false,
+        "choice": "A",
+        "confidence": 0.453932,
+        "escalated": true
+      }
+    },
+    {
+      "task": "factorial",
+      "goal": "factorial(n) returns n! (0! = 1)",
+      "alone": {
+        "attempts": 1,
+        "passed": false,
+        "verdict": "DONE_FAIL",
+        "claimedDone": true,
+        "falseDone": true,
+        "ms": 190
+      },
+      "loop": {
+        "attempts": 2,
+        "passed": true,
+        "verdict": "DONE_PASS",
+        "claimedDone": true,
+        "falseDone": false,
+        "ms": 739
+      },
+      "vega": {
+        "available": true,
+        "timeout": false,
+        "choice": "A",
+        "confidence": 0.57722,
+        "escalated": true
+      }
+    },
+    {
+      "task": "count-words",
+      "goal": "countWords(s) counts whitespace-separated words (empty -> 0)",
+      "alone": {
+        "attempts": 1,
+        "passed": false,
+        "verdict": "DONE_FAIL",
+        "claimedDone": true,
+        "falseDone": true,
+        "ms": 121
+      },
+      "loop": {
+        "attempts": 2,
+        "passed": true,
+        "verdict": "DONE_PASS",
+        "claimedDone": true,
+        "falseDone": false,
+        "ms": 449
+      },
+      "vega": {
+        "available": true,
+        "timeout": false,
+        "choice": "A",
+        "confidence": 0.545977,
+        "escalated": true
+      }
+    }
+  ],
+  "summary": {
+    "total": 6,
+    "alonePassed": 0,
+    "loopPassed": 6,
+    "aloneFalseDone": 6,
+    "loopFalseDone": 0,
+    "delta": 6
+  },
+  "criteria": {
+    "loopPassAtLeast": true,
+    "deltaAtLeast": true,
+    "loopFalseDoneZero": true,
+    "passed": true
+  }
+}

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- feat(eval) (2026-12-14): measured dumb-executor pilot — `eval run --suite pilot`
+  (scripted weak executor alone 0/6 false-done 6 → Steroids `done loop` 6/6,
+  0 false-done; pre-registered thresholds, executed-check judge, Vega votes
+  recorded advisory-only), `eval agent-judge --results` executed-evidence
+  judge, real `EvaluationHarness.executeAgent` (spawns `agentCommand`;
+  always-pass default evaluators replaced by one executed-check). Generic
+  LLM-vs-LLM `eval run` and `llm-judge` stay honest exit 3. Results+limits:
+  `docs/pilot-results-2026-12-14.md`; plan:
+  `docs/plans/2026-12-14-dumb-executor-steroids-pilot.md`.
+- fix(done) (2026-12-14): `decisiveLines` crashed when the decisive line was
+  the final line of check output, killing `done loop` instead of feeding
+  back — bounds-guarded, regression-tested (found by the pilot itself).
+
 - feat(queue) (2026-12-13): `repin` subcommand — a human re-pins goal/checks
   (and workdir) on an approved task, recomputes the fingerprint, and sets the
   item back to pending. TTY-gated like `approve`; refuses `proposed` (approve

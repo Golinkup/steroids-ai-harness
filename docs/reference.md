@@ -116,8 +116,10 @@ probe --a "<cmd>" --b "<cmd>" [--name <id>] [--cwd <dir>] [--timeout <ms>]
 ```
 eval abc [--benchmark <profile.json>] [--json]   # exit 0 only if every ABC check passes
 eval code                                        # validate steroids.contract.json deterministically
-eval run                                         # exit 3: agent execution is still a stub — never a fake pass
-eval llm-judge | agent-judge                     # exit 3: unverifiable until a judge is configured
+eval run --suite pilot [--json] [--no-vega]      # measured weak-executor pilot: alone vs done-loop, executed judge; exit 0 iff pre-registered criteria pass (docs/pilot-results-2026-12-14.md)
+eval agent-judge --results <pilot.json>          # executed-evidence judge over pilot results (loop arms must all agree)
+eval run                                         # exit 3: generic LLM-vs-LLM not configured — never a fake pass
+eval llm-judge                                   # exit 3: unverifiable until a calibrated judge is configured
 ```
 
 `eval code` exits 0/1 on parse+normalize results, 3 when no contract

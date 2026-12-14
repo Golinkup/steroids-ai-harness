@@ -16,7 +16,7 @@
     "test": "node --test \"evals/*.test.mjs\"",
     "test:graph": "node --test evals/graph-checkpoint.test.mjs",
     "test:memory": "node --test evals/memory-core.test.mjs",
-    "test:eval": "node --test evals/scoring-regression.test.mjs evals/auto-rate-regression.test.mjs evals/doctor-regression.test.mjs evals/evidence-regression.test.mjs evals/browser-wait.test.mjs",
+    "test:eval": "node --test evals/scoring-regression.test.mjs evals/auto-rate-regression.test.mjs evals/doctor-regression.test.mjs evals/evidence-regression.test.mjs evals/browser-wait.test.mjs evals/eval-cli.test.mjs evals/pilot-run.test.mjs",
     "test:docs": "node --test evals/docs.test.mjs",
     "test:all": "npm run test:syntax && npm run test:done && npm run test:graph && npm run test:memory && npm run test:tools && npm run test:eval && npm run test:cli && npm run test:laya && npm run test:clm && npm run test:queue && npm run test:deps && npm run test:docs",
     "doctor": "node harness/run.mjs doctor --json",

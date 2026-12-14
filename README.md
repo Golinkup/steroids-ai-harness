@@ -90,9 +90,9 @@ only when invoked — which is why the full stack fits a 16 GB machine, and
 why 32 GB is the comfortable recommendation once a coding agent is
 resident too.
 
-## Steroids: a harness around the model — not a smarter or smaller-model substitute
+## Weak executor + Steroids brain: measured pilot (2026-12-14)
 
-Steroids wraps the model with a plan before work, failure feedback during work, and a verified stop-gate after it; executed contract checks, not the model's own claim, decide "done."
+Steroids wraps the model with a plan before work, failure feedback during work, and a verified stop-gate after it; executed contract checks, not the model's own claim, decide "done." Measured on a 6-task pilot with a scripted weak executor (a behavioral model of a weak coding model, not a real LLM): **alone 0/6 with 6 false-done claims → inside the `done loop` 6/6 in 2 attempts each, 0 false-done** — pre-registered criteria passed, judge = executed tests only, Vega votes recorded but never used to judge. Full numbers, method, limits, and a bug the pilot caught in the harness itself: [docs/pilot-results-2026-12-14.md](docs/pilot-results-2026-12-14.md). Reproduce: `node harness/run.mjs eval run --suite pilot`.
 
 ```
 BEFORE   Vega plans        — typed next-step + skill route from the local
@@ -111,7 +111,7 @@ AFTER    Contract verifies — done-contract checks run by the harness (tests,
 - **During** is mostly deterministic — lessons mined from your own ledgers (the 3-strikes rule), `check` denylist, queue gate — with Vega's vote advisory only.
 - **After** is numbers, not opinions: `steroids.contract.json` checks are the ground truth. CLM (`Contrastive-LM/CLM-v0.1-8B` heads + a Qwen3-8B pooling encoder, `clm-trajectory.py`) can rank candidate trajectories against the state as a second opinion; it never overrides a failing contract check.
 
-System score ≠ model capability: Laya/Vega planning/routing/ranking is advisory only and never overrides a failing check, and no eval yet backs a smaller-model uplift claim (roadmap, not a result).
+System score ≠ model capability: Laya/Vega planning/routing/ranking is advisory only and never overrides a failing check. The pilot backs uplift for a *scripted* weak executor inside the loop; a real-LLM uplift claim (and "beats a smart model alone") remains unmeasured until the real-model arm runs — roadmap, not a result.
 
 ## 30-second proof (no API key, no network)
 
@@ -264,7 +264,9 @@ node harness/run.mjs tools search --query "memory"   # → schema → call, on d
 node harness/run.mjs tools catalog                    # every built-in tool
 node harness/run.mjs eval abc                        # deterministic ABC checklist (exit 0 only if all pass)
 node harness/run.mjs eval code                       # validate steroids.contract.json (exit 3 if none exists)
-# eval run / llm-judge / agent-judge exit 3 (unverifiable) until their judges are wired — never a fake pass
+node harness/run.mjs eval run --suite pilot        # measured weak-executor pilot (exit 0 iff pre-registered criteria pass)
+node harness/run.mjs eval agent-judge --results evals/pilot-results.json  # executed-evidence judge over pilot results
+# bare eval run (generic LLM-vs-LLM) and eval llm-judge stay exit 3 unverifiable — never a fake pass
 node harness/run.mjs mcp:capabilities                 # tools + resources + prompts
 node harness/run.mjs server list
 node harness/run.mjs resume --session <id>
