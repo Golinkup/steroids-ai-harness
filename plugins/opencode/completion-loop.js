@@ -304,7 +304,7 @@ export default {
     // nudging (capped by the same round bookkeeping), never drain silently.
     function gateFailKick(sessionID, cur, failures = [], detail = {}) {
       log({ kind: 'not-verified', sessionID, taskId: cur.task?.id || null, score: cur.score });
-      const st = noteRound(sessionID, cur.task?.id, cur.score, { ...(cur.autoRate || {}), ...detail });
+      const st = noteRound(sessionID, cur.task?.id, cur.score, { ...cur.autoRate, ...detail });
       const why = stuckReason(st);
       if (why) {
         recordStuck(sessionID, st, `gate still exits 1 — NOT_VERIFIED: ${why}`);
