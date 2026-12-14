@@ -52,6 +52,12 @@ test('Laya hook mutes below 60% and never dumps memory recall', () => {
   assert.ok(!src.includes('LAYA MEMORY RECALL'), 'memory recall must not be printed into context');
 });
 
+test('Claude SessionStart hook never passes --text (Vega prompt hook = ~16s timeout race)', () => {
+  const src = read('harness/done/claude-context.mjs');
+  assert.ok(!src.includes('"--text"'), 'claude-context must not trigger the Laya prompt hook');
+  assert.match(src, /\[RUN_MJS, "context"\]/);
+});
+
 test('completion-loop drains only behind gatePasses and latches NOT VERIFIED', () => {
   const src = read('harness/plugins/completion-loop.js');
   assert.ok(!src.includes('vmGateLine'), 'VM gate emitter removed from completion-loop');

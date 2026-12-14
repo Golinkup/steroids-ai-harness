@@ -239,6 +239,20 @@ function approveItem(it, by) {
   it.status = "pending";
 }
 
+// Relative-path checks (e.g. `cmd: node --test evals/x.mjs`) with no workdir
+// run in $HOME and can never pass; claiming them burns 30-min leases in an
+// auto-repin treadmill (queue-3 class). Park for a human repin (--workdir)
+// instead of guessing a repo root. Absolute, ~, $ and URL tokens don't count.
+function hasRelativePathCmd(it) {
+  if (it.workdir) return false;
+  return (it.checks || []).some((c) => {
+    const sp = checkSpec(c);
+    if (!sp.runnable || !sp.cmd) return false;
+    return sp.cmd.split(/\s+/).some((tok) =>
+      !tok.includes("://") && /^(?:\.\.?\/|[\w][\w.-]*\/)/.test(tok));
+  });
+}
+
 function tick(wantId = null) {
   // Claiming is a read-modify-write: two `tick` calls from the service and a
   // manual run could both claim the same item. Do it under the lock.
@@ -282,7 +296,7 @@ function tick(wantId = null) {
           approveItem(it, "harness-auto");
           autoApproved.push(it.id);
           drained = true;
-        } else if (it.status === "stalled" && (it.autoRepins || 0) < MAX_AUTO_REPINS) {
+        } else if (it.status === "stalled" && (it.autoRepins || 0) < MAX_AUTO_REPINS && !hasRelativePathCmd(it)) {
           approveItem(it, "harness-auto-repin");
           it.autoRepins = (it.autoRepins || 0) + 1;
           autoRepinned.push(it.id);
@@ -324,9 +338,12 @@ function tick(wantId = null) {
   if (claim.fresh) {
     pin(item);
     log({ event: "claimed", id: item.id, sessionID: item.sessionID, checks: item.checks.length });
-    // A task with nothing executable is human work: park it so the FIFO moves
-    // on instead of blocking every later item behind an unratable one.
-    if (item.checks.filter((c) => checkSpec(c).runnable).length === 0) {
+    // A task with nothing executable — or only relative-path checks and no
+    // workdir to resolve them against — is human work: park it so the FIFO
+    // moves on instead of blocking every later item behind an unratable one.
+    const runnableCount = item.checks.filter((c) => checkSpec(c).runnable).length;
+    const unresolvable = runnableCount > 0 && hasRelativePathCmd(item);
+    if (runnableCount === 0 || unresolvable) {
       withLock(() => {
         const q = readQueue();
         const it = q.items.find((i) => i.id === item.id);
@@ -336,7 +353,7 @@ function tick(wantId = null) {
         it.waitingSince = new Date().toISOString();
         writeQueue(q);
       });
-      log({ event: "waiting-human", id: item.id, reason: "no runnable checks" });
+      log({ event: "waiting-human", id: item.id, reason: unresolvable ? "relative-path checks with no workdir" : "no runnable checks" });
       return { status: "waiting-human", id: item.id, pending: item.checks };
     }
     return { status: "claimed", id: item.id };

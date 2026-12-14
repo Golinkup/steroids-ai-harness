@@ -258,6 +258,25 @@ test('pin installs the global Claude Stop hook once; corrupt global settings sta
   assert.equal(readFileSync(bad, 'utf8'), '{nope', 'corrupt settings untouched');
 });
 
+test('relative-path checks with no workdir park as waiting-human; same checks with a workdir claim', (t) => {
+  const dir = scratch(t);
+  const it = { ...structuredClone(PROPOSED), checks: ['cmd: test -f evals/x.test.mjs'], workdir: null };
+  seed(dir, [it]);
+  const r = spawn(dir, ['tick']);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /"waiting-human"/);
+  assert.equal(item(dir, 'queue-1').status, 'waiting');
+
+  const dir2 = scratch(t);
+  const work = mkdtempSync(path.join(tmpdir(), 'qwork-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  seed(dir2, [{ ...it, workdir: work }]);
+  const r2 = spawn(dir2, ['tick']);
+  assert.equal(r2.status, 0, r2.out);
+  assert.match(r2.out, /"claimed"/);
+  assert.equal(item(dir2, 'queue-1').status, 'active');
+});
+
 test('the real ~/.local/state/steroids-247/queue.json is not touched by any spawn', () => {
   const after = realQueueSnapshot();
   if (realBefore === null) {

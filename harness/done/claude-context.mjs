@@ -13,9 +13,11 @@
 //
 // Fail-open by design: any error, timeout risk or empty context means
 // "print nothing, exit 0" — a context hook must never block a prompt.
-// SessionStart gets the full `run.mjs context` (measured ~7s, 10.3k
-// chars). UserPromptSubmit gets a fast local short form (domain rules
-// only, no subprocess) so prompts are never delayed by a cold router.
+// SessionStart gets the full `run.mjs context` WITHOUT --text: the prompt
+// hook's two Vega calls cost ~16s (measured 15.9s with --text vs 0.43s
+// without) and their advisory is muted below 60% anyway, so they bought a
+// timeout race for nothing. UserPromptSubmit gets a fast local short form
+// (domain rules only, no subprocess) so prompts are never delayed.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -29,13 +31,13 @@ const CAP = 9000;
 function shortContext() {
   try {
     const rules = fs.readFileSync(path.join(HERE, "..", "core", "rules-domain.md"), "utf8").trim();
-    return `Steroids harness context for this project (factual background, injected at session start in full):\n${rules}\nBefore claiming done, run the project's real checks; green means executed checks passed, not that code was written.`;
+    return `Steroids harness context for this project (short form — factual background):\n${rules}\nBefore claiming done, run the project's real checks; green means executed checks passed, not that code was written.`;
   } catch { return ""; }
 }
 
-function fullContext(promptText) {
+function fullContext() {
   try {
-    const r = spawnSync(process.execPath, [RUN_MJS, "context", "--text", promptText || "Claude Code session start"], {
+    const r = spawnSync(process.execPath, [RUN_MJS, "context"], {
       encoding: "utf8", timeout: 25000, maxBuffer: 1024 * 1024,
     });
     if (r.status === 0 && r.stdout && r.stdout.trim()) return r.stdout.trim();
@@ -56,7 +58,7 @@ async function main() {
   const event = input.hook_event_name || input.hookEventName || process.argv[2] || "SessionStart";
   const text = event === "UserPromptSubmit"
     ? shortContext()
-    : fullContext(String(input.prompt || "").slice(0, 300));
+    : fullContext();
   if (!text) return 0;
   const capped = text.length > CAP ? `${text.slice(0, CAP)}\n…(truncated by steroids claude-context)` : text;
   process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: capped } })}\n`);
