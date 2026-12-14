@@ -122,14 +122,35 @@ export async function askLaya(phase, contextObj, options = {}) {
 // Arbitrary typed choice against the same real Laya server. Unlike askLaya(),
 // the caller supplies the option set — used by the browser decision head,
 // where the options are the page's clickable elements.
+async function healthyOnce(ms = 800) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${PORT}/health`, { signal: AbortSignal.timeout(ms) });
+    return r.ok;
+  } catch { return false; }
+}
+
 export async function askChoice({
   stateText = '',
   instructions = 'Choose the best option.',
   criteria = {},
   question = 'next',
   timeoutMs = 60000,
+  fastFail = false,
 } = {}) {
-  await ensureServer();
+  if (fastFail) {
+    // Loop-critical callers (orchestrator) must not wait up to 60s for server
+    // start: spawn it detached for next time, fail this call closed now.
+    if (!(await healthyOnce())) {
+      try {
+        const child = spawn(NODE, [SERVER], { detached: true, stdio: 'ignore' });
+        child.unref();
+      } catch {}
+      logCheckin('laya-choice-fallback', { question, error: 'laya unavailable (fast-fail)' });
+      return { choice: null, probabilities: {}, confidence: 0, error: 'laya unavailable (fast-fail)', elapsedMs: 0 };
+    }
+  } else {
+    await ensureServer();
+  }
   const started = Date.now();
   try {
     const res = await fetch(URL, {
@@ -153,6 +174,13 @@ export async function askChoice({
       choice: ans.choice,
       probabilities: ans.probabilities || {},
       confidence,
+      // Vega decision fields (route/abstain/prediction set): the caller gates
+      // on these, never on confidence alone. Absent on classic encoders.
+      route: ans.route ?? null,
+      abstain: ans.abstain ?? null,
+      unbound: ans.unbound ?? null,
+      predictionSet: ans.prediction_set ?? null,
+      routeReason: ans.route_reason ?? null,
       model: data.model,
       routing: data.routing,
       elapsedMs: Date.now() - started,

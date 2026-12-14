@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { createQueueOnce } from '../../harness/queue-once.mjs';
 import { activeState, writeTask, readTask, taskFileFor, taskFingerprint, taskPolicy } from '../../evals/harness-score.mjs';
 import { rateTask, checkSpec } from '../../harness/auto-rate.mjs';
+import { buildEvidencePacket, decideNextAction, orchestratorLine } from '../../harness/core/orchestrator-core.mjs';
 
 const COOLDOWN_MS = 8000;
 const MAX_REPROMPTS = 6;
@@ -25,6 +26,9 @@ const IDLE_MS = Number(process.env.HARNESS_IDLE_MS || 25000);
 const SETTLE_MS = Number(process.env.HARNESS_SETTLE_MS || 5000);
 const MAX_ROUNDS = Number(process.env.HARNESS_MAX_ROUNDS || 8);
 const PLATEAU = Number(process.env.HARNESS_PLATEAU || 3);
+// Hard wall-clock budget per task (SIM A304): varying failure output can
+// reset the plateau counter, so rounds alone cannot bound cost. 0 disables.
+const TASK_BUDGET_MS = Number(process.env.HARNESS_TASK_BUDGET_MS || 2 * 60 * 60 * 1000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const LOG = `${process.env.HOME || '/home/TWIG'}/.opencode-observability.jsonl`;
 
@@ -85,7 +89,7 @@ export function vanishedReason(sessionID, last, onDisk) {
 
 log({ kind: 'plugin-loaded', id: 'completion-loop', version: 'queue-once-1' });
 
-export function gateText(s, failures = [], waitingOnHuman = []) {
+export function gateText(s, failures = [], waitingOnHuman = [], opts = {}) {
   const d = s.latest?.decision || 'fix failing checks and rerun';
   const wantsShot = /screenshot/i.test(d);
   const checked = Array.isArray(s.task?.checks) && s.task.checks.length > 0;
@@ -117,6 +121,7 @@ export function gateText(s, failures = [], waitingOnHuman = []) {
       ? `Smallest next step: run \`${firstCmd}\` and read its output before changing anything; fix the root cause it reports, then let the harness re-rate.`
       : 'Smallest next step: run the failing checks yourself, fix the root cause they report, then rerun the checks before finishing.',
     `Laya's next action: ${d}.`,
+    opts.orchestrator ? orchestratorLine(opts.orchestrator, s.threshold) : null,
     next,
     'Screenshots are required whenever Laya asks for them or the task needs visual verification; do not claim visual work is done without one.',
     'Only when the ledger shows >= 90 for this task may you report it complete.',
@@ -148,7 +153,13 @@ const MIN_RERATE_MS = Number(process.env.HARNESS_MIN_RERATE_MS || 5 * 60 * 1000)
 // loop only gives up when the SAME set fails with the SAME output for PLATEAU
 // rounds (or the round cap is hit).
 export function noteRound(sessionID, taskId, score, detail = {}) {
-  const st = rounds.get(sessionID) || { taskId, count: 0, scores: [], same: 0, lastKey: null };
+  let st = rounds.get(sessionID);
+  // A new task on this session never inherits the old task's rounds, plateau
+  // count, or budget clock, even if remember() has not run yet.
+  if (!st || (taskId && st.taskId && st.taskId !== taskId)) {
+    st = { taskId: taskId || st?.taskId, count: 0, scores: [], same: 0, lastKey: null, failedTrend: [] };
+  }
+  st.startedAt ??= Number.isFinite(detail.startedAt) ? detail.startedAt : Date.now();
   st.taskId = taskId || st.taskId;
   st.count += 1;
   st.scores.push(score);
@@ -160,13 +171,18 @@ export function noteRound(sessionID, taskId, score, detail = {}) {
   st.same = shrank ? 1 : (key && key === st.lastKey ? (st.same || 1) + 1 : 1);
   st.lastKey = key;
   st.failed = failed;
+  if (failed !== null) (st.failedTrend ??= []).push(failed);
   st.passed = Number.isFinite(detail.passed) ? detail.passed : st.passed;
   st.total = Number.isFinite(detail.total) ? detail.total : st.total;
   rounds.set(sessionID, st);
   return st;
 }
 
-export function stuckReason(st) {
+export function stuckReason(st, now = Date.now(), budgetMs = TASK_BUDGET_MS) {
+  if (!st) return null;
+  if (budgetMs > 0 && Number.isFinite(st.startedAt) && now - st.startedAt > budgetMs) {
+    return `task budget ${Math.round(budgetMs / 1000)}s exhausted after ${st.count} rounds (last ${st.passed ?? 0}/${st.total ?? 0} checks passing)`;
+  }
   if (st.same >= PLATEAU) {
     return `the same ${st.failed ?? 0} check(s) failed with the same output for ${st.same} rounds`;
   }
@@ -300,6 +316,48 @@ export default {
     });
     const kick = (sessionID, cur, failures = [], waitingOnHuman = []) =>
       queue.kick(sessionID, cur, `CONTINUATION (Laya gate ${cur.score}/${cur.threshold}): ${gateText(cur, failures, waitingOnHuman)}`);
+    // Bulletproof orchestrator (SIM A304): build the structured packet from
+    // harness-executed results only, let Vega pick the next action from the
+    // fixed menu under route/abstain gating, deterministic fallback otherwise.
+    // This steers the NEXT round; it can never pass the gate or write done.
+    async function orchestratedKick(sessionID, cur, failures = [], waitingOnHuman = [], st = null) {
+      const auto = cur.autoRate || {};
+      const packet = buildEvidencePacket({
+        taskId: cur.task?.id,
+        score: cur.score,
+        threshold: cur.threshold,
+        passed: auto.passed ?? st?.passed,
+        total: auto.total ?? st?.total,
+        failures: Array.isArray(auto.results) && auto.results.length
+          ? auto.results.filter((r) => r.pass === false)
+          : failures,
+        waitingOnHuman,
+        rejected: auto.rejected,
+        round: st?.count ?? null,
+        maxRounds: MAX_ROUNDS,
+        same: st?.same ?? 1,
+        failedTrend: st?.failedTrend || [],
+        budgetExceeded: Boolean(TASK_BUDGET_MS > 0 && Number.isFinite(st?.startedAt) && Date.now() - st.startedAt > TASK_BUDGET_MS),
+      });
+      const decision = await decideNextAction(packet);
+      log({
+        kind: 'loop-orchestrator', sessionID, taskId: cur.task?.id || null,
+        action: decision.action, source: decision.source, choice: decision.choice,
+        confidence: decision.confidence, route: decision.route, why: decision.why || null,
+        score: cur.score, failing: packet.failingCount, round: packet.round,
+      });
+      const text = `CONTINUATION (Laya gate ${cur.score}/${cur.threshold}): ${gateText(cur, failures, waitingOnHuman, { orchestrator: decision })}`;
+      if (decision.action === 'escalate-human') {
+        recordStuck(sessionID, st || { taskId: cur.task?.id, scores: [cur.score], count: packet.round || 0 },
+          `orchestrator escalate-human (${decision.source}): ${decision.why || 'evidence needs a human'}`);
+        queue.drain(sessionID);
+        queue.kick(sessionID, cur, `${text} STOP: escalated to a human — do not keep burning rounds; a human must act or mark done by hand.`);
+        if (st) rounds.delete(sessionID);
+        return decision;
+      }
+      queue.kick(sessionID, cur, text);
+      return decision;
+    }
     // Ledger says pass but the real gate exits 1: latch NOT VERIFIED, keep
     // nudging (capped by the same round bookkeeping), never drain silently.
     function gateFailKick(sessionID, cur, failures = [], detail = {}) {
@@ -462,7 +520,7 @@ export default {
                 kick(sessionID, cur, [`NOT VERIFIED: ${why} — do not report done.`]);
                 continue;
               }
-              kick(sessionID, cur, cur.autoRate?.failures || [], cur.autoRate?.waitingOnHuman || []);
+              await orchestratedKick(sessionID, cur, cur.autoRate?.failures || [], cur.autoRate?.waitingOnHuman || [], st);
               // Never spin if wait() resolves without a real completion.
               await new Promise((r) => setTimeout(r, 500));
             } catch {
@@ -518,7 +576,7 @@ export default {
         const st = noteRound(sessionID, rated.task?.id, rated.score, rated.autoRate || {});
         const why = stuckReason(st);
         if (why) { recordStuck(sessionID, st, why); queue.drain(sessionID); kick(sessionID, rated, [`NOT VERIFIED: ${why} — do not report done.`]); continue; }
-        kick(sessionID, rated, rated.autoRate?.failures || [], rated.autoRate?.waitingOnHuman || []);
+        await orchestratedKick(sessionID, rated, rated.autoRate?.failures || [], rated.autoRate?.waitingOnHuman || [], st);
       }
     }
     timer.unref?.();
