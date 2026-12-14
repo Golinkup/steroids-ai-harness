@@ -360,6 +360,9 @@ export default {
           event.system.push({ type: 'text', text: `NOT VERIFIED: gate still exits 1 for ${s.task.id} — do not report done. Run: node ~/.steroids/harness/run.mjs gate --session ${event.sessionID} --require-task ${s.task.id}` });
         }
       }
+      if (!s.active && event.sessionID) {
+        event.system.push({ type: 'text', text: `UNPINNED: no harness task for this session — the gate cannot judge this work. Claim one: steroids-queue add "<goal>" --checks "cmd: ..." --session ${event.sessionID}, then tick --id <id>.` });
+      }
       if (!s.active || !s.below) return;
       const sessionID = event.sessionID;
       if (!sessionID) return;
