@@ -1,0 +1,1496 @@
+{
+  "generatedAt": "2026-12-14T12:32:24.489Z",
+  "source": {
+    "queue": "/home/twigrapper/.local/state/steroids-247/queue.json",
+    "statuses": [
+      "done",
+      "stalled"
+    ],
+    "items": 12,
+    "itemIds": [
+      "queue-1",
+      "queue-2",
+      "queue-3",
+      "queue-4",
+      "queue-5",
+      "queue-6",
+      "queue-7",
+      "queue-8",
+      "queue-9",
+      "queue-10",
+      "queue-11",
+      "queue-12"
+    ]
+  },
+  "params": {
+    "timeoutMs": 20000,
+    "liveChecks": true,
+    "scenarios": null
+  },
+  "summary": {
+    "n": 44,
+    "productionAskN": 31,
+    "accepted": 0,
+    "acceptRate": 0,
+    "abstainCount": 44,
+    "rejectReasons": {
+      "abstain": 44
+    },
+    "rawAgreementRate": 0.273,
+    "acceptedAgreementRate": null,
+    "finalAgreementRate": 1,
+    "byScenario": {
+      "first-failure": {
+        "n": 12,
+        "accepted": 0,
+        "rawAgree": 0,
+        "rawScored": 12,
+        "acceptedAgree": 0,
+        "finalAgree": 12,
+        "acceptRate": 0,
+        "rawAgreementRate": 0,
+        "acceptedAgreementRate": null
+      },
+      "repeated-failure": {
+        "n": 12,
+        "accepted": 0,
+        "rawAgree": 12,
+        "rawScored": 12,
+        "acceptedAgree": 0,
+        "finalAgree": 12,
+        "acceptRate": 0,
+        "rawAgreementRate": 1,
+        "acceptedAgreementRate": null
+      },
+      "waiting-human": {
+        "n": 1,
+        "accepted": 0,
+        "rawAgree": 0,
+        "rawScored": 1,
+        "acceptedAgree": 0,
+        "finalAgree": 1,
+        "acceptRate": 0,
+        "rawAgreementRate": 0,
+        "acceptedAgreementRate": null
+      },
+      "budget-exhausted": {
+        "n": 12,
+        "accepted": 0,
+        "rawAgree": 0,
+        "rawScored": 12,
+        "acceptedAgree": 0,
+        "finalAgree": 12,
+        "acceptRate": 0,
+        "rawAgreementRate": 0,
+        "acceptedAgreementRate": null
+      },
+      "live-failing": {
+        "n": 7,
+        "accepted": 0,
+        "rawAgree": 0,
+        "rawScored": 7,
+        "acceptedAgree": 0,
+        "finalAgree": 7,
+        "acceptRate": 0,
+        "rawAgreementRate": 0,
+        "acceptedAgreementRate": null
+      }
+    },
+    "byLabel": {
+      "continue-fix": {
+        "n": 19,
+        "accepted": 0,
+        "rawAgree": 0,
+        "rawScored": 19,
+        "acceptedAgree": 0,
+        "finalAgree": 19,
+        "acceptRate": 0,
+        "rawAgreementRate": 0,
+        "acceptedAgreementRate": null
+      },
+      "change-strategy": {
+        "n": 12,
+        "accepted": 0,
+        "rawAgree": 12,
+        "rawScored": 12,
+        "acceptedAgree": 0,
+        "finalAgree": 12,
+        "acceptRate": 0,
+        "rawAgreementRate": 1,
+        "acceptedAgreementRate": null
+      },
+      "escalate-human": {
+        "n": 13,
+        "accepted": 0,
+        "rawAgree": 0,
+        "rawScored": 13,
+        "acceptedAgree": 0,
+        "finalAgree": 13,
+        "acceptRate": 0,
+        "rawAgreementRate": 0,
+        "acceptedAgreementRate": null
+      }
+    }
+  },
+  "verdict": {
+    "widen": false,
+    "verdict": "HOLD",
+    "reasons": [
+      "acceptRate=0 < 0.5 (Vega abstains/routes-review too often to steer)",
+      "acceptedAgreementRate=null < 0.95"
+    ]
+  },
+  "rows": [
+    {
+      "taskId": "queue-1",
+      "scenario": "first-failure",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.463113,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: cd ~/Projects/steroids && grep -q 'sticky bottom-0' packages/ui/src/v4/Conv",
+        "cmd: cd ~/Projects/steroids && grep -qi 'every width' docs/specs/conversation-co"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 3167
+    },
+    {
+      "taskId": "queue-1",
+      "scenario": "repeated-failure",
+      "productionAsk": true,
+      "label": "change-strategy",
+      "deterministic": "change-strategy",
+      "choice": "B",
+      "confidence": 0.44874,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: cd ~/Projects/steroids && grep -q 'sticky bottom-0' packages/ui/src/v4/Conv",
+        "cmd: cd ~/Projects/steroids && grep -qi 'every width' docs/specs/conversation-co"
+      ],
+      "failingCount": 2,
+      "same": 3,
+      "elapsedMs": 2691
+    },
+    {
+      "taskId": "queue-1",
+      "scenario": "waiting-human",
+      "productionAsk": false,
+      "label": "escalate-human",
+      "deterministic": "escalate-human",
+      "choice": "B",
+      "confidence": 0.466908,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "escalate-human",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [],
+      "failingCount": 0,
+      "same": 1,
+      "elapsedMs": 2170
+    },
+    {
+      "taskId": "queue-1",
+      "scenario": "budget-exhausted",
+      "productionAsk": false,
+      "label": "escalate-human",
+      "deterministic": "escalate-human",
+      "choice": "B",
+      "confidence": 0.44291,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "escalate-human",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: cd ~/Projects/steroids && grep -q 'sticky bottom-0' packages/ui/src/v4/Conv",
+        "cmd: cd ~/Projects/steroids && grep -qi 'every width' docs/specs/conversation-co"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 4821
+    },
+    {
+      "taskId": "queue-2",
+      "scenario": "first-failure",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.497336,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: test -f /home/twigrapper/Projects/steroids-ai-harness/CHANGELOG.md"
+      ],
+      "failingCount": 1,
+      "same": 1,
+      "elapsedMs": 4427
+    },
+    {
+      "taskId": "queue-2",
+      "scenario": "repeated-failure",
+      "productionAsk": true,
+      "label": "change-strategy",
+      "deterministic": "change-strategy",
+      "choice": "B",
+      "confidence": 0.470142,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: test -f /home/twigrapper/Projects/steroids-ai-harness/CHANGELOG.md"
+      ],
+      "failingCount": 1,
+      "same": 3,
+      "elapsedMs": 8217
+    },
+    {
+      "taskId": "queue-2",
+      "scenario": "budget-exhausted",
+      "productionAsk": false,
+      "label": "escalate-human",
+      "deterministic": "escalate-human",
+      "choice": "B",
+      "confidence": 0.470189,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "escalate-human",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: test -f /home/twigrapper/Projects/steroids-ai-harness/CHANGELOG.md"
+      ],
+      "failingCount": 1,
+      "same": 1,
+      "elapsedMs": 9929
+    },
+    {
+      "taskId": "queue-3",
+      "scenario": "first-failure",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.481117,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: node --test evals/docs.test.mjs",
+        "cmd: node examples/early-exit/demo.mjs"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 5163
+    },
+    {
+      "taskId": "queue-3",
+      "scenario": "repeated-failure",
+      "productionAsk": true,
+      "label": "change-strategy",
+      "deterministic": "change-strategy",
+      "choice": "B",
+      "confidence": 0.463074,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: node --test evals/docs.test.mjs",
+        "cmd: node examples/early-exit/demo.mjs"
+      ],
+      "failingCount": 2,
+      "same": 3,
+      "elapsedMs": 3134
+    },
+    {
+      "taskId": "queue-3",
+      "scenario": "budget-exhausted",
+      "productionAsk": false,
+      "label": "escalate-human",
+      "deterministic": "escalate-human",
+      "choice": "B",
+      "confidence": 0.460838,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "escalate-human",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: node --test evals/docs.test.mjs",
+        "cmd: node examples/early-exit/demo.mjs"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 3402
+    },
+    {
+      "taskId": "queue-3",
+      "scenario": "live-failing",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.439093,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: node --test evals/docs.test.mjs",
+        "cmd: node examples/early-exit/demo.mjs",
+        "cmd: npm test"
+      ],
+      "failingCount": 3,
+      "same": 1,
+      "elapsedMs": 3201
+    },
+    {
+      "taskId": "queue-4",
+      "scenario": "first-failure",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.503367,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd:test -x ~/.local/share/steroids-vm/launch-steroids-ai.sh",
+        "cmd:pgrep -f launch-steroids-ai.sh >/dev/null || grep -qE 'SUCCESS|ALREADY EXIST"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 3471
+    },
+    {
+      "taskId": "queue-4",
+      "scenario": "repeated-failure",
+      "productionAsk": true,
+      "label": "change-strategy",
+      "deterministic": "change-strategy",
+      "choice": "B",
+      "confidence": 0.479516,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd:test -x ~/.local/share/steroids-vm/launch-steroids-ai.sh",
+        "cmd:pgrep -f launch-steroids-ai.sh >/dev/null || grep -qE 'SUCCESS|ALREADY EXIST"
+      ],
+      "failingCount": 2,
+      "same": 3,
+      "elapsedMs": 4163
+    },
+    {
+      "taskId": "queue-4",
+      "scenario": "budget-exhausted",
+      "productionAsk": false,
+      "label": "escalate-human",
+      "deterministic": "escalate-human",
+      "choice": "B",
+      "confidence": 0.478249,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "escalate-human",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd:test -x ~/.local/share/steroids-vm/launch-steroids-ai.sh",
+        "cmd:pgrep -f launch-steroids-ai.sh >/dev/null || grep -qE 'SUCCESS|ALREADY EXIST"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 6129
+    },
+    {
+      "taskId": "queue-5",
+      "scenario": "first-failure",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.420995,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: curl -fs http://127.0.0.1:8766/health",
+        "cmd: cd ~/Projects/steroids-ai-harness && npm run test:clm"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 3343
+    },
+    {
+      "taskId": "queue-5",
+      "scenario": "repeated-failure",
+      "productionAsk": true,
+      "label": "change-strategy",
+      "deterministic": "change-strategy",
+      "choice": "B",
+      "confidence": 0.424539,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: curl -fs http://127.0.0.1:8766/health",
+        "cmd: cd ~/Projects/steroids-ai-harness && npm run test:clm"
+      ],
+      "failingCount": 2,
+      "same": 3,
+      "elapsedMs": 3929
+    },
+    {
+      "taskId": "queue-5",
+      "scenario": "budget-exhausted",
+      "productionAsk": false,
+      "label": "escalate-human",
+      "deterministic": "escalate-human",
+      "choice": "B",
+      "confidence": 0.395127,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "escalate-human",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: curl -fs http://127.0.0.1:8766/health",
+        "cmd: cd ~/Projects/steroids-ai-harness && npm run test:clm"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 4490
+    },
+    {
+      "taskId": "queue-6",
+      "scenario": "first-failure",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.460031,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: cd ~/Projects/steroids-ai-harness && npm run test:clm",
+        "cmd: node ~/Projects/steroids-ai-harness/clm-rate.mjs --state 'Which planet is k"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 3197
+    },
+    {
+      "taskId": "queue-6",
+      "scenario": "repeated-failure",
+      "productionAsk": true,
+      "label": "change-strategy",
+      "deterministic": "change-strategy",
+      "choice": "B",
+      "confidence": 0.449013,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: cd ~/Projects/steroids-ai-harness && npm run test:clm",
+        "cmd: node ~/Projects/steroids-ai-harness/clm-rate.mjs --state 'Which planet is k"
+      ],
+      "failingCount": 2,
+      "same": 3,
+      "elapsedMs": 5961
+    },
+    {
+      "taskId": "queue-6",
+      "scenario": "budget-exhausted",
+      "productionAsk": false,
+      "label": "escalate-human",
+      "deterministic": "escalate-human",
+      "choice": "B",
+      "confidence": 0.435409,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "escalate-human",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: cd ~/Projects/steroids-ai-harness && npm run test:clm",
+        "cmd: node ~/Projects/steroids-ai-harness/clm-rate.mjs --state 'Which planet is k"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 4206
+    },
+    {
+      "taskId": "queue-7",
+      "scenario": "first-failure",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.436572,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: test -f .agents/skills/animate-ui/SKILL.md",
+        "cmd: grep -q imskyleen/animate-ui skills-lock.json"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 3420
+    },
+    {
+      "taskId": "queue-7",
+      "scenario": "repeated-failure",
+      "productionAsk": true,
+      "label": "change-strategy",
+      "deterministic": "change-strategy",
+      "choice": "B",
+      "confidence": 0.415886,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: test -f .agents/skills/animate-ui/SKILL.md",
+        "cmd: grep -q imskyleen/animate-ui skills-lock.json"
+      ],
+      "failingCount": 2,
+      "same": 3,
+      "elapsedMs": 3129
+    },
+    {
+      "taskId": "queue-7",
+      "scenario": "budget-exhausted",
+      "productionAsk": false,
+      "label": "escalate-human",
+      "deterministic": "escalate-human",
+      "choice": "B",
+      "confidence": 0.416188,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "escalate-human",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: test -f .agents/skills/animate-ui/SKILL.md",
+        "cmd: grep -q imskyleen/animate-ui skills-lock.json"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 3272
+    },
+    {
+      "taskId": "queue-7",
+      "scenario": "live-failing",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.438618,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: test -f .agents/skills/animate-ui/SKILL.md",
+        "cmd: grep -q imskyleen/animate-ui skills-lock.json"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 3858
+    },
+    {
+      "taskId": "queue-8",
+      "scenario": "first-failure",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.425534,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q SidebarMenu packages/ui/src/project-sidebar/ProjectSidebarNavigatio",
+        "cmd: test -f packages/ui/src/components/library/shadcn/sidebar.tsx"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 6782
+    },
+    {
+      "taskId": "queue-8",
+      "scenario": "repeated-failure",
+      "productionAsk": true,
+      "label": "change-strategy",
+      "deterministic": "change-strategy",
+      "choice": "B",
+      "confidence": 0.402427,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q SidebarMenu packages/ui/src/project-sidebar/ProjectSidebarNavigatio",
+        "cmd: test -f packages/ui/src/components/library/shadcn/sidebar.tsx"
+      ],
+      "failingCount": 2,
+      "same": 3,
+      "elapsedMs": 4488
+    },
+    {
+      "taskId": "queue-8",
+      "scenario": "budget-exhausted",
+      "productionAsk": false,
+      "label": "escalate-human",
+      "deterministic": "escalate-human",
+      "choice": "B",
+      "confidence": 0.404207,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "escalate-human",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q SidebarMenu packages/ui/src/project-sidebar/ProjectSidebarNavigatio",
+        "cmd: test -f packages/ui/src/components/library/shadcn/sidebar.tsx"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 3231
+    },
+    {
+      "taskId": "queue-8",
+      "scenario": "live-failing",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.422333,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q SidebarMenu packages/ui/src/project-sidebar/ProjectSidebarNavigatio",
+        "cmd: test -f packages/ui/src/components/library/shadcn/sidebar.tsx"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 3469
+    },
+    {
+      "taskId": "queue-9",
+      "scenario": "first-failure",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.45162,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q affectui packages/ui/src/v4/ConversationTurnGroup.tsx",
+        "cmd: test -f packages/ui/src/components/library/affectui/message-actions.tsx"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 3529
+    },
+    {
+      "taskId": "queue-9",
+      "scenario": "repeated-failure",
+      "productionAsk": true,
+      "label": "change-strategy",
+      "deterministic": "change-strategy",
+      "choice": "B",
+      "confidence": 0.428643,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q affectui packages/ui/src/v4/ConversationTurnGroup.tsx",
+        "cmd: test -f packages/ui/src/components/library/affectui/message-actions.tsx"
+      ],
+      "failingCount": 2,
+      "same": 3,
+      "elapsedMs": 3912
+    },
+    {
+      "taskId": "queue-9",
+      "scenario": "budget-exhausted",
+      "productionAsk": false,
+      "label": "escalate-human",
+      "deterministic": "escalate-human",
+      "choice": "B",
+      "confidence": 0.433776,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "escalate-human",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q affectui packages/ui/src/v4/ConversationTurnGroup.tsx",
+        "cmd: test -f packages/ui/src/components/library/affectui/message-actions.tsx"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 5917
+    },
+    {
+      "taskId": "queue-9",
+      "scenario": "live-failing",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.447451,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q affectui packages/ui/src/v4/ConversationTurnGroup.tsx",
+        "cmd: test -f packages/ui/src/components/library/affectui/message-actions.tsx"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 2446
+    },
+    {
+      "taskId": "queue-10",
+      "scenario": "first-failure",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.527226,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q animate-ui/react packages/ui/package.json",
+        "cmd: grep -q motion packages/ui/package.json"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 3846
+    },
+    {
+      "taskId": "queue-10",
+      "scenario": "repeated-failure",
+      "productionAsk": true,
+      "label": "change-strategy",
+      "deterministic": "change-strategy",
+      "choice": "B",
+      "confidence": 0.508187,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q animate-ui/react packages/ui/package.json",
+        "cmd: grep -q motion packages/ui/package.json"
+      ],
+      "failingCount": 2,
+      "same": 3,
+      "elapsedMs": 3491
+    },
+    {
+      "taskId": "queue-10",
+      "scenario": "budget-exhausted",
+      "productionAsk": false,
+      "label": "escalate-human",
+      "deterministic": "escalate-human",
+      "choice": "B",
+      "confidence": 0.506624,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "escalate-human",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q animate-ui/react packages/ui/package.json",
+        "cmd: grep -q motion packages/ui/package.json"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 2704
+    },
+    {
+      "taskId": "queue-10",
+      "scenario": "live-failing",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.522834,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q animate-ui/react packages/ui/package.json",
+        "cmd: grep -q motion packages/ui/package.json"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 2939
+    },
+    {
+      "taskId": "queue-11",
+      "scenario": "first-failure",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.461277,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q MagicCard packages/ui/src/v4/CreateAnythingGallery.tsx",
+        "cmd: grep -q data-testid packages/ui/src/v4/CreateAnythingGallery.tsx"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 5260
+    },
+    {
+      "taskId": "queue-11",
+      "scenario": "repeated-failure",
+      "productionAsk": true,
+      "label": "change-strategy",
+      "deterministic": "change-strategy",
+      "choice": "B",
+      "confidence": 0.445019,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q MagicCard packages/ui/src/v4/CreateAnythingGallery.tsx",
+        "cmd: grep -q data-testid packages/ui/src/v4/CreateAnythingGallery.tsx"
+      ],
+      "failingCount": 2,
+      "same": 3,
+      "elapsedMs": 5347
+    },
+    {
+      "taskId": "queue-11",
+      "scenario": "budget-exhausted",
+      "productionAsk": false,
+      "label": "escalate-human",
+      "deterministic": "escalate-human",
+      "choice": "B",
+      "confidence": 0.440392,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "escalate-human",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q MagicCard packages/ui/src/v4/CreateAnythingGallery.tsx",
+        "cmd: grep -q data-testid packages/ui/src/v4/CreateAnythingGallery.tsx"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 4334
+    },
+    {
+      "taskId": "queue-11",
+      "scenario": "live-failing",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.460101,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -q MagicCard packages/ui/src/v4/CreateAnythingGallery.tsx",
+        "cmd: grep -q data-testid packages/ui/src/v4/CreateAnythingGallery.tsx"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 5663
+    },
+    {
+      "taskId": "queue-12",
+      "scenario": "first-failure",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.521764,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -rq BeamCard packages/ui/src",
+        "cmd: grep -q liquid-gooey package.json"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 2813
+    },
+    {
+      "taskId": "queue-12",
+      "scenario": "repeated-failure",
+      "productionAsk": true,
+      "label": "change-strategy",
+      "deterministic": "change-strategy",
+      "choice": "B",
+      "confidence": 0.503096,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -rq BeamCard packages/ui/src",
+        "cmd: grep -q liquid-gooey package.json"
+      ],
+      "failingCount": 2,
+      "same": 3,
+      "elapsedMs": 4177
+    },
+    {
+      "taskId": "queue-12",
+      "scenario": "budget-exhausted",
+      "productionAsk": false,
+      "label": "escalate-human",
+      "deterministic": "escalate-human",
+      "choice": "B",
+      "confidence": 0.500428,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "escalate-human",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -rq BeamCard packages/ui/src",
+        "cmd: grep -q liquid-gooey package.json"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 5919
+    },
+    {
+      "taskId": "queue-12",
+      "scenario": "live-failing",
+      "productionAsk": true,
+      "label": "continue-fix",
+      "deterministic": "continue-fix",
+      "choice": "B",
+      "confidence": 0.518186,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B"
+      ],
+      "accepted": false,
+      "why": "abstain",
+      "rawAction": "change-strategy",
+      "finalAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "error": null,
+      "failingNames": [
+        "cmd: grep -rq BeamCard packages/ui/src",
+        "cmd: grep -q liquid-gooey package.json"
+      ],
+      "failingCount": 2,
+      "same": 1,
+      "elapsedMs": 4433
+    }
+  ]
+}
