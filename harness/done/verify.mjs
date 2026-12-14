@@ -11,6 +11,7 @@
 
 import { spawnSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
@@ -30,6 +31,19 @@ export function tailOf(text) {
 const asList = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
 const sha256File = (f) => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");
 
+/** Env for every check spawn. Claude Code hooks run with a PATH that may lack
+ *  ~/.local/bin (login shells add it; hook subprocesses often don't), so a
+ *  bare `claude --version` died 127 in the Stop hook while passing in a
+ *  terminal. Prepend the user bin dir when it exists — same result in both
+ *  worlds, and /usr/local/bin is root-owned so no system symlink can fix it. */
+export function checkEnv(extra = {}) {
+  const sep = path.delimiter;
+  const parts = (process.env.PATH || "").split(sep).filter(Boolean);
+  const localBin = path.join(os.homedir(), ".local", "bin");
+  if (fs.existsSync(localBin) && !parts.includes(localBin)) parts.unshift(localBin);
+  return { ...process.env, PATH: parts.join(sep), CI: process.env.CI ?? "1", STEROIDS_VERIFY: "1", ...extra };
+}
+
 /** A check that passes without executing evidence weakens every guarantee built on it.
  *  Warn (never change the verdict) so "DONE_PASS" is never silently vacuous. */
 export function weakCheckWarning(check) {
@@ -47,7 +61,7 @@ function runCommand(check, root) {
   const cwd = check.cwd ? path.resolve(root, check.cwd) : root;
   const r = spawnSync(check.run, {
     shell: true, cwd, encoding: "utf8", timeout: check.timeout_s * 1000, maxBuffer: 32 * 1024 * 1024,
-    env: { ...process.env, CI: process.env.CI ?? "1", STEROIDS_VERIFY: "1" },
+    env: checkEnv(),
   });
   const ms = Date.now() - t0;
   const base = { id: check.id, type: "command", label: check.run, ms };
@@ -119,7 +133,7 @@ async function runWeb(check, root) {
   let browser = null;
   try {
     if (check.start) {
-      server = spawn(check.start, { shell: true, cwd: root, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", STEROIDS_VERIFY: "1" } });
+      server = spawn(check.start, { shell: true, cwd: root, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"], env: checkEnv({ CI: "1" }) });
       for (const s of [server.stdout, server.stderr]) s.on("data", (d) => { serverLog = `${serverLog}${d}`.slice(-6000); });
     }
     const ready = await waitReady(check.ready_url || check.url, Number(check.ready_timeout_s) || 60, server);
@@ -175,7 +189,7 @@ async function runHttp(check, root) {
   let server = null; let serverLog = "";
   try {
     if (check.start) {
-      server = spawn(check.start, { shell: true, cwd: root, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", STEROIDS_VERIFY: "1" } });
+      server = spawn(check.start, { shell: true, cwd: root, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"], env: checkEnv({ CI: "1" }) });
       for (const s of [server.stdout, server.stderr]) s.on("data", (d) => { serverLog = `${serverLog}${d}`.slice(-6000); });
     }
     const ready = await waitReady(check.ready_url || check.url, Number(check.ready_timeout_s) || 60, server);
@@ -242,7 +256,7 @@ function runJson(check, root) {
   const cwd = check.cwd ? path.resolve(root, check.cwd) : root;
   const r = spawnSync(check.run, {
     shell: true, cwd, encoding: "utf8", timeout: check.timeout_s * 1000, maxBuffer: 32 * 1024 * 1024,
-    env: { ...process.env, CI: process.env.CI ?? "1", STEROIDS_VERIFY: "1" },
+    env: checkEnv(),
   });
   const base = { id: check.id, type: "json", label: check.run, ms: Date.now() - t0 };
   if (r.error?.code === "ETIMEDOUT") return { ...base, status: "fail", detail: `timed out after ${check.timeout_s}s`, tail: tailOf(`${r.stdout}\n${r.stderr}`) };

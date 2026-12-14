@@ -13,7 +13,7 @@ process.env.STEROIDS_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "steroids-home
 process.env.STEROIDS_DISABLE_BROWSER = "1"; // browser behaviour is covered separately, below
 
 const { normalize, loadContract, lock, lockStatus, fingerprint, DEFAULT_LIMITS } = await import("../harness/done/contract.mjs");
-const { verifyContract, renderFailure, decisiveLines, likelyCause } = await import("../harness/done/verify.mjs");
+const { verifyContract, renderFailure, decisiveLines, likelyCause, checkEnv } = await import("../harness/done/verify.mjs");
 const { decideStop, toHookOutput } = await import("../harness/done/hook.mjs");
 const { parseArgs, detectChecks } = await import("../harness/done/cli.mjs");
 
@@ -58,6 +58,34 @@ test("command check: pass, fail, expected exit, output expectations, timeout", a
   const slow = await run(c({ run: "sleep 5", timeout_s: 0.3 }));
   assert.equal(slow.status, "fail");
   assert.match(slow.detail, /timed out/);
+});
+
+test("verify: check env prepends ~/.local/bin so bare commands resolve in hook PATHs", async () => {
+  // Claude Code's Stop hook can run with a PATH that lacks ~/.local/bin
+  // (login shells add it; hook subprocesses often don't) — a bare
+  // `claude --version` check then died 127 in the hook while passing in a
+  // terminal. checkEnv() must put the real ~/.local/bin first, once.
+  const dir = project();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "steroids-fakehome-"));
+  const bin = path.join(home, ".local", "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  const exe = path.join(bin, "st-hello-check");
+  fs.writeFileSync(exe, "#!/bin/sh\necho st-hello-ok\n");
+  fs.chmodSync(exe, 0o755);
+  const saveHome = process.env.HOME, savePath = process.env.PATH;
+  try {
+    process.env.HOME = home;
+    process.env.PATH = "/usr/local/bin:/usr/bin:/bin";
+    assert.equal(checkEnv().PATH.split(path.delimiter)[0], bin);
+    process.env.PATH = `${bin}:/usr/bin`;
+    assert.equal(checkEnv().PATH.split(path.delimiter).filter((p) => p === bin).length, 1, "no duplicate entries");
+    process.env.PATH = "/usr/local/bin:/usr/bin:/bin";
+    const r = (await verifyContract({ checks: [{ id: "c", type: "command", timeout_s: 5, run: "st-hello-check", expect: { stdout_contains: "st-hello-ok" } }] }, dir)).results[0];
+    assert.equal(r.status, "pass", `bare command in ~/.local/bin must resolve (got: ${r.detail})`);
+  } finally {
+    if (saveHome === undefined) delete process.env.HOME; else process.env.HOME = saveHome;
+    if (savePath === undefined) delete process.env.PATH; else process.env.PATH = savePath;
+  }
 });
 
 test("verify: trivially-true command checks pass but carry a weak-check warning", async () => {
