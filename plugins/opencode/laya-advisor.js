@@ -43,6 +43,8 @@ const OPTIONS = [
 ];
 const pending = new Map();
 const pendingFifo = []; // fallback when prompt/context hooks report different sessionIDs
+let timeoutStreak = 0;
+let breakerUntil = 0;
 const reasonCount = new Map();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -129,8 +131,13 @@ export default {
       const text = String(event.prompt?.text ?? '').slice(0, 600);
       if (!text || text.startsWith('You are a decision router')) return;
       try {
+        if (Date.now() < breakerUntil) { log({ kind: 'advisor-breaker', phase: 'before' }); return; }
         const result = await ask(text, OPTIONS, 'before');
+        timeoutStreak = 0;
         try {
+          // Escalated route (<0.60) is muted at context injection anyway —
+          // don't pay a second ~11s Vega call for a skill that won't show.
+          if (result.escalated) throw new Error('route escalated — skill ask skipped');
           const skill = await ask(text, SKILL_OPTIONS, 'skills');
           // An escalated router pick is still a usable best-guess. Loading a
           // working-style skill is what makes the tab behave differently;
@@ -164,6 +171,10 @@ export default {
         pendingFifo.push(result);
         log({ kind: 'auto-before', phase: 'before', sessionID: event.sessionID, context: text, options: OPTIONS, ...result });
       } catch (e) {
+        if (/timeout|aborted/i.test(String(e?.message ?? e))) {
+          timeoutStreak += 1;
+          if (timeoutStreak >= 3) { breakerUntil = Date.now() + 60000; timeoutStreak = 0; }
+        }
         log({ kind: 'advisor-error', phase: 'before', message: String(e?.message ?? e).slice(0, 200) });
       }
     });

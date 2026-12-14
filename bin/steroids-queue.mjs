@@ -249,7 +249,7 @@ function hasRelativePathCmd(it) {
     const sp = checkSpec(c);
     if (!sp.runnable || !sp.cmd) return false;
     return sp.cmd.split(/\s+/).some((tok) =>
-      !tok.includes("://") && /^(?:\.\.?\/|[\w][\w.-]*\/)/.test(tok));
+      !tok.includes("://") && (/^(?:\.\.?\/|[\w][\w.-]*\/)/.test(tok) || /^[\w][\w.-]*\.[a-zA-Z]{1,10}$/.test(tok)));
   });
 }
 

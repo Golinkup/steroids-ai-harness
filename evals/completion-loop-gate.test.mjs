@@ -50,6 +50,8 @@ test('Laya hook mutes below 60% and never dumps memory recall', () => {
   assert.match(src, /\(result\.confidence \?\? 0\) < 0\.60\) return/);
   assert.match(src, /\(result\.skillConfidence \?\? 0\) >= 0\.60/);
   assert.ok(!src.includes('LAYA MEMORY RECALL'), 'memory recall must not be printed into context');
+  assert.match(src, /skill ask skipped/, 'escalated route must skip the second Vega ask');
+  assert.match(src, /breakerUntil/, 'timeout circuit breaker present');
 });
 
 test('Claude SessionStart hook never passes --text (Vega prompt hook = ~16s timeout race)', () => {

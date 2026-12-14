@@ -275,6 +275,14 @@ test('relative-path checks with no workdir park as waiting-human; same checks wi
   assert.equal(r2.status, 0, r2.out);
   assert.match(r2.out, /"claimed"/);
   assert.equal(item(dir2, 'queue-1').status, 'active');
+
+  // Bare filename token (queue-17 shape: no slash, no workdir) parks too.
+  const dir3 = scratch(t);
+  seed(dir3, [{ ...structuredClone(it), checks: ['cmd: grep -q liquid-gooey package.json'] }]);
+  const r3 = spawn(dir3, ['tick']);
+  assert.equal(r3.status, 0, r3.out);
+  assert.match(r3.out, /"waiting-human"/);
+  assert.equal(item(dir3, 'queue-1').status, 'waiting');
 });
 
 test('the real ~/.local/state/steroids-247/queue.json is not touched by any spawn', () => {
