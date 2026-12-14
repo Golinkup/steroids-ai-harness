@@ -90,9 +90,9 @@ only when invoked — which is why the full stack fits a 16 GB machine, and
 why 32 GB is the comfortable recommendation once a coding agent is
 resident too.
 
-## Why a dumb model + Steroids beats a smart model alone
+## Steroids: a harness around the model — not a smarter or smaller-model substitute
 
-A cheap model alone guesses the plan, wanders mid-task, and grades its own homework — it says "Done! ✨" when nothing passed. Steroids doesn't try to make the model smarter. It **never lets the model be dumb alone**: a small System-1 layer guides it *before*, *during*, and *after* the work.
+Steroids wraps the model with a plan before work, failure feedback during work, and a verified stop-gate after it; executed contract checks, not the model's own claim, decide "done."
 
 ```
 BEFORE   Vega plans        — typed next-step + skill route from the local
@@ -111,7 +111,7 @@ AFTER    Contract verifies — done-contract checks run by the harness (tests,
 - **During** is mostly deterministic — lessons mined from your own ledgers (the 3-strikes rule), `check` denylist, queue gate — with Vega's vote advisory only.
 - **After** is numbers, not opinions: `steroids.contract.json` checks are the ground truth. CLM (`Contrastive-LM/CLM-v0.1-8B` heads + a Qwen3-8B pooling encoder, `clm-trajectory.py`) can rank candidate trajectories against the state as a second opinion; it never overrides a failing contract check.
 
-The score that matters is the *system's*, not the model's: plan from System 1, steering from the harness, verdict from executed checks.
+System score ≠ model capability: Laya/Vega planning/routing/ranking is advisory only and never overrides a failing check, and no eval yet backs a smaller-model uplift claim (roadmap, not a result).
 
 ## 30-second proof (no API key, no network)
 

@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { createQueueOnce } from '../../harness/queue-once.mjs';
-import { activeState, writeTask } from '../../evals/harness-score.mjs';
+import { activeState, writeTask, readTask, taskFileFor } from '../../evals/harness-score.mjs';
 import { rateTask, checkSpec } from '../../harness/auto-rate.mjs';
 
 const COOLDOWN_MS = 8000;
@@ -67,6 +67,20 @@ export function gatePasses(sessionID, taskId, env = process.env) {
     execFileSync('node', [RUN_MJS, 'gate', '--session', sessionID ?? '', '--require-task', taskId], { stdio: 'ignore', timeout: 60000 });
     return true;
   } catch { return false; }
+}
+
+// Legit-done discriminator for the !active drain sites: the queue tick is
+// the only writer of status:"done" (after a real gate exit 0). Anything else
+// inactive (file deleted, session mismatch, replaced, waiting) is vanished,
+// not done — drain silently and the chat may claim done unchallenged.
+export function legitDone(last, onDisk) {
+  return Boolean(last?.task?.id && onDisk?.id === last.task.id && onDisk.status === 'done');
+}
+export function vanishedReason(sessionID, last, onDisk) {
+  if (!onDisk) return 'task file missing/unreadable';
+  if (onDisk.id !== last?.task?.id) return `replaced by ${onDisk.id}`;
+  if (onDisk.sessionID && onDisk.sessionID !== sessionID) return `scoped to ${onDisk.sessionID}`;
+  return `status=${onDisk.status}`;
 }
 
 log({ kind: 'plugin-loaded', id: 'completion-loop', version: 'queue-once-1' });
@@ -288,23 +302,58 @@ export default {
       queue.kick(sessionID, cur, `CONTINUATION (Laya gate ${cur.score}/${cur.threshold}): ${gateText(cur, failures, waitingOnHuman)}`);
     // Ledger says pass but the real gate exits 1: latch NOT VERIFIED, keep
     // nudging (capped by the same round bookkeeping), never drain silently.
-    function gateFailKick(sessionID, cur) {
+    function gateFailKick(sessionID, cur, failures = [], detail = {}) {
       log({ kind: 'not-verified', sessionID, taskId: cur.task?.id || null, score: cur.score });
-      const st = noteRound(sessionID, cur.task?.id, cur.score, cur.autoRate || {});
+      const st = noteRound(sessionID, cur.task?.id, cur.score, { ...(cur.autoRate || {}), ...detail });
       const why = stuckReason(st);
       if (why) {
         recordStuck(sessionID, st, `gate still exits 1 — NOT_VERIFIED: ${why}`);
         queue.drain(sessionID);
-        kick(sessionID, cur, [`NOT VERIFIED: gate exits 1 for ${cur.task?.id}; ${why}. Do not report done.`]);
+        kick(sessionID, cur, [...failures, `NOT VERIFIED: gate exits 1 for ${cur.task?.id}; ${why}. Do not report done.`]);
+        rounds.delete(sessionID);
         return;
       }
-      kick(sessionID, cur, [`gate still exits 1 for ${cur.task?.id} — NOT VERIFIED, do not report done`]);
+      kick(sessionID, cur, [...failures, `gate still exits 1 for ${cur.task?.id} — NOT VERIFIED, do not report done`]);
+    }
+
+    // Last active state per session, so the !active sites can tell a legit
+    // done (taskfile status done, written by tick after gate exit 0) from a
+    // vanished task (deleted/mismatched/replaced) and latch NOT VERIFIED.
+    const lastCur = new Map();
+    function drainOrVanishedKick(sessionID) {
+      const last = lastCur.get(sessionID);
+      if (!last?.task?.id) { queue.drain(sessionID); rounds.delete(sessionID); return; }
+      let onDisk = null;
+      try { onDisk = readTask(taskFileFor(sessionID)); } catch { onDisk = null; }
+      if (legitDone(last, onDisk)) {
+        lastCur.delete(sessionID); rounds.delete(sessionID); queue.drain(sessionID); return;
+      }
+      const reason = vanishedReason(sessionID, last, onDisk);
+      gateFailKick(sessionID, last,
+        [`NOT VERIFIED: ${last.task.id} ${reason} — not done, queue item still gated`],
+        { failureKey: `vanished:${last.task.id}:${reason}` });
+      if (stuckReason(rounds.get(sessionID))) lastCur.delete(sessionID);
+    }
+    function remember(sessionID, cur) {
+      if (!sessionID || !cur?.active || !cur.task?.id) return;
+      const prev = lastCur.get(sessionID);
+      if (prev?.task?.id && prev.task.id !== cur.task.id) {
+        // Repin superseded prev on this session's file (tick owns its verdict:
+        // done or stalled). Kicking NOT VERIFIED here false-alarms completed
+        // tasks the next tick already replaced — reset rounds instead so the
+        // new task never inherits the old task's stuck count.
+        rounds.delete(sessionID);
+        lastCur.delete(sessionID);
+      }
+      lastCur.set(sessionID, cur);
     }
 
     await ctx.session.hook('context', (event) => {
       const s = scopedState(event.sessionID);
+      remember(event.sessionID, s);
       if (s.active && !s.below && event.sessionID) {
         if (gatePasses(event.sessionID, s.task?.id)) {
+          lastCur.delete(event.sessionID);
           drainQueue(event.sessionID, s.score);
           queue.drain(event.sessionID);
         } else {
@@ -342,7 +391,8 @@ export default {
               const cur = await settleAndRate(sessionID, { since: lastActiveAt.get(sessionID) || 0 });
               // Another settle already owns this session: do not double-run.
               if (cur.inFlight) { await new Promise((r) => setTimeout(r, 500)); continue; }
-              if (!cur.active) { queue.drain(sessionID); rounds.delete(sessionID); continue; }
+              remember(sessionID, cur);
+              if (!cur.active) { drainOrVanishedKick(sessionID); continue; }
               // Passed the checks, waiting on a human: keep the item and gate open.
               if (cur.pendingHuman?.length || cur.task?.pendingHuman?.length) {
                 notifyPendingHuman(sessionID, cur);
@@ -350,6 +400,7 @@ export default {
               }
               if (!cur.below) {
                 if (gatePasses(sessionID, cur.task?.id)) {
+                  lastCur.delete(sessionID);
                   queue.drain(sessionID);
                   rounds.delete(sessionID);
                 } else {
@@ -396,13 +447,17 @@ export default {
 
     async function tickIdle() {
       if (closed || ctx.session.live === false) return;
-      let tasks;
-      try { tasks = fs.readdirSync(`${process.env.HOME || '/home/TWIG'}/HARNESS-TASKS`).filter((f) => f.endsWith('.json')); }
-      catch { return; }
-      for (const file of tasks) {
-        const sessionID = file.replace(/\.json$/, '');
+      let files = [];
+      try { files = fs.readdirSync(`${process.env.HOME || '/home/TWIG'}/HARNESS-TASKS`).filter((f) => f.endsWith('.json')); }
+      catch { files = []; }
+      // Union with remembered sessions: a deleted task file must still reach
+      // drainOrVanishedKick instead of silently dropping out of the loop.
+      const ids = new Set([...files.map((f) => f.replace(/\.json$/, '')), ...lastCur.keys()]);
+      for (const sessionID of ids) {
         const cur = scopedState(sessionID);
-        if (!cur.active || !cur.below) continue;
+        remember(sessionID, cur);
+        if (!cur.active) { if (lastCur.has(sessionID)) drainOrVanishedKick(sessionID); continue; }
+        if (!cur.below) continue;
         if (Date.now() - (lastActiveAt.get(sessionID) || 0) < IDLE_MS) continue;
         // First pass has no context event; start the clock, then act next tick.
         if (!lastActiveAt.has(sessionID)) { lastActiveAt.set(sessionID, Date.now()); continue; }
@@ -413,10 +468,11 @@ export default {
         // rated by the harness too.
         const rated = await settleAndRate(sessionID, { since: lastActiveAt.get(sessionID) || 0 });
         if (rated.inFlight) continue;
-        if (!rated.active) { queue.drain(sessionID); rounds.delete(sessionID); continue; }
+        remember(sessionID, rated);
+        if (!rated.active) { drainOrVanishedKick(sessionID); continue; }
         if (rated.pendingHuman?.length || rated.task?.pendingHuman?.length) { notifyPendingHuman(sessionID, rated); continue; }
         if (!rated.below) {
-          if (gatePasses(sessionID, rated.task?.id)) { queue.drain(sessionID); rounds.delete(sessionID); }
+          if (gatePasses(sessionID, rated.task?.id)) { lastCur.delete(sessionID); queue.drain(sessionID); rounds.delete(sessionID); }
           else gateFailKick(sessionID, rated);
           continue;
         }
