@@ -130,8 +130,21 @@ export default {
     await ctx.session.hook('prompt', async (event) => {
       const text = String(event.prompt?.text ?? '').slice(0, 600);
       if (!text || text.startsWith('You are a decision router')) return;
+      // Every prompt lands a pending result: Vega-checked, or explicitly
+      // marked UNCHECKED (timeout/breaker) so no step passes silently.
+      const record = (result) => {
+        result._sid = event.sessionID;
+        result._at = Date.now();
+        pending.set(event.sessionID, result);
+        pendingFifo.push(result);
+        log({ kind: 'auto-before', phase: 'before', sessionID: event.sessionID, context: text, options: OPTIONS, ...result });
+      };
       try {
-        if (Date.now() < breakerUntil) { log({ kind: 'advisor-breaker', phase: 'before' }); return; }
+        if (Date.now() < breakerUntil) {
+          log({ kind: 'advisor-breaker', phase: 'before' });
+          record({ picked: 'Vega unavailable (circuit breaker open)', confidence: 0, escalated: true, timedOut: true, probabilities: {} });
+          return;
+        }
         const result = await ask(text, OPTIONS, 'before');
         timeoutStreak = 0;
         try {
@@ -165,17 +178,14 @@ export default {
           result.reason = `router low-confidence (${(result.confidence * 100).toFixed(0)}%) — proceed, do not wait`;
           reasonCount.set(event.sessionID, (reasonCount.get(event.sessionID) ?? 0) + 1);
         }
-        result._sid = event.sessionID;
-        result._at = Date.now();
-        pending.set(event.sessionID, result);
-        pendingFifo.push(result);
-        log({ kind: 'auto-before', phase: 'before', sessionID: event.sessionID, context: text, options: OPTIONS, ...result });
+        record(result);
       } catch (e) {
         if (/timeout|aborted/i.test(String(e?.message ?? e))) {
           timeoutStreak += 1;
           if (timeoutStreak >= 3) { breakerUntil = Date.now() + 60000; timeoutStreak = 0; }
         }
         log({ kind: 'advisor-error', phase: 'before', message: String(e?.message ?? e).slice(0, 200) });
+        record({ picked: 'Vega timed out — step unchecked', confidence: 0, escalated: true, timedOut: true, probabilities: {} });
       }
     });
 
@@ -191,8 +201,13 @@ export default {
       }
       if (!result) return;
       pending.delete(result._sid ?? event.sessionID);
-      // Below 60% the router/Vega is guessing: print nothing. The recall still
-      // fed the router inside ask(); it is not dumped into context anymore.
+      // Timeout/breaker steps are marked UNCHECKED in one line — never a
+      // silent pass. Normal escalated (<60%) results stay muted (checked
+      // and logged, just not injected); the recall still fed the router.
+      if (result.timedOut) {
+        event.system.push({ type: 'text', text: 'LAYA: Vega unavailable this step — UNCHECKED. Proceed with the smallest verified step; do not claim done without running checks.' });
+        return;
+      }
       if ((result.confidence ?? 0) < 0.60) return;
       const lines = [
         `LAYA ADVISORY (advisory only — keep working; do not stop for the owner unless the step is destructive or irreversible): ${result.picked} [confidence ${(result.confidence * 100).toFixed(0)}%]`,

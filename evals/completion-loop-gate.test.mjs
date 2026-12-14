@@ -52,6 +52,8 @@ test('Laya hook mutes below 60% and never dumps memory recall', () => {
   assert.ok(!src.includes('LAYA MEMORY RECALL'), 'memory recall must not be printed into context');
   assert.match(src, /skill ask skipped/, 'escalated route must skip the second Vega ask');
   assert.match(src, /breakerUntil/, 'timeout circuit breaker present');
+  assert.match(src, /timedOut: true/, 'timeout/breaker steps record an explicit unchecked result');
+  assert.match(src, /UNCHECKED/, 'unchecked steps are marked in one line, never silent');
 });
 
 test('Claude SessionStart hook never passes --text (Vega prompt hook = ~16s timeout race)', () => {
