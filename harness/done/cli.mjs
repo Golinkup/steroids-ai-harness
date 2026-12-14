@@ -3,7 +3,7 @@
 //   done init [--goal t] [--check cmd]... [--preset node|nextjs|python-uv|rust] [--from-queue <id>] [--web url [--start cmd] [--text s]] [--file p] [--lock]
 //   done verify [--json] [--only id]...     exit 0 DONE_PASS | 1 DONE_FAIL | 3 UNVERIFIABLE | 4 TAMPERED | 2 no contract
 //   done lock | unlock                      freeze the contract so the agent can't weaken it
-//   done install [--dry-run]                add the Stop hook to .claude/settings.json
+//   done install [--dry-run] [--global]     add the Stop hook to .claude/settings.json (or ~/.claude with --global)
 //   done hook                               (called by Claude Code; reads the hook JSON on stdin)
 //   done loop --agent "<cmd>" --prompt-file f [--max n]   for agents without hooks
 //   done status | reset
@@ -23,7 +23,7 @@ import { decideStop, toHookOutput, clearState } from "./hook.mjs";
 
 const RUN_MJS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "run.mjs");
 const VERIFY_CMD = `node "${RUN_MJS}" done verify`;
-const BOOLEAN = new Set(["json", "lock", "force", "dry-run", "quiet"]);
+const BOOLEAN = new Set(["json", "lock", "force", "dry-run", "quiet", "global"]);
 
 export function parseArgs(argv) {
   const flags = {}; const positional = [];
@@ -183,25 +183,33 @@ function cmdStatus(root) {
 }
 
 function cmdInstall(flags, root) {
-  const file = path.join(root, ".claude", "settings.json");
+  // --global targets ~/.claude/settings.json (the hook is a no-op in projects
+  // without a contract, so one global install covers every queued workdir;
+  // per-project installs dirty each workdir's git tree). Backup-first.
+  const file = flags.global
+    ? path.join(process.env.HOME || "/home/twig", ".claude", "settings.json")
+    : path.join(root, ".claude", "settings.json");
   let settings = {};
   try { settings = JSON.parse(fs.readFileSync(file, "utf8")); }
   catch (e) { if (fs.existsSync(file)) { console.error(`${file} exists but is not valid JSON (${e.message}). Fix it first; not touching it.`); return 2; } }
   settings.hooks ??= {}; settings.hooks.Stop ??= [];
   const command = `node "${RUN_MJS}" done hook`;
   const already = settings.hooks.Stop.some((g) => (g.hooks || []).some((h) => /done hook/.test(h.command || "")));
-  if (!already) settings.hooks.Stop.push({ hooks: [{ type: "command", command, timeout: 900 }] });
   // Reach during work, not only punishment at the end: inject the same
   // context OpenCode gets (rules, lessons, gate state) at session start
   // and a fast short form on every prompt. Fail-open wrapper, capped.
   const ctxCommand = `node "${path.join(path.dirname(RUN_MJS), "done", "claude-context.mjs")}"`;
   const hasCtx = (ev) => (settings.hooks[ev] || []).some((g) => (g.hooks || []).some((h) => /claude-context/.test(h.command || "")));
+  const willAdd = !already || !hasCtx("SessionStart") || !hasCtx("UserPromptSubmit");
+  if (!already) settings.hooks.Stop.push({ hooks: [{ type: "command", command, timeout: 900 }] });
   if (!hasCtx("SessionStart")) (settings.hooks.SessionStart ??= []).push({ hooks: [{ type: "command", command: ctxCommand, timeout: 30 }] });
   if (!hasCtx("UserPromptSubmit")) (settings.hooks.UserPromptSubmit ??= []).push({ hooks: [{ type: "command", command: ctxCommand, timeout: 30 }] });
   if (flags["dry-run"]) { console.log(JSON.stringify(settings, null, 2)); return 0; }
+  if (!willAdd) { console.log(`Stop hook already installed in ${file}`); return 0; }
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.bak-${new Date().toISOString().slice(0, 10)}`);
   fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
-  console.log(already ? `Stop hook already installed in ${file}` : `Installed Stop hook in ${file}`);
+  console.log(already ? `Updated hooks in ${file}` : `Installed Stop hook in ${file}`);
   console.log("Also installed SessionStart + UserPromptSubmit context hooks (claude-context.mjs, fail-open).");
   console.log("Claude Code will now refuse to finish while steroids.contract.json fails. (No contract = no effect.)");
   return 0;
@@ -275,7 +283,7 @@ export async function main(argv) {
   done init [--goal t] [--check cmd]... [--preset node|nextjs|python-uv|rust] [--from-queue <id>] [--web url [--start cmd] [--text s]] [--file p] [--lock]
   done verify [--json] [--only id]     exit 0 PASS | 1 FAIL | 3 UNVERIFIABLE | 4 TAMPERED | 2 no contract
   done lock | unlock                   freeze / release the contract
-  done install [--dry-run]             add the Stop hook to .claude/settings.json
+  done install [--dry-run] [--global]  add the Stop hook to .claude/settings.json (or ~/.claude with --global)
   done loop --agent "<cmd>" --prompt-file task.md [--max n]   for agents without hooks
   done status | reset`);
       return sub ? 2 : 0;

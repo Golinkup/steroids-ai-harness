@@ -204,6 +204,60 @@ test('pin never overwrites an existing contract; STEROIDS_QUEUE_DONE_INIT=0 writ
   assert.equal(existsSync(path.join(work2, 'steroids.contract.json')), false);
 });
 
+test('tick --id claims a named pending item and reports busy while another is active', (t) => {
+  const dir = scratch(t);
+  const b = { ...structuredClone(PROPOSED), id: 'queue-2', goal: 'Second job' };
+  seed(dir, [structuredClone(PROPOSED), b]);
+  const r1 = spawn(dir, ['tick', '--id', 'queue-2']);
+  assert.equal(r1.status, 0, r1.out);
+  assert.match(r1.out, /"claimed"/);
+  assert.match(r1.out, /queue-2/);
+  assert.equal(item(dir, 'queue-2').status, 'active');
+  assert.equal(item(dir, 'queue-1').status, 'pending', 'head auto-approved but not claimed');
+  const r2 = spawn(dir, ['tick', '--id', 'queue-1']);
+  assert.equal(r2.status, 0, r2.out);
+  assert.match(r2.out, /"busy"/);
+  assert.match(r2.out, /queue-2/);
+  assert.equal(item(dir, 'queue-1').status, 'pending', 'busy claim stole nothing');
+});
+
+test('tick --id for a missing item returns not-pending and claims nothing', (t) => {
+  const dir = scratch(t);
+  seed(dir, [structuredClone(PROPOSED)]);
+  const r = spawn(dir, ['tick', '--id', 'queue-99']);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /"not-pending"/);
+  assert.equal(item(dir, 'queue-1').status, 'pending');
+});
+
+test('pin installs the global Claude Stop hook once; corrupt global settings stay untouched', (t) => {
+  const dir = scratch(t);
+  const work = mkdtempSync(path.join(tmpdir(), 'qwork-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const it = structuredClone(PROPOSED);
+  it.workdir = work;
+  seed(dir, [it]);
+  const r = spawn(dir, ['tick']);
+  assert.equal(r.status, 0, r.out);
+  const settingsPath = path.join(dir, '.claude', 'settings.json');
+  const stops = (s) => (s.hooks?.Stop || []).flatMap((g) => g.hooks || []).filter((h) => /done hook/.test(h.command || ''));
+  assert.equal(stops(JSON.parse(readFileSync(settingsPath, 'utf8'))).length, 1);
+  const run = path.join(REPO, 'harness', 'run.mjs');
+  for (let i = 0; i < 2; i++) {
+    const again = spawnSync(process.execPath, [run, 'done', 'install', '--global'], { encoding: 'utf8', env: { ...process.env, HOME: dir } });
+    assert.equal(again.status, 0, `${again.stdout}${again.stderr}`);
+  }
+  assert.equal(stops(JSON.parse(readFileSync(settingsPath, 'utf8'))).length, 1, 're-installs never duplicate');
+
+  const dir2 = scratch(t);
+  mkdirSync(path.join(dir2, '.claude'), { recursive: true });
+  const bad = path.join(dir2, '.claude', 'settings.json');
+  writeFileSync(bad, '{nope');
+  const refused = spawnSync(process.execPath, [run, 'done', 'install', '--global'], { encoding: 'utf8', env: { ...process.env, HOME: dir2 } });
+  assert.equal(refused.status, 2);
+  assert.equal(readFileSync(bad, 'utf8'), '{nope', 'corrupt settings untouched');
+});
+
 test('the real ~/.local/state/steroids-247/queue.json is not touched by any spawn', () => {
   const after = realQueueSnapshot();
   if (realBefore === null) {

@@ -9,7 +9,7 @@ import { NODE } from '../node-bin.mjs';
 //   node ~/bin/steroids-queue.mjs repin <id>     # a HUMAN re-pins goal/checks on an approved task
 //   node ~/bin/steroids-queue.mjs ack <id>       # a HUMAN confirms the prose steps
 //   node ~/bin/steroids-queue.mjs list
-//   node ~/bin/steroids-queue.mjs tick     # one pass, for tests
+//   node ~/bin/steroids-queue.mjs tick [--id queue-N]  # one pass; --id claims that pending item (busy if another is active)
 //   node ~/bin/steroids-queue.mjs serve    # systemd entrypoint
 //
 // `add` only proposes. Approval pins `sha256(goal + checks + workdir +
@@ -48,7 +48,7 @@ const HISTORY = path.join(STATE, "queue-history.jsonl");
 const LEDGER = path.join(HOME, ".harness-completion.jsonl");
 const SIM_DIR = path.join(HOME, ".local/state/sim-ledger");
 const TARGET = 100; // our 10/10: all checks pass, score 100
-const RUN = path.join(HOME, ".steroids/harness/run.mjs");
+const RUN = path.join(HARNESS_DIR, "run.mjs");
 // Must match the flag name `run.mjs gate` reads (flag('require-task')): the tick
 // finishes an item only when the harness gate agrees, never on a score alone.
 const REQUIRE_TASK_FLAG = "require-task";
@@ -218,6 +218,12 @@ function pin(item) {
             env: { ...process.env, CLAUDE_PROJECT_DIR: item.workdir } });
       }
     } catch { /* no workdir / spawn failed: pin stands without a contract */ }
+    // Global Stop hook (one install covers every workdir; no-op without a
+    // contract). Best-effort + idempotent in `done install --global`.
+    try {
+      spawnSync(NODE, [path.join(HARNESS_DIR, "run.mjs"), "done", "install", "--global"],
+        { stdio: "ignore", timeout: 30000 });
+    } catch { /* hook install is best-effort */ }
   }
 }
 
@@ -233,7 +239,7 @@ function approveItem(it, by) {
   it.status = "pending";
 }
 
-function tick() {
+function tick(wantId = null) {
   // Claiming is a read-modify-write: two `tick` calls from the service and a
   // manual run could both claim the same item. Do it under the lock.
   const stalled = [];
@@ -285,14 +291,19 @@ function tick() {
       }
     }
     const active = q.items.find((i) => i.status === "active");
-    const next = q.items.find((i) => i.status === "pending");
-    if (!active && !next) {
-      if (recovered || drained) writeQueue(q);
-      return recovered ? { recoveredOnly: true } : null;
-    }
     if (active) {
       if (recovered || drained) writeQueue(q);
-      return { item: { ...active }, fresh: false };
+      // Claim-by-id: another item owns the single slot — say so, never steal.
+      return wantId && active.id !== wantId
+        ? { busy: true, activeId: active.id }
+        : { item: { ...active }, fresh: false };
+    }
+    const next = wantId
+      ? q.items.find((i) => i.id === wantId && i.status === "pending")
+      : q.items.find((i) => i.status === "pending");
+    if (!next) {
+      if (recovered || drained) writeQueue(q);
+      return wantId ? { missing: true, id: wantId } : (recovered ? { recoveredOnly: true } : null);
     }
     next.status = "active";
     next.sessionID ||= pickSession() || `ses_queue_${next.id}`;
@@ -305,6 +316,8 @@ function tick() {
   for (const id of autoApproved) log({ event: "approved", id, by: "harness-auto" });
   for (const id of autoRepinned) log({ event: "repinned", id, by: "harness-auto-repin" });
   if (!claim) return { status: "idle", summary: "queue empty" };
+  if (claim.busy) return { status: "busy", activeId: claim.activeId };
+  if (claim.missing) return { status: "not-pending", id: claim.id };
   if (claim.recoveredOnly) return { status: "recovered", ids: stalled };
 
   const item = claim.item;
@@ -549,7 +562,8 @@ if (cmd === "add") {
   console.log(`SIM open: ${sim.length ? sim.join("; ") : "none"}`);
   console.log(JSON.stringify(q.items.map(({ id, goal, status, sessionID, score, waitingOn, fingerprint }) => ({ id, goal, status, sessionID, score, waitingOn, pinned: Boolean(fingerprint) })), null, 2));
 } else if (cmd === "tick") {
-  console.log(JSON.stringify(tick()));
+  const at = rest.indexOf("--id");
+  console.log(JSON.stringify(tick(at >= 0 ? rest[at + 1] : undefined)));
 } else if (cmd === "serve") {
   for (;;) {
     try { const r = tick(); if (r.status !== "working" && r.status !== "idle") console.log(JSON.stringify(r)); }
