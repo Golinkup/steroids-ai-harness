@@ -4,6 +4,7 @@
  * BUILT FIRST, BEFORE AGENT CODE
  */
 import { randomUUID as uuidv4 } from 'node:crypto';
+import { spawn } from 'node:child_process';
 export class EvaluationHarness {
     cases = new Map();
     contract = null;
@@ -55,30 +56,15 @@ export class EvaluationHarness {
     }
     // ========== EVALUATOR REGISTRATION ==========
     registerDefaultCodeEvaluators() {
-        // JSON Schema validation
-        this.registerCodeEvaluator('json-schema', async (input, expected, actual) => {
-            // Would validate actual against expected schema
-            return { name: 'json-schema', passed: true, expected, actual };
-        });
-        // Type checking
-        this.registerCodeEvaluator('types', async (input, expected, actual) => {
-            return { name: 'types', passed: true, expected, actual };
-        });
-        // Linting
-        this.registerCodeEvaluator('lint', async (input, expected, actual) => {
-            return { name: 'lint', passed: true, expected, actual };
-        });
-        // Contract compliance (tool calls match schema)
-        this.registerCodeEvaluator('contract-compliance', async (input, expected, actual) => {
-            return { name: 'contract-compliance', passed: true, expected, actual };
-        });
-        // Permission boundaries
-        this.registerCodeEvaluator('permissions', async (input, expected, actual) => {
-            return { name: 'permissions', passed: true, expected, actual };
-        });
-        // Idempotency
-        this.registerCodeEvaluator('idempotency', async (input, expected, actual) => {
-            return { name: 'idempotency', passed: true, expected, actual };
+        // ONE real evaluator: executed-check. The previous six defaults
+        // returned passed:true unconditionally (theatre — a verdict that
+        // cannot fail is not a verdict). Pass means the executed agent
+        // command itself exited 0 AND reported success; case-level
+        // correctness still belongs to independent contract checks
+        // (e.g. evals/pilot-run.mjs, `done verify`).
+        this.registerCodeEvaluator('executed-check', async (input, expected, actual) => {
+            const passed = actual?.success === true && actual?.exitCode === 0;
+            return { name: 'executed-check', passed, expected, actual };
         });
     }
     registerCodeEvaluator(name, evaluator) {
@@ -211,22 +197,32 @@ export class EvaluationHarness {
     }
     // ========== INTERNAL METHODS ==========
     async executeAgent(caseDef, version) {
-        // STUB: This would call the actual agent with case input
-        // Return mock execution for now
+        // REAL execution: spawn caseDef.agentCommand in caseDef.workdir.
+        // No command configured = throw (unverifiable), never mock success.
+        if (!caseDef.agentCommand) {
+            throw new Error(`executeAgent: no agentCommand configured for case ${caseDef.id} (${version}); refusing mock execution`);
+        }
+        const workdir = caseDef.workdir || process.cwd();
+        const timeoutMs = Number(caseDef.timeoutMs) || 120000;
+        const started = Date.now();
+        const run = await new Promise((resolve) => {
+            const child = spawn(caseDef.agentCommand, { shell: true, cwd: workdir, timeout: timeoutMs, env: process.env });
+            let stdout = '', stderr = '';
+            child.stdout.on('data', (d) => { stdout += d; if (stdout.length > 20000) stdout = stdout.slice(-20000); });
+            child.stderr.on('data', (d) => { stderr += d; if (stderr.length > 20000) stderr = stderr.slice(-20000); });
+            child.on('error', (e) => resolve({ exitCode: -1, stdout, stderr: `${stderr}\n${e.message}` }));
+            child.on('close', (code) => resolve({ exitCode: code ?? -1, stdout, stderr }));
+        });
         return {
-            output: { success: true, data: 'mock output' },
+            output: { success: run.exitCode === 0, exitCode: run.exitCode, stdout: run.stdout, stderr: run.stderr },
             trajectory: {
-                steps: 3,
-                toolsCalled: ['search_tools', 'get_tool_schema', 'call_tool'],
-                toolSequence: [
-                    { tool: 'search_tools', args: { query: 'test' }, result: { tools: [] } },
-                    { tool: 'get_tool_schema', args: { tool_name: 'test' }, result: { schema: {} } },
-                    { tool: 'call_tool', args: { tool_name: 'test', arguments: {} }, result: { success: true } },
-                ],
-                statesVisited: ['context_build', 'tool_discovery', 'execute_step', 'verify', 'gate'],
+                steps: 1,
+                toolsCalled: [caseDef.agentCommand],
+                toolSequence: [{ tool: caseDef.agentCommand, args: { workdir }, result: { exitCode: run.exitCode } }],
+                statesVisited: ['execute_step'],
             },
-            latencyMs: 100,
-            tokensUsed: 1000,
+            latencyMs: Date.now() - started,
+            tokensUsed: 0,
         };
     }
     async runCodeEvaluators(caseDef, execution) {

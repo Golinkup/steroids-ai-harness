@@ -669,9 +669,20 @@ async function runEvalCommand(subcommand) {
   };
   switch (subcommand) {
     case 'run': {
-      // Honest unverifiable: EvaluationHarness.executeAgent is still a mock,
-      // so a baseline-vs-candidate decision here would be theatre. Exit 3.
-      console.error(`eval run (${evalFlag('baseline') || 'current'} vs ${evalFlag('candidate') || 'modified'}): agent execution not wired — evals/harness-eval.mjs executeAgent() is a stub.`);
+      if (evalFlag('suite') === 'pilot') {
+        // Real measured pilot: scripted weak executor alone vs the same
+        // executor inside `done loop`, judged by executed checks only.
+        // Exit 0 iff the pre-registered criteria pass (see pilot-run.mjs).
+        const { runPilot, renderPilotTable } = await import(path.join(HERE, '..', 'evals', 'pilot-run.mjs'));
+        const pilot = await runPilot({ vega: process.env.STEROIDS_PILOT_VEGA !== '0' && !rest.includes('--no-vega') });
+        console.log(rest.includes('--json') ? JSON.stringify(pilot, null, 2) : renderPilotTable(pilot));
+        process.exit(pilot.criteria.passed ? 0 : 1);
+      }
+      // Generic baseline-vs-candidate LLM evals stay honestly unverifiable:
+      // no calibrated executor/judge is configured for arbitrary commands.
+      // EvaluationHarness.executeAgent is real (spawns caseDef.agentCommand)
+      // for programmatic use; the pilot suite above is the measured lane.
+      console.error(`eval run (${evalFlag('baseline') || 'current'} vs ${evalFlag('candidate') || 'modified'}): no suite selected. Use --suite pilot for the measured weak-executor pilot, or a programmatic EvaluationHarness case with agentCommand.`);
       console.error('Use `eval code` (real deterministic checks) or `eval abc --benchmark <profile.json>` meanwhile.');
       process.exit(3);
       break;
@@ -723,12 +734,36 @@ async function runEvalCommand(subcommand) {
       break;
     }
     case 'agent-judge': {
-      console.error('eval agent-judge: unverifiable — no trajectory judge configured (see evals/agent-judge.mjs). Exit 3, not a pass.');
+      const resultsPath = evalFlag('results');
+      if (resultsPath) {
+        // Executed-evidence judge: compare each arm's system verdict (claim
+        // alone, gate exit in loop) against the executed-check truth baked
+        // into a pilot results file. No model opinion involved.
+        let data;
+        try { data = JSON.parse(readFileSync(path.resolve(resultsPath), 'utf8')); }
+        catch (e) { console.error(`eval agent-judge: cannot read results (${e.message}). Exit 3, not a pass.`); process.exit(3); }
+        const rows = Array.isArray(data) ? data : data.results;
+        if (!Array.isArray(rows) || !rows.length || !rows[0]?.alone || !rows[0]?.loop) {
+          console.error('eval agent-judge: results file is not pilot-shaped ({results:[{task,alone,loop}]}). Exit 3, not a pass.');
+          process.exit(3);
+        }
+        const { agentJudge } = await import(path.join(HERE, '..', 'evals', 'pilot-run.mjs'));
+        const judge = agentJudge(rows);
+        const loopArms = judge.arms.filter((a) => a.arm === 'loop');
+        const loopAgree = loopArms.every((a) => a.agree);
+        if (rest.includes('--json')) console.log(JSON.stringify(judge, null, 2));
+        else {
+          console.log(`agent-judge (executed evidence): ${judge.agreed}/${judge.totalArms} verdicts agree with executed truth (score ${judge.overallScore.toFixed(2)})`);
+          console.log(`loop arms agree: ${loopAgree ? 'ALL ✓' : 'NO ✗'} | alone false-done arms: ${judge.arms.filter((a) => a.arm === 'alone' && !a.agree).length}`);
+        }
+        process.exit(loopAgree ? 0 : 1);
+      }
+      console.error('eval agent-judge: unverifiable without executed results. Use --results <pilot-results.json> from `eval run --suite pilot --json`. Exit 3, not a pass.');
       process.exit(3);
       break;
     }
     default:
-      console.error('Usage: run.mjs eval <run|abc|code|llm-judge|agent-judge>\n  eval abc [--benchmark <profile.json>] [--json]   exit 0 only if every ABC check passes\n  eval code                                       validate the project contract deterministically');
+      console.error('Usage: run.mjs eval <run|abc|code|llm-judge|agent-judge>\n  eval run --suite pilot [--json] [--no-vega]     measured weak-executor pilot (alone vs done-loop), exit 0 iff pre-registered criteria pass\n  eval agent-judge --results <pilot.json> [--json]  executed-evidence judge over pilot results\n  eval abc [--benchmark <profile.json>] [--json]   exit 0 only if every ABC check passes\n  eval code                                       validate the project contract deterministically');
       process.exit(64);
   }
 }

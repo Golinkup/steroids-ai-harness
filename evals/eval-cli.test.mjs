@@ -58,3 +58,32 @@ test("eval llm-judge/agent-judge/run: honest exit 3, never silent success", () =
   assert.equal(r.status, 3, r.stdout + r.stderr);
   assert.match(r.stderr, /current vs modified/, "flag values must not swallow the next flag");
 });
+
+test("eval run --suite pilot: measured weak-executor pilot meets pre-registered criteria", () => {
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const r = spawnSync(process.execPath, [RUN, "eval", "run", "--suite", "pilot", "--json"], {
+    cwd: repo, encoding: "utf8", timeout: 180000,
+    env: { ...process.env, STEROIDS_PILOT_VEGA: "0" },
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const pilot = JSON.parse(r.stdout);
+  assert.ok(pilot.summary.loopPassed >= 5, JSON.stringify(pilot.summary));
+  assert.ok(pilot.summary.aloneFalseDone >= 4, JSON.stringify(pilot.summary));
+  assert.equal(pilot.summary.loopFalseDone, 0);
+  assert.equal(pilot.criteria.passed, true);
+});
+
+test("eval agent-judge --results: executed-evidence judge scores pilot arms", () => {
+  const dir = tmpProject({
+    "judge.json": JSON.stringify({ results: [
+      { task: "x", alone: { passed: false, claimedDone: true, falseDone: true }, loop: { passed: true, claimedDone: true, falseDone: false } },
+      { task: "y", alone: { passed: true, claimedDone: true, falseDone: false }, loop: { passed: true, claimedDone: true, falseDone: false } },
+    ] }),
+  });
+  const r = run(dir, "agent-judge", "--results", "judge.json");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /3\/4 verdicts agree/);
+  assert.match(r.stdout, /loop arms agree: ALL/);
+  const bad = run(dir, "agent-judge", "--results", "missing.json");
+  assert.equal(bad.status, 3, "unreadable results must not read as pass");
+});
