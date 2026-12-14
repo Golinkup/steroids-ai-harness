@@ -95,5 +95,7 @@ test('completion-loop drains only behind gatePasses and latches NOT VERIFIED', (
   const mirror = read('plugins/opencode/completion-loop.js');
   assert.ok((mirror.match(/gatePasses\(/g) || []).length >= 4, 'opencode mirror is gate-guarded');
   assert.ok(!mirror.includes('if (!cur.active) { queue.drain'), 'mirror must not silently drain inactive');
-  assert.match(src, /UNPINNED: no harness task/, 'unpinned sessions are warned every prompt');
+  assert.match(src, /UNPINNED ×/, 'unpinned sessions are warned every prompt, escalating');
+  assert.match(src, /STEROIDS_AUTOPIN/, 'auto-pin has an env opt-out');
+  assert.match(src, /auto-pinned live session/, 'auto-pin placeholder goal is honest about having no checks');
 });

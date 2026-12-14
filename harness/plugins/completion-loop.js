@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { createQueueOnce } from '../queue-once.mjs';
-import { activeState, writeTask, readTask, taskFileFor } from '../../evals/harness-score.mjs';
+import { activeState, writeTask, readTask, taskFileFor, taskFingerprint, taskPolicy } from '../../evals/harness-score.mjs';
 import { rateTask, checkSpec } from '../auto-rate.mjs';
 
 const COOLDOWN_MS = 8000;
@@ -348,8 +348,38 @@ export default {
       lastCur.set(sessionID, cur);
     }
 
+    // Always-on (owner): an eligible live session with no task gets an
+    // honest placeholder pin (goal says so, no checks) so the gate judges
+    // it below-threshold instead of silently bypassing. Claiming a real
+    // queue item replaces it. Opt out: STEROIDS_AUTOPIN=0.
+    const unpinnedSeen = new Map();
+    function autoPin(sessionID) {
+      if (process.env.STEROIDS_AUTOPIN === '0') return;
+      if (!sessionID || /^(ses_aut_|ses_queue_|steroids$)/.test(sessionID)) return;
+      try {
+        const file = taskFileFor(sessionID);
+        if (fs.existsSync(file)) return;
+        const goal = 'auto-pinned live session — claim a queue task with real cmd checks to replace this placeholder';
+        const task = {
+          id: `auto-${sessionID}`, goal, sessionID, threshold: 90, status: 'active',
+          taskFile: file, checks: [], requireEvidence: false, requireParity: false, parityThreshold: 95,
+        };
+        writeTask(task, file);
+        const fingerprint = taskFingerprint(goal, [], { workdir: undefined, ...taskPolicy(task) });
+        fs.writeFileSync(`${file}.pin`, `${JSON.stringify({
+          taskId: task.id, sessionID, fingerprint, ...taskPolicy(task),
+          approvedAt: new Date().toISOString(), pinnedAt: task.pinnedAt,
+        }, null, 2)}\n`);
+        log({ kind: 'auto-pinned', sessionID, taskId: task.id });
+      } catch { /* never block a prompt on pinning */ }
+    }
+
     await ctx.session.hook('context', (event) => {
-      const s = scopedState(event.sessionID);
+      let s = scopedState(event.sessionID);
+      if (!s.active && ctx.session.live !== false) {
+        autoPin(event.sessionID);
+        if (event.sessionID) s = scopedState(event.sessionID);
+      }
       remember(event.sessionID, s);
       if (s.active && !s.below && event.sessionID) {
         if (gatePasses(event.sessionID, s.task?.id)) {
@@ -361,7 +391,11 @@ export default {
         }
       }
       if (!s.active && event.sessionID && ctx.session.live !== false) {
-        event.system.push({ type: 'text', text: `UNPINNED: no harness task for this session — the gate cannot judge this work. Claim one: steroids-queue add "<goal>" --checks "cmd: ..." --session ${event.sessionID}, then tick --id <id>.` });
+        const seen = (unpinnedSeen.get(event.sessionID) || 0) + 1;
+        unpinnedSeen.set(event.sessionID, seen);
+        event.system.push({ type: 'text', text: `UNPINNED ×${seen}: no harness task for this session — the gate cannot judge this work. Claim one: steroids-queue add "<goal>" --checks "cmd: ..." --session ${event.sessionID}, then tick --id <id>.` });
+      } else if (s.active) {
+        unpinnedSeen.delete(event.sessionID);
       }
       if (!s.active || !s.below) return;
       const sessionID = event.sessionID;
