@@ -24,7 +24,7 @@ import { NODE } from '../node-bin.mjs';
 // `gate` fails closed: a VM status cache older than 15 minutes is not a pass.
 
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
-import { readGateCache, maybeRefresh, describeGate, formatAge, GATE_FILE, localGateOpen, localVerdict, vmVerdict } from "./gate-cache.mjs";
+import { formatAge, GATE_FILE, localGateOpen, localVerdict } from "./gate-cache.mjs";
 import { runDoctor } from "./doctor.mjs";
 import { importLib } from "./paths.mjs";
 import { buildLessons, renderLessons, readJsonl, GATE_FAIL_FILE, recordGateFail } from "./lessons.mjs";
@@ -202,7 +202,7 @@ const simCall = (cmd, ...rest) => {
  * predicted and what actually happened; this reads it back so a new turn does
  * not repeat an attempt that already missed or regressed.
  */
-function simMemory(limit = 5) {
+function simMemory(limit = 5, taskId = null) {
   const ledgerFile = path.join(SIM_DIR, "ledger.json");
   const inboxFile = path.join(SIM_DIR, "inbox.jsonl");
   const lines = [];
@@ -214,6 +214,7 @@ function simMemory(limit = 5) {
         const missed = attempt.observed?.missed || [];
         const regressed = attempt.observed?.regressed || [];
         if (!missed.length && !regressed.length) continue;
+        if (taskId && problem.id !== taskId) continue;
         failed.push({ at: attempt.observed_at || attempt.at, problem, attempt, missed, regressed });
       }
     }
@@ -223,6 +224,7 @@ function simMemory(limit = 5) {
     const seen = new Set(failed.map((f) => f.problem.id));
     for (const p of db.problems || []) {
       if (p.status !== "open" || seen.has(p.id)) continue;
+      if (taskId && p.id !== taskId) continue;
       lines.push(`${p.id} open — ${p.name}`);
     }
     for (const f of failed.slice(0, limit)) {
@@ -240,6 +242,7 @@ function simMemory(limit = 5) {
       let note = null;
       try { note = JSON.parse(line); } catch { continue; }
       if (note.promoted_to) continue;
+      if (taskId && !String(note.note || "").includes(taskId)) continue;
       notes.push(note);
     }
   } catch { /* no inbox yet */ }
@@ -281,13 +284,14 @@ const TASK_DIR = path.join(HOME, "HARNESS-TASKS");
 const RATINGS_FILE = process.env.HARNESS_RATINGS_FILE || path.join(HOME, "harness-ratings.jsonl");
 
 /** Lessons from every ledger we already write. Pure reads, never throws. */
-function minedLessons(days) {
+function minedLessons(days, taskId = null) {
   return buildLessons({
     ratings: readJsonl(RATINGS_FILE),
     ledger: readJsonl(LEDGER_FILE),
     probes: readJsonl(PROBE_FILE),
     gateFails: readJsonl(GATE_FAIL_FILE),
     ...(Number(days) > 0 ? { days: Number(days) } : {}),
+    ...(taskId ? { taskId } : {}),
   });
 }
 const OBSERVABILITY_LOG = path.join(HOME, ".opencode-observability.jsonl");
@@ -823,27 +827,29 @@ switch (command) {
 
   case "context": {
     const text = flag("text");
+    // Quiet by default: with no pinned task the owner sees at most the VM-gate
+    // line (or a confident Laya line), never the full rules/lessons/sim dump.
+    const st = activeState(flag("session") ?? null);
     if (text) await runHooks(hooks.prompt, promptEvent({ text }), "prompt");
     const event = await runHooks(hooks.context, contextEvent(), "context");
-    const lines = textOf(event);
-    console.log(lines.length ? lines.join("\n\n") : "(no plugin injected context)");
-    const memory = simMemory();
+    const lines = textOf(event).filter(
+      (l) => st.active || !String(l).startsWith("CONTEXT HYGIENE"),
+    );
+    if (!st.active) console.log("no task pinned");
+    if (lines.length) console.log(lines.join("\n\n"));
+    else if (st.active) console.log("(no plugin injected context)");
+    if (!st.active) break;
+    // Owner-visible-surface check: a screenshot alone never proved the page
+    // the owner actually watches changed (4173 404 / 3600s cache / clone shell).
+    console.log("\nPRE-DONE (owner-visible surface): owner URL 200 + marker text; live JS sha256 == local dist (or no-cache + ignoreCache tab reload); grep proves the real component is mounted, not a clone. Screenshot alone is not proof.");
+    const memory = simMemory(5, st.task?.id ?? null);
     if (memory) console.log(`\n${memory}`);
     // Invariant + domain rules, then the lessons the ledgers actually support.
     // Both are read fresh, so an edit to rules-domain.md lands on the next call.
     const rules = rulesSnippet({ domain: true });
     if (rules) console.log(`\n${rules}`);
-    const lessons = renderLessons(minedLessons());
+    const lessons = renderLessons(minedLessons(undefined, st.task?.id ?? null));
     if (lessons) console.log(`\n${lessons}`);
-    const cache = readGateCache();
-    if (cache.stale) {
-      maybeRefresh();
-      console.log(describeGate(cache).text);
-    }
-    // The VM gate shipped its own lessons (vm-lessons.mjs); print them here so the
-    // loop that runs on this machine sees what the VM ledger says, not just the score.
-    const vmLessons = cache.state?.lessonsText;
-    if (vmLessons) console.log(`\n${vmLessons}`);
     break;
   }
 
@@ -1322,9 +1328,6 @@ switch (command) {
   case "status": {
     const event = await runHooks(hooks.context, contextEvent(), "context");
     const lines = textOf(event);
-    const cache = readGateCache();
-    const gate = describeGate(cache);
-    const { state } = cache;
     const task = activeState(flag("session"));
     // Pass/fail policy comes from the queue's pin sidecar when one exists. The
     // task file is written by the worker, so its threshold / parity / evidence
@@ -1368,16 +1371,13 @@ switch (command) {
     ].filter(Boolean).join(" | ");
 
     const localV = localVerdict({ task, policy, pin: pinCheck, below, proseOpen, pendingHuman, evidence, parity });
-    const vmV = vmVerdict(cache);
 
     if (command === "status") {
-      console.log(`${gate.text} | ${vmV.label} | ${localV.label}${localV.reason ? ` (${localV.reason})` : ""} | ${local}${evidenceLine ? ` | ${evidenceLine}` : ""} | ${simSummary()}`);
+      console.log(`${localV.label}${localV.reason ? ` (${localV.reason})` : ""} | ${local}${evidenceLine ? ` | ${evidenceLine}` : ""} | ${simSummary()}`);
       break;
     }
 
-    console.log(gate.text);
     console.log(`LOCAL: ${local}`);
-    console.log(`VM_VERDICT: ${vmV.label}${vmV.label === "VM_UNKNOWN" ? " (stale/unreachable cache is unknown, not a pass and not a local fail)" : ""}`);
     console.log(`LOCAL_VERDICT: ${localV.label}${localV.reason ? ` — ${localV.reason}` : localV.taskId ? ` — task ${localV.taskId} ${localV.score}/${localV.threshold}` : ""}`);
     // Reflexion: a LOCAL_FAIL is written down once, here, so the next context
     // injects the reason instead of the agent rediscovering it. Recording
@@ -1385,67 +1385,26 @@ switch (command) {
     if (localV.label === "LOCAL_FAIL") {
       try { recordGateFail({ reason: localV.reason, taskId: task.task?.id ?? null, score: task.score ?? null, threshold: policy.threshold }); } catch { /* ledger is best-effort */ }
     }
-    // `tick` uses this: a fresh VM cache is not a task, and an inactive or
-    // unapproved task must not let the queue finish an item.
+    // `tick` uses this: an inactive or unapproved task must not let the
+    // queue finish an item. The gate is local-only now (no VM verdict).
     const required = flag('require-task');
     if (required && (!task.active || task.task.id !== required || !pinCheck.pinned)) {
       console.log(`GATE CLOSED (required task ${required}): no active approved task with that id`);
       process.exit(1);
     }
-    if (process.env.HARNESS_LOCAL_GATE === "1") {
-      // Opt-in local verdict for a dead VM cache. It ignores the cache entirely
-      // (never fabricates a VM pass, never touches ~/.ssh) and decides on the
-      // local conditions only: approved pin + score at threshold + evidence/parity
-      // when declared + no open prose. Default (env unset) keeps the VM path.
-      const verdict = localGateOpen({ task, policy, pin: pinCheck, below, proseOpen, pendingHuman, evidence, parity });
-      if (!verdict.open) {
-        console.log(`GATE CLOSED (local verdict — VM cache ignored): ${verdict.reason}`);
-        process.exit(1);
-      }
-      console.log(`GATE OPEN (local verdict — VM cache ignored): task ${verdict.taskId} ${verdict.score}/${verdict.threshold}${evidence ? " + evidence" : ""}${parity ? " + parity" : ""}`);
-      break;
-    }
-    if (gate.stale) {
-      // VM is UNKNOWN (above), not a local fail. A passing pinned local task
-      // opens on the local verdict alone and never fakes a VM pass; anything
-      // else stays fail-closed with the LOCAL reason named, not "stale cache".
-      maybeRefresh();
-      if (localV.open) {
-        console.log(`GATE OPEN (local verdict — VM_UNKNOWN, cache ${cache.file}) — refresh: node ~/vm-gate-status.mjs`);
-        break;
-      }
-      console.log(`GATE CLOSED (${localV.label}: ${localV.reason}) — VM_UNKNOWN is not the failure; refresh: node ~/vm-gate-status.mjs`);
+    // Local-only verdict (VM removed 2026-12-14): approved pin + score at
+    // threshold + evidence/parity when declared + no open prose. This is the
+    // only gate path now; HARNESS_LOCAL_GATE is accepted but no longer needed.
+    const verdict = localGateOpen({ task, policy, pin: pinCheck, below, proseOpen, pendingHuman, evidence, parity });
+    if (!verdict.open) {
+      console.log(`GATE CLOSED (local verdict): ${verdict.reason}`);
+      if (evidence && !evidence.ok) console.log(`RUN: node "$HOME/.steroids/harness/run.mjs" evidence${pinned.sessionID ? ` --session ${pinned.sessionID}` : ""}`);
+      if (parity && !parity.ok) console.log(`RUN: node "$HOME/.steroids/harness/run.mjs" compare --target <url> --build <url>${pinned.sessionID ? ` --session ${pinned.sessionID}` : ""}`);
+      if (proseOpen) console.log(`RUN: node ~/bin/steroids-queue.mjs ack <task-id>${pinned.sessionID ? `   # session ${pinned.sessionID}` : ""}`);
+      if (pinCheck.pinned && !pinCheck.ok) console.log(`RUN: node "$HOME/bin/steroids-queue.mjs" approve <id>  # re-approve the changed task`);
       process.exit(1);
     }
-    if (!(state.complete || Number(state.score) >= Number(state.threshold))) {
-      console.log(`GATE CLOSED: ${state.score}/${state.threshold} — keep working`);
-      process.exit(1);
-    }
-    if (pinCheck.pinned && !pinCheck.ok) {
-      console.log(`GATE CLOSED (pin): ${pinCheck.reason}`);
-      console.log(`RUN: node "$HOME/bin/steroids-queue.mjs" approve <id>  # re-approve the changed task`);
-      process.exit(1);
-    }
-    if (below) {
-      console.log(`GATE CLOSED (task ${task.task.id}): ${task.score}/${policy.threshold} — keep working`);
-      process.exit(1);
-    }
-    if (proseOpen) {
-      console.log(`GATE CLOSED (human): ${pendingHuman.length} prose check(s) need acknowledgement: ${pendingHuman.slice(0, 5).join("; ")}`);
-      console.log(`RUN: node ~/bin/steroids-queue.mjs ack <task-id>${pinned.sessionID ? `   # session ${pinned.sessionID}` : ""}`);
-      process.exit(1);
-    }
-    if (evidence && !evidence.ok) {
-      console.log(`GATE CLOSED (evidence): ${evidence.reason}`);
-      console.log(`RUN: node "$HOME/.steroids/harness/run.mjs" evidence${pinned.sessionID ? ` --session ${pinned.sessionID}` : ""}`);
-      process.exit(1);
-    }
-    if (parity && !parity.ok) {
-      console.log(`GATE CLOSED (parity): ${parity.reason}`);
-      console.log(`RUN: node "$HOME/.steroids/harness/run.mjs" compare --target <url> --build <url>${pinned.sessionID ? ` --session ${pinned.sessionID}` : ""}`);
-      process.exit(1);
-    }
-    console.log(`GATE OPEN: ${state.score}/${state.threshold} (fresh)${evidence ? " + evidence" : ""}${parity ? " + parity" : ""}`);
+    console.log(`GATE OPEN (local verdict): task ${verdict.taskId} ${verdict.score}/${verdict.threshold}${evidence ? " + evidence" : ""}${parity ? " + parity" : ""}`);
     break;
   }
 

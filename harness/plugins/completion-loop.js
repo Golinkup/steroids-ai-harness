@@ -6,6 +6,8 @@
 // Model-agnostic: it hooks OpenCode, not a specific model.
 
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { createQueueOnce } from '../queue-once.mjs';
 import { activeState, writeTask } from '../../evals/harness-score.mjs';
@@ -54,23 +56,19 @@ function scopedState(sessionID) {
   return (sessionID && s.task.sessionID === sessionID) ? s : { active: false };
 }
 
-// Keep in sync with .steroids/harness/gate-cache.mjs GATE_TTL_MS.
-const GATE_TTL_MS = 15 * 60 * 1000;
-
-function vmGateLine() {
+const RUN_MJS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'run.mjs');
+// Hard block (owner ask): the loop may only drain/report done when the real
+// gate exits 0 for this session+task. Score-in-ledger alone is not proof
+// (stale pin/evidence/no-pin all exit 1). Opt out: STEROIDS_GATE_BLOCK=0.
+export function gatePasses(sessionID, taskId, env = process.env) {
+  if (env.STEROIDS_GATE_BLOCK === '0') return true;
+  if (!taskId) return false;
   try {
-    const s = JSON.parse(fs.readFileSync(`${process.env.HOME || '/home/TWIG'}/vm-loop-status.json`, 'utf8'));
-    if (!s.ok) return `VM GATE (${s.vm}): refresh failed — run node ~/vm-gate-status.mjs`;
-    const written = Date.parse(s.ts ?? '');
-    const ageMs = Number.isFinite(written) ? Math.max(0, Date.now() - written) : Infinity;
-    const ageMin = Math.round(ageMs / 60000);
-    // A stale cache is not a passing gate: say so instead of printing the score.
-    if (ageMs > GATE_TTL_MS) {
-      return `VM GATE (${s.vm}): STALE ${ageMin}m old — cached ${s.score}/${s.threshold} is NOT trusted; run node ~/vm-gate-status.mjs`;
-    }
-    return `VM GATE (${s.vm}): ${s.status} score=${s.score}/${s.threshold} complete=${s.complete} next=${s.nextAction} (cached ${ageMin}m ago)`;
-  } catch { return 'VM GATE: no status cache — run node ~/vm-gate-status.mjs'; }
+    execFileSync('node', [RUN_MJS, 'gate', '--session', sessionID ?? '', '--require-task', taskId], { stdio: 'ignore', timeout: 60000 });
+    return true;
+  } catch { return false; }
 }
+
 log({ kind: 'plugin-loaded', id: 'completion-loop', version: 'queue-once-1' });
 
 export function gateText(s, failures = [], waitingOnHuman = []) {
@@ -288,13 +286,30 @@ export default {
     });
     const kick = (sessionID, cur, failures = [], waitingOnHuman = []) =>
       queue.kick(sessionID, cur, `CONTINUATION (Laya gate ${cur.score}/${cur.threshold}): ${gateText(cur, failures, waitingOnHuman)}`);
+    // Ledger says pass but the real gate exits 1: latch NOT VERIFIED, keep
+    // nudging (capped by the same round bookkeeping), never drain silently.
+    function gateFailKick(sessionID, cur) {
+      log({ kind: 'not-verified', sessionID, taskId: cur.task?.id || null, score: cur.score });
+      const st = noteRound(sessionID, cur.task?.id, cur.score, cur.autoRate || {});
+      const why = stuckReason(st);
+      if (why) {
+        recordStuck(sessionID, st, `gate still exits 1 — NOT_VERIFIED: ${why}`);
+        queue.drain(sessionID);
+        kick(sessionID, cur, [`NOT VERIFIED: gate exits 1 for ${cur.task?.id}; ${why}. Do not report done.`]);
+        return;
+      }
+      kick(sessionID, cur, [`gate still exits 1 for ${cur.task?.id} — NOT VERIFIED, do not report done`]);
+    }
 
     await ctx.session.hook('context', (event) => {
-      event.system.push({ type: 'text', text: vmGateLine() });
       const s = scopedState(event.sessionID);
       if (s.active && !s.below && event.sessionID) {
-        drainQueue(event.sessionID, s.score);
-        queue.drain(event.sessionID);
+        if (gatePasses(event.sessionID, s.task?.id)) {
+          drainQueue(event.sessionID, s.score);
+          queue.drain(event.sessionID);
+        } else {
+          event.system.push({ type: 'text', text: `NOT VERIFIED: gate still exits 1 for ${s.task.id} — do not report done. Run: node ~/.steroids/harness/run.mjs gate --session ${event.sessionID} --require-task ${s.task.id}` });
+        }
       }
       if (!s.active || !s.below) return;
       const sessionID = event.sessionID;
@@ -334,8 +349,12 @@ export default {
                 continue;
               }
               if (!cur.below) {
-                queue.drain(sessionID);
-                rounds.delete(sessionID);
+                if (gatePasses(sessionID, cur.task?.id)) {
+                  queue.drain(sessionID);
+                  rounds.delete(sessionID);
+                } else {
+                  gateFailKick(sessionID, cur);
+                }
                 continue;
               }
               // A task with no checks is rated elsewhere (autoloop); keep the
@@ -352,6 +371,7 @@ export default {
               if (why) {
                 recordStuck(sessionID, st, why);
                 queue.drain(sessionID);
+                kick(sessionID, cur, [`NOT VERIFIED: ${why} — do not report done.`]);
                 continue;
               }
               kick(sessionID, cur, cur.autoRate?.failures || [], cur.autoRate?.waitingOnHuman || []);
@@ -395,12 +415,16 @@ export default {
         if (rated.inFlight) continue;
         if (!rated.active) { queue.drain(sessionID); rounds.delete(sessionID); continue; }
         if (rated.pendingHuman?.length || rated.task?.pendingHuman?.length) { notifyPendingHuman(sessionID, rated); continue; }
-        if (!rated.below) { queue.drain(sessionID); rounds.delete(sessionID); continue; }
+        if (!rated.below) {
+          if (gatePasses(sessionID, rated.task?.id)) { queue.drain(sessionID); rounds.delete(sessionID); }
+          else gateFailKick(sessionID, rated);
+          continue;
+        }
         if (rated.autoRate?.unchecked) { kick(sessionID, rated); continue; }
         if (rated.autoRate?.waitingOnHuman?.length && !rated.autoRate?.rated) { notifyHumanWait(sessionID, rated); continue; }
         const st = noteRound(sessionID, rated.task?.id, rated.score, rated.autoRate || {});
         const why = stuckReason(st);
-        if (why) { recordStuck(sessionID, st, why); queue.drain(sessionID); continue; }
+        if (why) { recordStuck(sessionID, st, why); queue.drain(sessionID); kick(sessionID, rated, [`NOT VERIFIED: ${why} — do not report done.`]); continue; }
         kick(sessionID, rated, rated.autoRate?.failures || [], rated.autoRate?.waitingOnHuman || []);
       }
     }

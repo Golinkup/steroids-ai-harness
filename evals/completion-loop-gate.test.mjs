@@ -1,0 +1,64 @@
+// completion-loop-gate.test.mjs — the no-fake-done guards (owner, 2026-12-14):
+// context stays quiet without a pinned task, Laya/Vega below 60% prints
+// nothing, lessons are task-scoped, and the loop only drains on a real
+// `gate` exit 0 (STEROIDS_GATE_BLOCK=0 restores nudge-only behaviour).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildLessons } from '../harness/lessons.mjs';
+import { gatePasses } from '../harness/plugins/completion-loop.js';
+
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+
+test('buildLessons with taskId only returns that task gate failures', () => {
+  const now = new Date().toISOString();
+  const rows = [
+    { label: 'LOCAL_FAIL', reason: 'task t9 40/100 below threshold', taskId: 't9', ts: now },
+    { label: 'LOCAL_FAIL', reason: 'task t9 40/100 below threshold', taskId: 't9', ts: now },
+    { label: 'LOCAL_FAIL', reason: 'task other 0/100 below threshold', taskId: 'other', ts: now },
+    { label: 'LOCAL_FAIL', reason: 'task other 0/100 below threshold', taskId: 'other', ts: now },
+    { label: 'LOCAL_FAIL', reason: 'task other 0/100 below threshold', taskId: 'other', ts: now },
+  ];
+  const scoped = buildLessons({ gateFails: rows, taskId: 't9' });
+  assert.equal(scoped.length, 1);
+  assert.match(scoped[0].text, /GATE t9:/);
+  const all = buildLessons({ gateFails: rows });
+  assert.ok(all.some((l) => /GATE other:/.test(l.text)), 'unscoped call still mines all tasks');
+});
+
+test('gatePasses fails closed without a task and honours the opt-out', () => {
+  assert.equal(gatePasses('ses_x', null, {}), false);
+  assert.equal(gatePasses('ses_x', '', {}), false);
+  assert.equal(gatePasses('ses_x', null, { STEROIDS_GATE_BLOCK: '0' }), true);
+});
+
+test('context output is quiet: no-task line, no VM gate, PRE-DONE surface check', () => {
+  const run = read('harness/run.mjs');
+  assert.match(run, /no task pinned/);
+  assert.ok(!run.includes('describeGate'), 'VM describeGate removed from run.mjs');
+  assert.match(run, /Local-only verdict \(VM removed/);
+  assert.match(run, /PRE-DONE \(owner-visible surface\)/);
+  const hygiene = read('harness/plugins/context-hygiene.js');
+  assert.match(hygiene, /activeState\(event\.sessionID/);
+});
+
+test('Laya hook mutes below 60% and never dumps memory recall', () => {
+  const src = read('harness/plugins/laya-advisor.js');
+  assert.match(src, /\(result\.confidence \?\? 0\) < 0\.60\) return/);
+  assert.match(src, /\(result\.skillConfidence \?\? 0\) >= 0\.60/);
+  assert.ok(!src.includes('LAYA MEMORY RECALL'), 'memory recall must not be printed into context');
+});
+
+test('completion-loop drains only behind gatePasses and latches NOT VERIFIED', () => {
+  const src = read('harness/plugins/completion-loop.js');
+  assert.ok(!src.includes('vmGateLine'), 'VM gate emitter removed from completion-loop');
+  assert.ok(!src.includes('VM GATE'), 'no VM GATE text left in completion-loop');
+  assert.match(src, /STEROIDS_GATE_BLOCK/);
+  const calls = src.match(/gatePasses\(/g) || [];
+  assert.ok(calls.length >= 4, `expected definition + 3 guarded drain sites, got ${calls.length}`);
+  const notVerified = src.match(/NOT VERIFIED/g) || [];
+  assert.ok(notVerified.length >= 3, `expected NOT VERIFIED latches, got ${notVerified.length}`);
+});

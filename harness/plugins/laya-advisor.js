@@ -140,6 +140,7 @@ export default {
           result.skillRoute = `${loaded?.name ?? 'ponytail'}${skill.escalated ? ' (router best-guess)' : ''}`;
           result.skillBody = loaded?.body ?? null;
           log({ kind: 'auto-skill', phase: 'skills', context: text, loaded: result.skillRoute, ...skill });
+          result.skillConfidence = skill.confidence;
           result.skillDetail = `confidence ${(skill.confidence * 100).toFixed(0)}%, scores ${JSON.stringify(skill.probabilities ?? {})}`;
         } catch {
           const loaded = loadSkill(1);
@@ -179,12 +180,16 @@ export default {
       }
       if (!result) return;
       pending.delete(result._sid ?? event.sessionID);
+      // Below 60% the router/Vega is guessing: print nothing. The recall still
+      // fed the router inside ask(); it is not dumped into context anymore.
+      if ((result.confidence ?? 0) < 0.60) return;
       const lines = [
         `LAYA ADVISORY (advisory only — keep working; do not stop for the owner unless the step is destructive or irreversible): ${result.picked} [confidence ${(result.confidence * 100).toFixed(0)}%]`,
-        `LAYA SKILL ROUTE (advisory): ${result.skillRoute ?? 'unavailable'}${result.skillDetail ? ` [${result.skillDetail}]` : ''}`,
       ];
-      if (result.memory) lines.push(`LAYA MEMORY RECALL (what the router saw):\n${result.memory}`);
-      if (result.skillBody) lines.push(`LOADED SKILL (${result.skillRoute}, capped ${MAX_SKILL_CHARS} chars):\n${result.skillBody}`);
+      if ((result.skillConfidence ?? 0) >= 0.60) {
+        lines.push(`LAYA SKILL ROUTE (advisory): ${result.skillRoute ?? 'unavailable'}${result.skillDetail ? ` [${result.skillDetail}]` : ''}`);
+        if (result.skillBody) lines.push(`LOADED SKILL (${result.skillRoute}, capped ${MAX_SKILL_CHARS} chars):\n${result.skillBody}`);
+      }
       event.system.push({ type: 'text', text: lines.join('\n') });
     });
 

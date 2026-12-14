@@ -17,6 +17,9 @@ import { NODE } from '../node-bin.mjs';
 // `tick`/`serve` auto-approve every proposed item (and auto-repin stalled
 // ones, capped), so the queue drains without a human TTY. Opt out with
 // STEROIDS_QUEUE_AUTO_APPROVE=0, which restores the human-only path.
+// Pin also writes+locks steroids.contract.json from the item's runnable
+// checks (unless one exists) so Claude's Stop hook enforces them; opt out
+// with STEROIDS_QUEUE_DONE_INIT=0.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -201,6 +204,21 @@ function pin(item) {
   spawnSync(NODE, [path.join(HOME, "laya-rate.mjs"), "--task", item.id,
     "--session", item.sessionID, "--passed", "0", "--total", String(item.checks.length), "--json"],
     { stdio: "ignore", timeout: 30000 });
+  // Done contract: write+lock steroids.contract.json from this item's
+  // runnable checks so Claude's Stop hook cannot be talked past. Never
+  // overwrite an existing contract — a stale locked one is a human call
+  // (`done reset`/`unlock`). Best-effort: the pin above already landed.
+  if (process.env.STEROIDS_QUEUE_DONE_INIT !== "0" && item.workdir) {
+    try {
+      if (fs.statSync(item.workdir).isDirectory()
+          && !fs.existsSync(path.join(item.workdir, "steroids.contract.json"))) {
+        spawnSync(NODE, [path.join(HARNESS_DIR, "run.mjs"), "done", "init",
+          "--from-queue", item.id, "--lock"],
+          { cwd: item.workdir, stdio: "ignore", timeout: 30000,
+            env: { ...process.env, CLAUDE_PROJECT_DIR: item.workdir } });
+      }
+    } catch { /* no workdir / spawn failed: pin stands without a contract */ }
+  }
 }
 
 // The one place approval happens: pin sha256(goal + checks + workdir +

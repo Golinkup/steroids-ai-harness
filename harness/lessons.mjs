@@ -138,10 +138,13 @@ const short = (cmd, max = 60) => {
  * Weights are deliberately simple: how often it failed, then how recently.
  * Returns [{ kind, text, evidence }] — never throws on a missing ledger.
  */
-export function buildLessons({ ratings = [], ledger = [], probes = [], gateFails = [], max = MAX_LESSONS, days = DEFAULT_WINDOW_DAYS } = {}) {
+export function buildLessons({ ratings = [], ledger = [], probes = [], gateFails = [], max = MAX_LESSONS, days = DEFAULT_WINDOW_DAYS, taskId = null } = {}) {
   const candidates = [];
+  // Task-scoped context: only this task's failures teach. Probes/suites carry
+  // no task id, so they are skipped rather than dumped as unrelated noise.
+  const gateRows = taskId ? gateFails.filter((r) => r.taskId === taskId) : gateFails;
 
-  for (const fail of mineGateFails(gateFails, { days })) {
+  for (const fail of mineGateFails(gateRows, { days })) {
     // Loop rule (3-strikes): one or two failures teach the fix; the third
     // identical failure means the approach is wrong — stop, don't retry it.
     const blocked = fail.fails >= 3;
@@ -156,7 +159,7 @@ export function buildLessons({ ratings = [], ledger = [], probes = [], gateFails
   }
 
   for (const claim of probes) {
-    if (!claim?.winner || claim.winner === "tie") continue;
+    if (taskId || !claim?.winner || claim.winner === "tie") continue;
     const a = Number(claim.a?.score);
     const b = Number(claim.b?.score);
     if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) continue;
@@ -170,7 +173,7 @@ export function buildLessons({ ratings = [], ledger = [], probes = [], gateFails
     });
   }
 
-  for (const suite of mineSuites(ratings, { days })) {
+  for (const suite of taskId ? [] : mineSuites(ratings, { days })) {
     candidates.push({
       kind: "suite",
       weight: suite.failRate,
@@ -179,7 +182,7 @@ export function buildLessons({ ratings = [], ledger = [], probes = [], gateFails
     });
   }
 
-  for (const task of mineTasks(ledger, { days }).filter((t) => t.runs >= MIN_TASK_RUNS)) {
+  for (const task of mineTasks(taskId ? ledger.filter((r) => r.taskId === taskId) : ledger, { days }).filter((t) => t.runs >= MIN_TASK_RUNS)) {
     candidates.push({
       kind: "task",
       // Raw failure count, not rate: 183 failures of 437 is the strongest

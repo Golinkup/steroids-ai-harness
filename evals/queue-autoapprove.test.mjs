@@ -164,6 +164,46 @@ test('approve --auto works without a TTY and stamps approvedBy; plain approve st
   assert.equal(envelope.approvedBy, 'harness-auto');
 });
 
+test('pin writes+locks steroids.contract.json from runnable checks into a real workdir', (t) => {
+  const dir = scratch(t);
+  const work = mkdtempSync(path.join(tmpdir(), 'qwork-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const it = structuredClone(PROPOSED);
+  it.workdir = work;
+  seed(dir, [it]);
+  const r = spawn(dir, ['tick']);
+  assert.equal(r.status, 0, r.out);
+  const contract = JSON.parse(readFileSync(path.join(work, 'steroids.contract.json'), 'utf8'));
+  assert.equal(contract.goal, it.goal);
+  assert.deepEqual(contract.checks.map((c) => c.run), ['true', 'node --version']);
+  assert.equal(contract.limits.max_blocks, 12);
+  assert.ok(existsSync(path.join(dir, '.steroids', 'locks')), 'contract lock written under HOME');
+});
+
+test('pin never overwrites an existing contract; STEROIDS_QUEUE_DONE_INIT=0 writes none', (t) => {
+  const dir = scratch(t);
+  const work = mkdtempSync(path.join(tmpdir(), 'qwork-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  writeFileSync(path.join(work, 'steroids.contract.json'),
+    `${JSON.stringify({ goal: 'pre-existing', checks: [{ id: 'x', run: 'true' }], limits: { max_blocks: 12 } }, null, 2)}\n`);
+  const it = structuredClone(PROPOSED);
+  it.workdir = work;
+  seed(dir, [it]);
+  const r = spawn(dir, ['tick']);
+  assert.equal(r.status, 0, r.out);
+  assert.match(readFileSync(path.join(work, 'steroids.contract.json'), 'utf8'), /pre-existing/);
+
+  const dir2 = scratch(t);
+  const work2 = mkdtempSync(path.join(tmpdir(), 'qwork-'));
+  t.after(() => rmSync(work2, { recursive: true, force: true }));
+  const it2 = structuredClone(PROPOSED);
+  it2.workdir = work2;
+  seed(dir2, [it2]);
+  const r2 = spawn(dir2, ['tick'], { STEROIDS_QUEUE_DONE_INIT: '0' });
+  assert.equal(r2.status, 0, r2.out);
+  assert.equal(existsSync(path.join(work2, 'steroids.contract.json')), false);
+});
+
 test('the real ~/.local/state/steroids-247/queue.json is not touched by any spawn', () => {
   const after = realQueueSnapshot();
   if (realBefore === null) {

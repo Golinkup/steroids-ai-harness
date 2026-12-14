@@ -3,6 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { activeState } from '../../evals/harness-score.mjs';
 
 const AUDIT = path.join(process.env.HOME || '/home/TWIG', '.opencode-audit.jsonl');
 
@@ -23,6 +24,8 @@ export default {
   async setup(ctx) {
     try { fs.appendFileSync(AUDIT, `${JSON.stringify({ ts: new Date().toISOString(), kind: 'plugin-loaded', id: 'context-hygiene' })}\n`); } catch { /* no-op */ }
     await ctx.session.hook('context', (event) => {
+      // No pinned task: stay silent (the CLI context prints "no task pinned").
+      try { if (!activeState(event.sessionID ?? null).active) return; } catch { /* legacy global */ }
       event.system.push({ type: 'text', text: RULE });
     });
   },
