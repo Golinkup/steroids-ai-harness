@@ -1,0 +1,37 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"/home/twigrapper/Projects/steroids-ai-harness/harness/run.mjs\" done hook",
+            "timeout": 900
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"/home/twigrapper/Projects/steroids-ai-harness/harness/done/claude-context.mjs\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"/home/twigrapper/Projects/steroids-ai-harness/harness/done/claude-context.mjs\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
