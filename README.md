@@ -6,6 +6,7 @@
 
 A thin enforcement layer for AI coding agents: you write the definition of done, the harness runs it itself — tests, build, a real browser with a screenshot — and the agent is **blocked from stopping** until it passes.
 
+[![Claude Code](https://img.shields.io/badge/Claude_Code-Stop_hook-D97757)](docs/guides.md#enforce-done-with-the-stop-hook)
 [![OpenCode](https://img.shields.io/badge/OpenCode-plugins-3b82f6)](INSTALL.md#steroids-agent-in-opencode)
 [![Cline CLI](https://img.shields.io/badge/Cline_CLI-plugin-2f4b7c)](CLINE-PLUGIN.md)
 [![Local-first](https://img.shields.io/badge/local--first-gate_runs_offline-16a34a)](#what-it-takes-space-and-compute)
