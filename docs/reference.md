@@ -138,8 +138,11 @@ with no API key read or sent — the local proxy injects auth): it preflights
 120 s), worst case 36 model calls (6 tasks × (1 alone + 5 loop)), stopping
 at pass. Each arm is judged by executed `node test.mjs` under the locked
 contract plus a sha256 integrity check that the sandbox `test.mjs` matches
-the task fixture. The real-model arm's result is not yet published — report
-only measured results.
+the task fixture. The real-model arm has one measured run
+(`nv-inkling-mini`, 2026-12-15): pre-registered criteria missed and every
+call timed out client-side under upstream 429s, so it is an invalid
+capability measurement, not a result about the loop —
+[docs/pilot-results-2026-12-15-real-model-arm.md](pilot-results-2026-12-15-real-model-arm.md).
 
 ## sessions
 

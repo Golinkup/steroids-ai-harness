@@ -130,8 +130,10 @@ self-report: `probe` runs two commands under identical conditions and
 decides by numbers; `compare` does the same for two builds;
 `eval abc|code` runs deterministic checks (exit 0 only if every ABC
 check passes); `eval run --suite pilot` runs the measured scripted
-weak-executor pilot (real-model arm opt-in via `STEROIDS_EVAL_MODEL`,
-result not yet published); `llm-judge` and `agent-judge` without
+weak-executor pilot; the real-model arm is opt-in via `STEROIDS_EVAL_MODEL`
+and has one measured invalid run (upstream 429s — see
+[pilot-results-2026-12-15-real-model-arm.md](pilot-results-2026-12-15-real-model-arm.md));
+`llm-judge` and `agent-judge` without
 `--results` report unverifiable (exit 3) rather than faking a pass when
 they cannot judge. `craft` characterizes a visual target, improves
 against it, and verifies — REA engines only, never a gate. `doctor` is
