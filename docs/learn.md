@@ -129,11 +129,13 @@ Claims about sessions are scored against executed evidence, not
 self-report: `probe` runs two commands under identical conditions and
 decides by numbers; `compare` does the same for two builds;
 `eval abc|code` runs deterministic checks (exit 0 only if every ABC
-check passes); `llm-judge` and `agent-judge` report unverifiable
-(exit 3) rather than faking a pass when they cannot judge. `craft`
-characterizes a visual target, improves against it, and verifies —
-REF-engines only, never a gate. `doctor` is the CI-safe environment
-health check.
+check passes); `eval run --suite pilot` runs the measured scripted
+weak-executor pilot (real-model arm opt-in via `STEROIDS_EVAL_MODEL`,
+result not yet published); `llm-judge` and `agent-judge` without
+`--results` report unverifiable (exit 3) rather than faking a pass when
+they cannot judge. `craft` characterizes a visual target, improves
+against it, and verifies — REA engines only, never a gate. `doctor` is
+the CI-safe environment health check.
 
 → [probe](reference.md#probe) · [compare](reference.md#compare) · [eval](reference.md#eval) · [craft](reference.md#craft) · [doctor](reference.md#doctor)
 

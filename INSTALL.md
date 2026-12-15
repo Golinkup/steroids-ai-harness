@@ -162,8 +162,10 @@ The launcher pins `LAYA_PRELOAD=1`. Since 2026-12-11 it defaults to the
 to vegaml's engine inside the laya package instead of the classic encoder
 checkpoints. Set `LAYA_VEGA_DEFAULT=0` for the old behaviour
 (`LAYA_MODELS=english`, `LAYA_DEFAULT_MODEL=english`, local checkpoint in
-`~/laya/models`). Startup waits in `laya-core.mjs` and both `laya-advisor.js`
-copies were raised to 60 seconds so the model has time to load.
+`~/laya/models`); harness clients still request `model: "vega"` per call and
+reject route-less classic decision answers (deterministic fallback covers them).
+Startup waits in `laya-core.mjs` and both `laya-advisor.js` copies were raised
+to 60 seconds so the model has time to load.
 
 ### System-1 stack: Vega (Before/During) + CLM-8B (After)
 
@@ -205,14 +207,18 @@ SDK (GLM) instead of the upstream checkpoints — and says so in every response
 (`routing.standin: true`, `model: "glm-standin …"`):
 
 ```bash
-npm run laya    # binds 127.0.0.1:8766 — the real Laya port
+npm run laya    # binds 127.0.0.1:8767 by default (LAYA_GATEWAY_PORT)
 ```
 
-- Port takeover, not a fight: if the real model is running (`laya-server.mjs`),
-  the gateway cannot bind and exits quietly — the real model stays in charge.
-- `askLaya` / `askChoice` find it automatically (they already probe 8766). For
-  real image captions instead of the Pillow structural fallback, point
-  vision-core at it: `export LAYA_VISION_URL=http://127.0.0.1:8766/v1/chat/completions`.
+- Separate port, no shadowing: the stand-in defaults to **8767** (`LAYA_GATEWAY_PORT`)
+  so it never shadows the real Vega/Laya server on `:8766`. Only set
+  `LAYA_GATEWAY_PORT=8766` if you intend to replace the real server; if that
+  port is already owned by `laya-server.mjs`, the gateway cannot bind and exits
+  quietly — the real server stays in charge.
+- Point clients at it explicitly: `askLaya` / `askChoice` probe `LOCAL_JEV_PORT`
+  (default `8766`), so run them with `LOCAL_JEV_PORT=8767` when using the
+  stand-in. For real image captions instead of the Pillow structural fallback,
+  point vision-core at it: `export LAYA_VISION_URL=http://127.0.0.1:8767/v1/chat/completions`.
 - The z-ai SDK is resolved dynamically and is OPTIONAL: without it the endpoints
   return a structured 503 and the harness falls back exactly as designed
   (Pillow captions, choice-B fallback). Zero new runtime dependencies.

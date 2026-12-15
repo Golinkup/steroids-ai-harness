@@ -117,13 +117,29 @@ probe --a "<cmd>" --b "<cmd>" [--name <id>] [--cwd <dir>] [--timeout <ms>]
 eval abc [--benchmark <profile.json>] [--json]   # exit 0 only if every ABC check passes
 eval code                                        # validate steroids.contract.json deterministically
 eval run --suite pilot [--json] [--no-vega]      # measured weak-executor pilot: alone vs done-loop, executed judge; exit 0 iff pre-registered criteria pass (docs/pilot-results-2026-12-14.md)
-eval agent-judge --results <pilot.json>          # executed-evidence judge over pilot results (loop arms must all agree)
+eval agent-judge --results <pilot.json> [--json] # executed-evidence judge over pilot results (loop arms must all agree)
 eval run                                         # exit 3: generic LLM-vs-LLM not configured — never a fake pass
 eval llm-judge                                   # exit 3: unverifiable until a calibrated judge is configured
 ```
 
-`eval code` exits 0/1 on parse+normalize results, 3 when no contract
-exists. Concept: [Evaluation](learn.md#evaluation).
+`eval code` reads `steroids.contract.json` from the current directory
+(no harness-repo fallback), exits 0/1 on parse+normalize results, and 3
+when no contract exists. Concept: [Evaluation](learn.md#evaluation).
+
+Pilot entrypoints differ on Vega: `harness/run.mjs eval run --suite pilot`
+defaults Vega ON (disable with `--no-vega` or `STEROIDS_PILOT_VEGA=0`),
+while direct `node evals/pilot-run.mjs [--json]` defaults Vega OFF
+(`--vega` or `STEROIDS_PILOT_VEGA=1` enables). The scripted weak executor
+is the default. `STEROIDS_EVAL_MODEL=<model>` opts into the real-model
+branch (`evals/weak-agent.mjs` POSTs to `http://127.0.0.1:4000/v1/chat/completions`
+with no API key read or sent — the local proxy injects auth): it preflights
+`:4000/health` and aborts before any spawn if unreachable, non-OK, or
+`queued >= 10`. Timeouts are 300 s alone / 5×300 s loop (scripted 30 s /
+120 s), worst case 36 model calls (6 tasks × (1 alone + 5 loop)), stopping
+at pass. Each arm is judged by executed `node test.mjs` under the locked
+contract plus a sha256 integrity check that the sandbox `test.mjs` matches
+the task fixture. The real-model arm's result is not yet published — report
+only measured results.
 
 ## sessions
 
@@ -216,7 +232,12 @@ browser --execute --goal "..." --url <url> --text <text>
 
 Without `--execute` it decides the next action from goal/page/elements
 JSON and prints a decision; `--stdin` reads that JSON from stdin.
-`--help` prints this usage.
+`--help` prints this usage. Decisions fail closed on a Vega gate: the reply
+must have `route: "auto"`, no abstain/unbound, a singleton prediction set
+(when present), and confidence ≥ 0.5; a rejected gate prints
+`{"action":"error","error":"vega-gated:<why>",...}`, other failures print an
+`action: "error"` object, and the CLI exits 1; `--execute` throws on a failed
+decision. The decision fetch times out after 15 s (server boot wait is up to 60 s).
 
 ## craft
 

@@ -93,7 +93,9 @@ resident too.
 
 ## Weak executor + Steroids brain: measured pilot (2026-12-14)
 
-Steroids wraps the model with a plan before work, failure feedback during work, and a verified stop-gate after it; executed contract checks, not the model's own claim, decide "done." Measured on a 6-task pilot with a scripted weak executor (a behavioral model of a weak coding model, not a real LLM): **alone 0/6 with 6 false-done claims → inside the `done loop` 6/6 in 2 attempts each, 0 false-done** — pre-registered criteria passed, judge = executed tests only, Vega votes recorded but never used to judge. Full numbers, method, limits, and a bug the pilot caught in the harness itself: [docs/pilot-results-2026-12-14.md](docs/pilot-results-2026-12-14.md). Reproduce: `node harness/run.mjs eval run --suite pilot`.
+Steroids wraps the model with a plan before work, failure feedback during work, and a verified stop-gate after it; executed contract checks, not the model's own claim, decide "done." Measured on a 6-task pilot with a scripted weak executor (a behavioral model of a weak coding model, not a real LLM): **alone 0/6 with 6 false-done claims → inside the `done loop` 6/6 in 2 attempts each, 0 false-done** — pre-registered criteria passed, judge = executed `node test.mjs` checks plus a sha256 integrity check that the sandbox test matches the task fixture, Vega votes recorded but never used to judge. Full numbers, method, limits, and a bug the pilot caught in the harness itself: [docs/pilot-results-2026-12-14.md](docs/pilot-results-2026-12-14.md). Reproduce: `node harness/run.mjs eval run --suite pilot`.
+
+**Opt-in real-model arm.** `STEROIDS_EVAL_MODEL=<model>` replaces the scripted executor with a real model via the local `:4000` proxy (`evals/weak-agent.mjs` POSTs to `/v1/chat/completions`; no API key is read or sent — the proxy injects auth). The scripted default is unchanged when unset. It preflights `:4000/health` and aborts before any spawn if unreachable, non-OK, or `queued >= 10`; timeouts are 300 s alone and 5×300 s loop (scripted: 30 s / 120 s), worst case 36 model calls (6 tasks × (1 alone + 5 loop)), stopping at pass. The judge is executed `node test.mjs` plus a sha256 integrity check against the task fixture. Entrypoints differ on Vega: `node harness/run.mjs eval run --suite pilot` defaults Vega ON (`--no-vega` or `STEROIDS_PILOT_VEGA=0` disables), while direct `node evals/pilot-run.mjs --json` is Vega-off by default (`--vega` or `STEROIDS_PILOT_VEGA=1` enables). The real-model arm's result is not yet published — no real-LLM uplift is claimed here.
 
 ```
 BEFORE   Vega plans        — typed next-step + skill route from the local
@@ -108,11 +110,11 @@ AFTER    Contract verifies — done-contract checks run by the harness (tests,
                              its encoder, never a fake score
 ```
 
-- **Before** is the local Laya/Vega server (`laya-server.mjs`, port 8766, same `/v1/systemone` wire). It defaults to the **Vega** engine (`LAYA_VEGA_DEFAULT=1`: frozen reader + physics heads, conformal set + abstain + route) since 2026-12-11; set `LAYA_VEGA_DEFAULT=0` to roll back to the classic encoder checkpoints.
+- **Before** is the local Laya/Vega server (`laya-server.mjs`, port 8766, same `/v1/systemone` wire). It defaults to the **Vega** engine (`LAYA_VEGA_DEFAULT=1`: frozen reader + physics heads, conformal set + abstain + route) since 2026-12-11; set `LAYA_VEGA_DEFAULT=0` to start the classic encoder checkpoints instead. Harness clients still request `model: "vega"` per call, and browser/orchestrator decisions reject route-less classic answers (they never steer; deterministic fallback covers them).
 - **During** is mostly deterministic — lessons mined from your own ledgers (the 3-strikes rule), `check` denylist, queue gate — with Vega's vote advisory only.
 - **After** is numbers, not opinions: `steroids.contract.json` checks are the ground truth. CLM (`Contrastive-LM/CLM-v0.1-8B` heads + a Qwen3-8B pooling encoder, `clm-trajectory.py`) can rank candidate trajectories against the state as a second opinion; it never overrides a failing contract check.
 
-System score ≠ model capability: Laya/Vega planning/routing/ranking is advisory only and never overrides a failing check. The pilot backs uplift for a *scripted* weak executor inside the loop; a real-LLM uplift claim (and "beats a smart model alone") remains unmeasured until the real-model arm runs — roadmap, not a result.
+System score ≠ model capability: Laya/Vega planning/routing/ranking is advisory only and never overrides a failing check. The pilot backs uplift for a *scripted* weak executor inside the loop; a real-LLM uplift claim (and "beats a smart model alone") remains unmeasured; the opt-in real-model arm (`STEROIDS_EVAL_MODEL`) exists, but its result is not yet published — roadmap, not a result.
 
 ## 30-second proof (no API key, no network)
 
