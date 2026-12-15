@@ -706,12 +706,14 @@ async function runEvalCommand(subcommand) {
     }
     case 'code': {
       // Deterministic evals on real executed evidence: the project contract
-      // (cwd first, then this repo) must parse AND pass contract normalize().
+      // in cwd must parse AND pass contract normalize(). No fallback to this
+      // repo's own contract: an empty project must read as unverifiable (3),
+      // not pass by evaluating the harness repo from anywhere on disk.
       const { normalize } = await import(path.join(HERE, 'done', 'contract.mjs'));
-      const candidates = [path.join(process.cwd(), 'steroids.contract.json'), path.join(HERE, '..', 'steroids.contract.json')];
+      const candidates = [path.join(process.cwd(), 'steroids.contract.json')];
       const found = candidates.find((f) => existsSync(f));
       if (!found) {
-        console.error('eval code: no steroids.contract.json in cwd or harness repo — nothing to evaluate');
+        console.error('eval code: no steroids.contract.json in cwd — nothing to evaluate');
         process.exit(3);
       }
       let parsed = null, parseError = null;
