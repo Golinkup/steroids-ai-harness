@@ -22,7 +22,10 @@
 // without it, /health reports sdk:false and every POST returns a structured 503 so
 // the harness falls back exactly as designed (Pillow captions, choice-B fallback).
 //
-//   node laya-local-gateway.mjs            # serve on 127.0.0.1:$LAYA_GATEWAY_PORT (8799)
+// Stand-in must never shadow Vega :8766. Default port is 8767. Only set
+// LAYA_GATEWAY_PORT=8766 explicitly if you intend to replace the real server.
+//
+//   node laya-local-gateway.mjs            # serve on 127.0.0.1:$LAYA_GATEWAY_PORT (8767)
 //   npm run laya                           # same, via package.json
 
 import http from "node:http";
@@ -32,11 +35,10 @@ import os from "node:os";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
-// Same default port as the real Laya server (LOCAL_JEV_PORT): whoever binds it
-// first wins. If the real ~/laya model is running, this gateway fails to bind and
-// exits, leaving the real model in charge; otherwise the stand-in owns the port
-// and laya-core's health probe finds it automatically.
-const PORT = Number(process.env.LAYA_GATEWAY_PORT || process.env.LOCAL_JEV_PORT || 8766);
+// Stand-in defaults to 8767, NOT the real Vega/Laya server on :8766
+// (first-binder-wins would silently shadow it). Set LAYA_GATEWAY_PORT=8766
+// explicitly only if you intend to replace the real server.
+const PORT = Number(process.env.LAYA_GATEWAY_PORT || 8767);
 const HOST = process.env.LAYA_GATEWAY_HOST || "127.0.0.1";
 const MAX_BODY = 16 * 1024 * 1024; // images arrive as base64 data URLs
 const CALL_TIMEOUT_MS = Number(process.env.LAYA_GATEWAY_TIMEOUT_MS || 45000);
