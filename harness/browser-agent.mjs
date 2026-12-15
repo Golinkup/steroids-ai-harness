@@ -25,6 +25,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { askChoice } from './core/laya-core.mjs';
+import { acceptVegaChoice } from './core/orchestrator-core.mjs';
 
 const DEFAULT_INSTRUCTIONS =
   'Pick the single next browser action that advances the goal. ' +
@@ -78,17 +79,23 @@ export function buildDecisionInput({
   return { stateText, criteria, options };
 }
 
-export async function decide(input = {}) {
+export async function decide(input = {}, { ask = askChoice, minConfidence = 0.5 } = {}) {
   const { stateText, criteria, options } = buildDecisionInput(input);
-  const reply = await askChoice({
-    stateText,
-    instructions: input.instructions || DEFAULT_INSTRUCTIONS,
-    criteria,
-    question: 'action',
-  });
+  let reply;
+  try {
+    reply = await ask({
+      stateText,
+      instructions: input.instructions || DEFAULT_INSTRUCTIONS,
+      criteria,
+      question: 'action',
+      timeoutMs: 15000,
+    });
+  } catch (e) {
+    return { action: 'error', error: String(e?.message ?? e), elapsedMs: undefined };
+  }
 
-  const chosen = options.find((o) => o.key === reply.choice);
-  const ranked = Object.entries(reply.probabilities || {})
+  const chosen = options.find((o) => o.key === reply?.choice);
+  const ranked = Object.entries(reply?.probabilities || {})
     .sort((a, b) => Number(b[1]) - Number(a[1]))
     .slice(0, 5)
     .map(([key, probability]) => {
@@ -96,7 +103,23 @@ export async function decide(input = {}) {
       return { key, label: o?.label ?? key, probability: Number(probability) };
     });
 
-  if (reply.error) return { action: 'error', error: reply.error, elapsedMs: reply.elapsedMs };
+  if (reply?.error) return { action: 'error', error: reply.error, elapsedMs: reply.elapsedMs };
+
+  const gate = acceptVegaChoice(reply, { validChoices: new Set(Object.keys(criteria)), minConfidence });
+  const predictionSet = reply?.predictionSet ?? reply?.prediction_set ?? null;
+  if (!gate.ok) return {
+    action: 'error',
+    error: 'vega-gated:' + gate.why,
+    why: gate.why,
+    choice: reply?.choice ?? null,
+    confidence: Number(reply?.confidence ?? 0),
+    route: reply?.route ?? null,
+    abstain: reply?.abstain ?? false,
+    predictionSet,
+    probabilities: reply?.probabilities || {},
+    top: ranked,
+    elapsedMs: reply?.elapsedMs,
+  };
 
   return {
     action: chosen?.key === 'done' ? 'done' : chosen?.element?.op === 'type' ? 'type' : 'click',
@@ -108,6 +131,10 @@ export async function decide(input = {}) {
     model: reply.model ?? null,
     routing: reply.routing?.model ?? null,
     elapsedMs: reply.elapsedMs,
+    route: reply.route ?? null,
+    abstain: reply.abstain ?? false,
+    predictionSet,
+    why: 'route-auto-singleton',
   };
 }
 
@@ -268,6 +295,7 @@ export async function runBrowserGoal({ goal = '', sessionId, url = '', text = ''
     let result;
     for (;;) {
       decision = await decideAction({ goal, elements: page.elements, page: `${page.title}\n${page.url}\n${page.text}`, history });
+      if (decision.action === 'error') throw new Error(decision.error);
       try {
         result = await doAct(sessionId, decision, text);
         break;

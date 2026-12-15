@@ -28,7 +28,7 @@ export function createQueueOnce({
     try { log({ kind: "queue-kick", sessionID, count, message: row.message.slice(0, 200) }); } catch { /* never block */ }
     // Fire-and-forget: a live runtime receives a continuation turn; the CLI
     // shim's prompt is a no-op and returns immediately.
-    try { void ctx?.session?.prompt?.(row.message, sessionID); } catch { /* ignore */ }
+    try { ctx?.session?.prompt?.({ sessionID, parts: [{ type: "text", text: row.message }] })?.catch?.(() => {}); } catch { /* ignore */ }
     return true;
   }
 
