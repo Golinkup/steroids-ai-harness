@@ -16,7 +16,14 @@ import { scoreEvidence, scoreSuite, parseTap, THRESHOLD, LEDGER_FILE, HOME, veri
 
 const PORT = Number(process.env.LOCAL_JEV_PORT || 8766);
 const URL = `http://127.0.0.1:${PORT}/v1/systemone`;
-const SERVER = `${process.env.HOME || '/home/TWIG'}/.local/share/laya/server-v2.mjs`;
+// Resolve the launcher from the repo first (the same mechanism as
+// harness/core/laya-core.mjs) so a host without the installed symlink still
+// starts the real server; the installed path stays only as a fallback.
+// globalThis.URL, because `URL` is already taken by the endpoint constant above.
+const SERVER_REPO = new globalThis.URL('./laya-server.mjs', import.meta.url).pathname;
+const SERVER = fs.existsSync(SERVER_REPO)
+  ? SERVER_REPO
+  : `${process.env.HOME || '/home/TWIG'}/.local/share/laya/server-v2.mjs`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function health() {
@@ -25,8 +32,12 @@ async function health() {
 }
 async function ensure() {
   if (await health()) return;
-  const { spawn } = await import('node:child_process');
-  spawn(NODE, [SERVER], { detached: true, stdio: 'ignore' }).unref();
+  // Neither the repo copy nor the installed launcher is present: nothing to
+  // start, so fall through to the same failure as before (never a fake answer).
+  if (fs.existsSync(SERVER)) {
+    const { spawn } = await import('node:child_process');
+    spawn(NODE, [SERVER], { detached: true, stdio: 'ignore' }).unref();
+  }
   for (let i = 0; i < 20; i++) { await sleep(150); if (await health()) return; }
   throw new Error(`Laya not reachable on ${PORT}`);
 }
