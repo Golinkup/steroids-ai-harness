@@ -113,10 +113,12 @@ export function packetText(p) {
  * (route=auto singleton) is deliberately stricter than the advisor's 0.60
  * print threshold: a tied or multi-option prediction set never steers.
  */
-export function acceptVegaChoice(raw, { minConfidence = 0.5, minMargin = 0.15 } = {}) {
+export function acceptVegaChoice(raw, { minConfidence = 0.5, validChoices } = {}) {
   if (!raw || typeof raw !== 'object') return { ok: false, why: 'no-answer' };
   if (raw.error) return { ok: false, why: 'transport-error' };
-  if (!(raw.choice in NEXT_ACTIONS)) return { ok: false, why: 'no-choice' };
+  const valid = validChoices ?? NEXT_ACTIONS;
+  const choiceOk = valid instanceof Set ? valid.has(raw.choice) : Array.isArray(valid) ? valid.includes(raw.choice) : raw.choice in valid;
+  if (!choiceOk) return { ok: false, why: 'no-choice' };
   if (raw.abstain === true) return { ok: false, why: 'abstain' };
   if (raw.unbound === true) return { ok: false, why: 'unbound' };
   const ps = raw.predictionSet ?? raw.prediction_set;
@@ -129,15 +131,10 @@ export function acceptVegaChoice(raw, { minConfidence = 0.5, minMargin = 0.15 } 
     if (confidence < minConfidence) return { ok: false, why: 'confidence' };
     return { ok: true, why: 'route-auto-singleton' };
   }
-  // Classic encoder / no route fields: confidence + margin over second place.
-  const ranked = Object.entries(raw.probabilities || {})
-    .map(([k, v]) => [k, Number(v)]).filter(([, v]) => Number.isFinite(v))
-    .sort((a, b) => b[1] - a[1]);
-  const top = ranked[0]?.[1] ?? confidence;
-  const second = ranked[1]?.[1] ?? 0;
-  if (top < 0.6) return { ok: false, why: 'confidence' };
-  if (top - second < minMargin) return { ok: false, why: 'tied-or-thin-margin' };
-  return { ok: true, why: 'confidence-margin' };
+  // No route fields = classic-encoder-shaped answer. Under the Vega-only
+  // default such answers never steer (grill verdict: their gated commits
+  // measured 2/6 right); the deterministic fallback covers them.
+  return { ok: false, why: 'no-route-fields' };
 }
 
 /** Deterministic fallback from the packet alone (same >= 2 -> change tack). */

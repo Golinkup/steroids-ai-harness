@@ -57,9 +57,10 @@ async function healthy() {
 }
 
 async function ensureServer() {
-  if (await healthy()) return;
+  if (await healthy()) return true;
   spawn(NODE, [SERVER], { detached: true, stdio: 'ignore' }).unref();
-  for (let i = 0; i < 120; i++) { await sleep(500); if (await healthy()) return; }
+  for (let i = 0; i < 120; i++) { await sleep(500); if (await healthy()) return true; }
+  return false;
 }
 
 function log(row) {
@@ -80,7 +81,10 @@ function recall(text) {
 }
 
 async function ask(text, options, phase) {
-  await ensureServer();
+  // Vega did not come up: fail closed now (the caller logs an advisor-error
+  // line and marks the step unchecked) instead of waiting out the fetch
+  // timeout after a 60s boot poll. Mirrors laya-core.mjs askChoice.
+  if (!(await ensureServer())) throw new Error('laya unavailable (server did not start)');
   const remembered = recall(text);
   if (remembered) text = `${text}\n\nDURABLE MEMORY (from prior sessions):\n${remembered}`;
   const criteria = {};
@@ -88,11 +92,20 @@ async function ask(text, options, phase) {
   const res = await fetch(ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ state: { new_message: { text: `${phase}: ${text}` } }, questions: { route: { type: 'choice', instructions: 'Choose the best route for this tool call.', criteria } } }),
+    // Vega-only default (grill verdict): name the engine per-request; the
+    // route/abstain gating below only exists on Vega replies.
+    body: JSON.stringify({ model: 'vega', state: { new_message: { text: `${phase}: ${text}` } }, questions: { path: { type: 'choice', instructions: 'Choose the best route for this tool call.', criteria } } }),
     signal: AbortSignal.timeout(15000), // Vega inference is variable 1-6s/call (classic encoder was <1s); 3s timed out and dropped the advisory
   });
+  // Non-2xx (Vega answers 400 "request body must be an object with a
+  // 'questions' field") still parses as JSON, so without this check the reply
+  // carries no answers and the step degrades to a mute with no audit line.
+  if (!res.ok) {
+    const detail = String(await res.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 200);
+    throw new Error(`Vega HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
+  }
   const reply = await res.json();
-  const a = reply?.answers?.route;
+  const a = reply?.answers?.path;
   if (!a) return { picked: 'ESCALATE — no answer', confidence: 0, escalated: true };
   const p = Object.entries(a.probabilities || {}).sort((x, y) => y[1] - x[1]);
   const tied = p.length > 1 && Math.abs(p[0][1] - p[1][1]) <= 0.01;
@@ -105,6 +118,15 @@ async function ask(text, options, phase) {
     escalated,
     probabilities: a.probabilities,
     memory: remembered,
+    // Vega decision fields (route/abstain/prediction set): the advisory gates on
+    // these, never on confidence alone. Absent on classic encoders.
+    route: a.route ?? null,
+    abstain: a.abstain ?? null,
+    unbound: a.unbound ?? null,
+    predictionSet: a.prediction_set ?? null,
+    routeReason: a.route_reason ?? null,
+    model: reply?.model,
+    routing: reply?.routing,
   };
 }
 
@@ -208,6 +230,10 @@ export default {
         event.system.push({ type: 'text', text: 'LAYA: Vega unavailable this step — UNCHECKED. Proceed with the smallest verified step; do not claim done without running checks.' });
         return;
       }
+      // An abstain or a non-auto route means Vega declined to commit: treat it
+      // exactly like a low-confidence result — muted, never injected as advice.
+      // The decision fields still land in the auto-before log for review.
+      if (result.abstain === true || (result.route != null && result.route !== 'auto')) return;
       if ((result.confidence ?? 0) < 0.60) return;
       const lines = [
         `LAYA ADVISORY (advisory only — keep working; do not stop for the owner unless the step is destructive or irreversible): ${result.picked} [confidence ${(result.confidence * 100).toFixed(0)}%]`,

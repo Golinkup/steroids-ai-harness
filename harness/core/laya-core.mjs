@@ -87,12 +87,18 @@ export async function askLaya(phase, contextObj, options = {}) {
     }
   })();
 
-  await ensureServer();
+  if (!(await ensureServer())) {
+    logCheckin('laya-ask-fallback', { phase, error: 'laya unavailable (server did not start)', taskDesc });
+    return { choice: 'B', confidence: 0, escalated: true, probabilities: {}, memory: [], query: base, fallback: true, picked: criteria.B };
+  }
   try {
     const res = await fetch(URL, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
+        // Vega-only default (grill verdict): name the engine per-request so a
+        // classic-default server start cannot silently serve English here.
+        model: 'vega',
         state: { new_message: { text: base } },
         questions: {
           next: { type: 'choice', instructions: 'Choose the best next action for this agent.', criteria }
@@ -148,8 +154,11 @@ export async function askChoice({
       logCheckin('laya-choice-fallback', { question, error: 'laya unavailable (fast-fail)' });
       return { choice: null, probabilities: {}, confidence: 0, error: 'laya unavailable (fast-fail)', elapsedMs: 0 };
     }
-  } else {
-    await ensureServer();
+  } else if (!(await ensureServer())) {
+    // Vega did not come up: fail closed now instead of waiting out the fetch
+    // timeout. Same shape and same ledger record as the transport-error path.
+    logCheckin('laya-choice-fallback', { question, error: 'laya unavailable (server did not start)' });
+    return { choice: null, probabilities: {}, confidence: 0, error: 'laya unavailable (server did not start)', elapsedMs: 0 };
   }
   const started = Date.now();
   try {
@@ -157,6 +166,8 @@ export async function askChoice({
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
+        // Vega-only default (grill verdict): see askLaya body above.
+        model: 'vega',
         state: { new_message: { text: String(stateText).slice(0, 12000) } },
         questions: { [question]: { type: 'choice', instructions, criteria } },
       }),

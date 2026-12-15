@@ -59,11 +59,12 @@ test('acceptVegaChoice requires route=auto singleton, no abstain/unbound', () =>
   assert.equal(acceptVegaChoice({ choice: 'D', confidence: 0.9, route: 'auto', predictionSet: ['D'] }).ok, true, 'cannot-judge is an acceptable answer shape (handled by caller)');
 });
 
-test('acceptVegaChoice classic path needs confidence and margin', () => {
-  assert.equal(acceptVegaChoice({ choice: 'A', confidence: 0.7, probabilities: { A: 0.7, B: 0.2 } }).ok, true);
-  assert.equal(acceptVegaChoice({ choice: 'A', confidence: 0.55, probabilities: { A: 0.55, B: 0.45 } }).ok, false);
-  assert.equal(acceptVegaChoice({ choice: 'A', confidence: 0.61, probabilities: { A: 0.61, B: 0.39 } }).ok, true);
-  assert.equal(acceptVegaChoice({ choice: 'A', confidence: 0.51, probabilities: { A: 0.51, B: 0.49 } }).ok, false);
+test('acceptVegaChoice rejects classic-shape answers (no route fields)', () => {
+  // Vega-only verdict: route-less (classic encoder) answers never steer,
+  // however confident — deterministic fallback covers them.
+  assert.equal(acceptVegaChoice({ choice: 'A', confidence: 0.7, probabilities: { A: 0.7, B: 0.2 } }).ok, false);
+  assert.equal(acceptVegaChoice({ choice: 'A', confidence: 0.99, probabilities: { A: 0.99, B: 0.01 } }).ok, false);
+  assert.equal(acceptVegaChoice({ choice: 'A', confidence: 0.61, probabilities: { A: 0.61, B: 0.39 } }).why, 'no-route-fields');
 });
 
 test('deterministicAction follows counters only', () => {
