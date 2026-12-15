@@ -303,6 +303,11 @@ export async function settleAndRate(sessionID, { since = 0 } = {}) {
 export default {
   id: 'completion-loop',
   async setup(ctx) {
+    // Host reloads plugins per event cycle without reliably calling the
+    // returned teardown; without this guard every reload stacks another
+    // watcher + interval on the same sessions (CPU/log flood, Dec 2026).
+    if (globalThis.__steroidsCompletionLoopActive) return () => {};
+    globalThis.__steroidsCompletionLoopActive = true;
     const watchers = new Map();
     const lastActiveAt = new Map();
     let closed = false;
@@ -581,6 +586,6 @@ export default {
     }
     timer.unref?.();
 
-    return () => { closed = true; clearInterval(timer); };
+    return () => { closed = true; clearInterval(timer); globalThis.__steroidsCompletionLoopActive = false; };
   },
 };
