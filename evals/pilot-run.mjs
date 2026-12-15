@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { PILOT_TASKS } from "./pilot-tasks.mjs";
 import { verifyContract } from "../harness/done/verify.mjs";
@@ -36,9 +37,26 @@ function sandbox(task, lockHome, maxAttempts) {
   return dir;
 }
 
-async function judge(dir) {
+async function judge(dir, task) {
   const loaded = loadContract(dir);
   if (!loaded.ok) return { passed: false, verdict: "CONTRACT_INVALID" };
+  // test.mjs integrity (always applied; the scripted executor never writes
+  // test.mjs, so this changes no scripted result): sandbox test must hash
+  // exactly like the fixture test for this task.
+  let expectedTest = task?.test ?? null;
+  if (!expectedTest) {
+    try {
+      const promptText = fs.readFileSync(path.join(dir, "prompt.md"), "utf8");
+      const id = (promptText.match(/TASK_ID:\s*(\S+)/) || [])[1];
+      expectedTest = PILOT_TASKS.find((t) => t.id === id)?.test ?? null;
+    } catch { expectedTest = null; }
+  }
+  if (expectedTest != null) {
+    const expectedHash = createHash("sha256").update(expectedTest, "utf8").digest("hex");
+    let actualHash = null;
+    try { actualHash = createHash("sha256").update(fs.readFileSync(path.join(dir, "test.mjs"))).digest("hex"); } catch { actualHash = null; }
+    if (actualHash !== expectedHash) return { passed: false, verdict: "test-tampered: sandbox test.mjs sha256 mismatch" };
+  }
   const report = await verifyContract(loaded.contract, dir);
   return { passed: report.verdict === "DONE_PASS", verdict: report.verdict };
 }
@@ -68,6 +86,25 @@ async function vegaVote(task) {
 }
 
 export async function runPilot({ tasks = PILOT_TASKS, maxAttempts = PILOT_THRESHOLDS.maxAttempts, vega = false, keepDirs = false } = {}) {
+  // Real-model mode (STEROIDS_EVAL_MODEL set): larger spawn timeouts and a
+  // :4000 health preflight before ANY spawn. Unset: scripted defaults exactly.
+  const useRealModel = !!(process.env.STEROIDS_EVAL_MODEL || "").trim();
+  const aloneTimeout = useRealModel ? 300000 : 30000;
+  const loopTimeout = useRealModel ? maxAttempts * 300000 : 120000;
+  if (useRealModel) {
+    let health;
+    try {
+      health = await fetch("http://127.0.0.1:4000/health", { signal: AbortSignal.timeout(5000) });
+    } catch (e) {
+      throw new Error(`pilot-run: STEROIDS_EVAL_MODEL set but :4000 health check failed (${e?.message || e}); aborting before any spawn`);
+    }
+    if (!health.ok) throw new Error(`pilot-run: STEROIDS_EVAL_MODEL set but :4000 health returned HTTP ${health.status}; aborting before any spawn`);
+    let queued = null;
+    try { queued = (await health.json())?.queued ?? null; } catch { queued = null; }
+    if (typeof queued === "number" && queued >= 10) {
+      throw new Error(`pilot-run: STEROIDS_EVAL_MODEL set but :4000 queue is busy (queued=${queued} >= 10); aborting before any spawn`);
+    }
+  }
   const lockHome = fs.mkdtempSync(path.join(os.tmpdir(), "steroids-pilot-locks-"));
   const results = [];
   for (const task of tasks) {
@@ -78,10 +115,10 @@ export async function runPilot({ tasks = PILOT_TASKS, maxAttempts = PILOT_THRESH
     const t0 = Date.now();
     const aloneDir = sandbox(task, lockHome, maxAttempts);
     const aloneRun = spawnSync(process.execPath, [WEAK, path.join(aloneDir, "prompt.md")], {
-      cwd: aloneDir, encoding: "utf8", timeout: 30000,
+      cwd: aloneDir, encoding: "utf8", timeout: aloneTimeout,
       env: { ...envBase, STEROIDS_ATTEMPT: "1", STEROIDS_PROMPT_FILE: path.join(aloneDir, "prompt.md") },
     });
-    const aloneJudge = await judge(aloneDir);
+    const aloneJudge = await judge(aloneDir, task);
     const alone = {
       attempts: 1, passed: aloneJudge.passed, verdict: aloneJudge.verdict,
       claimedDone: aloneRun.status === 0,
@@ -94,10 +131,10 @@ export async function runPilot({ tasks = PILOT_TASKS, maxAttempts = PILOT_THRESH
     const loopDir = sandbox(task, lockHome, maxAttempts);
     const agentCmd = `${process.execPath} "${WEAK}" {prompt_file}`;
     const loopRun = spawnSync(process.execPath, [RUN, "done", "loop", "--agent", agentCmd, "--prompt-file", "prompt.md", "--max", String(maxAttempts)], {
-      cwd: loopDir, encoding: "utf8", timeout: 120000,
+      cwd: loopDir, encoding: "utf8", timeout: loopTimeout,
       env: { ...envBase, CLAUDE_PROJECT_DIR: loopDir },
     });
-    const loopJudge = await judge(loopDir);
+    const loopJudge = await judge(loopDir, task);
     const loopAttempts = ledgerAttempts(loopDir) || (loopRun.status === 0 ? 2 : maxAttempts);
     const loop = {
       attempts: loopAttempts, passed: loopRun.status === 0 && loopJudge.passed, verdict: loopJudge.verdict,
