@@ -849,7 +849,7 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
 
   Start here:
     steroids done init --preset node      # write a contract for this project
-    steroids done install                 # make Claude Code unable to stop while it fails
+    steroids done install                 # make the agent unable to stop while it fails
     steroids done verify                  # run the contract yourself, right now
 
   Full guides: README.md, INSTALL.md, docs/ADVANCED.md, docs/learn.md, docs/guides.md, docs/reference.md, LOOPING.md, ROADMAP.md, COMPETITORS.md`;

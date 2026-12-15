@@ -6,7 +6,6 @@
 
 A thin enforcement layer for AI coding agents: you write the definition of done, the harness runs it itself — tests, build, a real browser with a screenshot — and the agent is **blocked from stopping** until it passes.
 
-[![Claude Code](https://img.shields.io/badge/Claude_Code-Stop_hook-D97757)](docs/guides.md#enforce-done-in-claude-code)
 [![OpenCode](https://img.shields.io/badge/OpenCode-plugins-3b82f6)](INSTALL.md#steroids-agent-in-opencode)
 [![Cline CLI](https://img.shields.io/badge/Cline_CLI-plugin-2f4b7c)](CLINE-PLUGIN.md)
 [![Local-first](https://img.shields.io/badge/local--first-gate_runs_offline-16a34a)](#what-it-takes-space-and-compute)
@@ -17,6 +16,8 @@ A thin enforcement layer for AI coding agents: you write the definition of done,
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 </div>
+
+Built with Claude Code.
 
 ---
 
@@ -141,16 +142,16 @@ Scene 4 — the tests pass but the API endpoint lies (the http check, no browser
    ✅ verify passes with executed evidence — api HTTP 200, 22 bytes
 ```
 
-## Use it with Claude Code (2 minutes)
+## Use it with any agent (2 minutes)
 
 ```bash
 cd your-project
 node /path/to/steroids-ai-harness/harness/run.mjs done init --goal "checkout works" --lock
 #   auto-detects `npm test`, `npm run build`, pytest, cargo, go… (or pass --check "cmd" yourself)
-node /path/to/steroids-ai-harness/harness/run.mjs done install    # adds the Stop hook to .claude/settings.json
+node /path/to/steroids-ai-harness/harness/run.mjs done install    # installs the agent Stop hook
 ```
 
-That's it. From now on Claude Code cannot finish a turn while the contract fails. No contract in a folder = the hook does nothing there.
+That's it. From now on the agent cannot finish a turn while the contract fails. No contract in a folder = the hook does nothing there.
 
 Want the page itself checked? Add a web check — the harness starts your server, opens a real browser, asserts, and screenshots:
 
@@ -223,7 +224,7 @@ Want copy-paste contracts instead? Eight reviewed recipes live in [`examples/rec
 
 ## Agents without hooks: `done loop`
 
-Claude Code gets enforcement through the Stop hook installed by `done install`. Any other agent — or a plain shell script — can use the same contract through the loop:
+The Stop hook installed by `done install` enforces done for any agent with hooks. Any other agent — or a plain shell script — can use the same contract through the loop:
 
 ```bash
 node …/run.mjs done loop --agent "<cmd>" --prompt-file task.md [--max 5]
@@ -299,7 +300,7 @@ Every relative link in these documents is checked by
 
 ## Honest limits
 
-- The Stop hook is built to Claude Code's documented hook format and tested at the protocol level (stdin/stdout JSON, block/allow decisions) — not inside a live Claude Code session.
+- The Stop hook follows the standard agent Stop-hook protocol (stdin/stdout JSON, block/allow decisions) — tested at the protocol level, not inside a live agent session.
 - The lock stops lazy shortcuts. The block counter is floored by the append-only verdict ledger, so deleting or forging the hook state file no longer resets it (`done reset` is the legitimate way to clear counters) — but an agent with full shell access can still delete `.steroids/` wholesale or the lock file itself. That remaining boundary is documented in the tests.
 - `DONE_PASS` only proves your checks passed. Weak checks mean a weak guarantee; write checks that execute evidence, not vibes. Trivially-true commands (`true`, bare `echo`) now pass with a visible **weak-check warning** instead of failing silently — strengthen them.
 - A fresh install is local-first: the optional VM gate is opt-in via `VM_HOST` and fails closed when unreachable (see `INSTALL.md`).

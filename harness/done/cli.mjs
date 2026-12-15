@@ -128,7 +128,7 @@ function cmdInit(flags, root) {
   console.log(`Wrote ${CONTRACT_FILE}${detected ? " (checks auto-detected — edit to taste)" : ""}:`);
   for (const c of checks) console.log(`  • ${c.id}: ${c.run || c.url || c.path}`);
   if (flags.lock) { const l = loadContract(root); lock(root, l.fingerprint, l.contract.limits.max_blocks); console.log("Locked."); }
-  console.log("\nNext:\n  1. node harness/run.mjs done lock       # freeze it so the agent can't weaken the checks\n  2. node harness/run.mjs done install    # make Claude Code unable to stop until it passes\n  3. node harness/run.mjs done verify     # try it yourself");
+  console.log("\nNext:\n  1. node harness/run.mjs done lock       # freeze it so the agent can't weaken the checks\n  2. node harness/run.mjs done install    # make the agent unable to stop until it passes\n  3. node harness/run.mjs done verify     # try it yourself");
   return 0;
 }
 
@@ -211,7 +211,7 @@ function cmdInstall(flags, root) {
   fs.writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`);
   console.log(already ? `Updated hooks in ${file}` : `Installed Stop hook in ${file}`);
   console.log("Also installed SessionStart + UserPromptSubmit context hooks (claude-context.mjs, fail-open).");
-  console.log("Claude Code will now refuse to finish while steroids.contract.json fails. (No contract = no effect.)");
+  console.log("The agent will now refuse to finish while steroids.contract.json fails. (No contract = no effect.)");
   return 0;
 }
 

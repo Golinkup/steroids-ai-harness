@@ -18,7 +18,7 @@ Then put a contract on your project — from the clone, or globally after
 ```bash
 cd your-project
 node /path/to/steroids-ai-harness/harness/run.mjs done init --goal "checkout works" --lock
-node /path/to/steroids-ai-harness/harness/run.mjs done install   # Claude Code Stop hook
+node /path/to/steroids-ai-harness/harness/run.mjs done install   # agent Stop hook
 node /path/to/steroids-ai-harness/harness/run.mjs done verify    # DONE_PASS only when checks pass
 ```
 
@@ -124,8 +124,8 @@ steroids done verify
 - `steroids` and `steroids-harness` both point at `harness/run.mjs`; Node ≥ 22,
   zero runtime dependencies, so `npm link` is the whole install.
 - No contract in a project = the Stop hook is a no-op there. `done init` writes
-  one, `done lock` freezes it, `done install` wires it into Claude Code's
-  Stop hook, `done loop` drives agents that have no hook system.
+  one, `done lock` freezes it, `done install` wires in the
+  agent Stop hook, `done loop` drives agents that have no hook system.
 - If the shell presets `CLAUDE_PROJECT_DIR`, the CLI honours it over the cwd —
   unset it when working outside that project.
 

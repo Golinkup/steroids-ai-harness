@@ -18,7 +18,7 @@ blocked as tampered, a real fix allowed, and an API that lies caught by
 the `http` check — ending with `PASS — the harness behaved correctly in
 all four scenes.` and exit 0. This same demo runs in CI on every push.
 
-## Enforce done in Claude Code
+## Enforce done with the Stop hook
 
 Prerequisite: Node ≥ 22 and a clone of this repo (zero runtime
 dependencies; `npm link` is the whole install — see
@@ -31,12 +31,12 @@ node /path/to/steroids-ai-harness/harness/run.mjs done init \
 #   preset auto-detects checks that can really run (or pass --check "cmd" yourself):
 #   nextjs | node | python-uv | rust
 node /path/to/steroids-ai-harness/harness/run.mjs done install
-#   adds the Stop hook to .claude/settings.json
+#   installs the agent Stop hook
 node /path/to/steroids-ai-harness/harness/run.mjs done verify
 #   prints DONE_PASS (exit 0) only when every check passes
 ```
 
-From now on Claude Code cannot finish a turn while the contract fails.
+From now on the agent cannot finish a turn while the contract fails.
 No contract in a folder = the hook does nothing there. Failure path:
 `DONE_FAIL` exit 1 prints the failing check and its output tail;
 `DONE_UNVERIFIABLE` exit 3 means a check could not run (for example, no

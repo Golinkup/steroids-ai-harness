@@ -20,7 +20,7 @@ for nothing. Presets (`--preset node|nextjs|python-uv|rust`) detect what
 can actually run in your project, and eight copy-paste recipes live in
 [`examples/recipes/`](../examples/recipes).
 
-→ [done](reference.md#done) · [Put a contract on a project](guides.md#enforce-done-in-claude-code)
+→ [done](reference.md#done) · [Put a contract on a project](guides.md#enforce-done-with-the-stop-hook)
 
 ## Verdicts
 
@@ -36,7 +36,7 @@ that cannot run must not read as a pass.
 
 ## Blocking
 
-A verdict only matters if something enforces it. In Claude Code, a Stop
+A verdict only matters if something enforces it. A Stop
 hook runs the contract when the agent tries to finish: fail, and the
 agent is sent back to work with the exact failure. Blocking is bounded —
 after `limits.max_blocks` failed attempts (default 8) the hook escalates
@@ -143,6 +143,6 @@ The lock stops lazy shortcuts, not a determined agent: with full shell
 access an agent can still delete `.steroids/` wholesale or the lock file
 itself. That boundary is documented in the tests, not hidden. The Stop
 hook is tested at the protocol level (stdin/stdout JSON block/allow
-decisions), not inside a live Claude Code session. Read
+decisions), not inside a live agent session. Read
 [Honest limits](../README.md#honest-limits) before relying on any of
 this in production.

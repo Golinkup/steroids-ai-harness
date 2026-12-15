@@ -16,7 +16,7 @@ done init [--goal t] [--check cmd]... [--preset node|nextjs|python-uv|rust]
 done verify [--json] [--only id]    exit 0 DONE_PASS | 1 DONE_FAIL |
                                     3 DONE_UNVERIFIABLE | 4 DONE_TAMPERED | 2 no contract
 done lock | unlock                  freeze / release the contract
-done install [--dry-run]            add the Stop hook to .claude/settings.json
+done install [--dry-run]            add the agent Stop hook
 done loop --agent "<cmd>" --prompt-file task.md [--max n]
 done status | reset                 status: contract, lock, escalation state
 ```

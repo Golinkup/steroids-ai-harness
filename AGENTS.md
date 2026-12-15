@@ -23,7 +23,7 @@ before you are allowed to finish. These rules make that smooth.
 node harness/run.mjs done verify    # run the contract; exit 0 is the only pass
 node harness/run.mjs done init      # create steroids.contract.json (auto-detects checks)
 node harness/run.mjs done lock      # freeze the contract so it cannot be weakened
-node harness/run.mjs done install   # add the Stop hook to .claude/settings.json
+node harness/run.mjs done install   # install the agent Stop hook
 node harness/run.mjs done loop --agent "<cmd>" --prompt-file task.md   # agents without hooks
 node harness/run.mjs done status    # contract, lock and last verdict at a glance
 ```
