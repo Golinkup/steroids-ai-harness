@@ -7,7 +7,7 @@ import { probeLayaAb } from "./core/laya-ab.mjs";
 
 // doctor.mjs — one diagnosis command for the loop: can this machine run the
 // harness at all (node/files/MCP), and what is blocking a claim (gate cache,
-// queue pin, Laya, REA)? It reports; it never approves, edits state, or fakes
+// queue pin, Vega, REA)? It reports; it never approves, edits state, or fakes
 // a pass. Exit codes: 0 ready (and, in vm mode, gate not closed), 1 fail or
 // gate closed, 2 is reserved for usage errors in run.mjs.
 
@@ -83,7 +83,9 @@ export function buildDoctorReport({
     {
       name: "laya",
       status: laya.ok ? "pass" : "warn",
-      detail: laya.ok ? `reachable (${laya.status ?? "ok"})` : `unreachable — advisory only (${laya.error ?? "down"})`,
+      detail: laya.ok
+        ? `Vega reachable (${laya.loaded ? `${laya.loaded.join(",")} loaded, ` : ""}${laya.status ?? "ok"})`
+        : `not Vega / unreachable — advisory only (${laya.error ?? "down"})`,
     },
     {
       name: "rea",
@@ -113,7 +115,7 @@ export function buildDoctorReport({
       threshold: gate.threshold ?? null,
       complete: gate.complete ?? null,
     },
-    // LA4: how close the stand-in gateway runs to the real Laya model on the
+    // LA4: how close the stand-in gateway runs to the real Vega model on the
     // recorded session. Advisory measurement — never gates or approves.
     laya_ab: layaAb
       ? {
@@ -176,10 +178,33 @@ export function probeMcpTools(serverPath = path.join(ROOT, "steroids-mcp.mjs"), 
   });
 }
 
-async function probeLaya(base = "http://127.0.0.1:8766/") {
+/**
+ * Probe the real decision server's /health. ok requires structured health to
+ * report loaded includes "vega" (and never the stand-in gateway). Classic-only
+ * or missing-loaded servers are reported as not ok with a clear reason, so
+ * doctor can never say "pass" for a silent classic fallback.
+ */
+export async function probeLaya(base = "http://127.0.0.1:8766/") {
   try {
-    const res = await fetch(base, { signal: AbortSignal.timeout(800) });
-    return { ok: true, status: res.status };
+    const url = new URL("/health", String(base)).href;
+    const res = await fetch(url, { signal: AbortSignal.timeout(800) });
+    if (!res.ok) return { ok: false, status: res.status, error: `HTTP ${res.status}` };
+    const text = await res.text();
+    let info = null;
+    try { info = JSON.parse(text); } catch { info = null; }
+    if (!info || typeof info !== "object") {
+      if (String(text).trim().toLowerCase() === "ok") return { ok: true, status: res.status, legacy: true };
+      return { ok: false, status: res.status, error: "unexpected /health body" };
+    }
+    if (info.standin === true || /laya-local-gateway/i.test(String(info.service || ""))) {
+      return { ok: false, status: res.status, standin: true, error: "stand-in gateway on :8766 — not Vega" };
+    }
+    const loaded = Array.isArray(info.loaded) ? info.loaded.map(String) : null;
+    if (!loaded) return { ok: false, status: res.status, error: "/health does not report loaded models; cannot verify Vega" };
+    if (!loaded.some((m) => m.toLowerCase().includes("vega"))) {
+      return { ok: false, status: res.status, loaded, error: `classic encoders only (loaded: ${loaded.join(", ") || "none"}) — Vega required` };
+    }
+    return { ok: true, status: res.status, model: "vega", loaded };
   } catch (e) {
     return { ok: false, error: String(e?.message ?? e).slice(0, 120) };
   }
@@ -224,8 +249,8 @@ export async function runDoctor({ json = false, home = process.env.HOME || "/hom
     // LA4: real-vs-stand-in A/B on the recorded session. Bounded so doctor
     // stays a diagnosis, not a wait: 3s per call, 12s overall; down backends
     // fail fast (connection refused) and the report says so honestly. The
-    // probe queries the real model, so loop-adjacent callers can opt out with
-    // HARNESS_NO_LAYA_AB=1 — the report then says "disabled", never fakes 100%.
+    // probe queries the real Vega model, so loop-adjacent callers can opt out
+    // with HARNESS_NO_LAYA_AB=1 — the report then says "disabled", never fakes 100%.
     layaAb: overrides.layaAb ?? (process.env.HARNESS_NO_LAYA_AB === "1"
       ? { probed: false, note: "A/B probe disabled (HARNESS_NO_LAYA_AB=1)" }
       : await probeLayaAb({ timeoutMs: 3000, deadlineMs: 12000 })),

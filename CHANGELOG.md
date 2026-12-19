@@ -11,6 +11,53 @@
   its `src/cron` scheduler is the GPT-style wake-up design (headless needs Letta backend).
 - hardening: v0.1.3 baseline verified green (`done verify` DONE_PASS, `test:eval` 75/75);
   version bumped 0.1.3→0.1.4 with contract re-locked.
+- feat(done): contract schema 2 with in-memory migration of unversioned/schema-1
+  contracts and fail-closed unknown schemas (D7); `done verify --changed-since <ref>`
+  runs only checks whose declared inputs changed, recorded partial and never
+  overwriting `latest.json` (D8) — `evals/contract-v014.test.mjs`.
+- feat(done): per-check `artifacts` on failures (D6), hook adapters for Claude Code /
+  OpenCode / Codex / Gemini CLI / Aider via `done hook --cli` (D10), per-contract
+  tool allowlist (S2), `init-all` monorepo contracts (X6), `done loop` wall-clock +
+  declared-cost budget guards (L2) — `evals/artifacts.test.mjs`,
+  `evals/portability.test.mjs`, `evals/init-all.test.mjs`, `evals/loop-budget.test.mjs`.
+- feat(evidence): visual-diff check type `type: "visual"` with baseline + threshold
+  (E5), element-tree snapshots on browser failures (E3), read-only
+  `evidence pack --json` sha256 manifest (E1 partial).
+- feat(memory): durable file-backed memory and cross-project `~/.steroids/memory.jsonl`
+  with `memory-recall.mjs --global/--record` (M3), budget-aware retrieval (M5 partial),
+  gold-set scorer + `--gold` CLI (M6 partial), near-duplicate consolidation (M1),
+  lesson strength/expiry (M2), expanded MCP memory tools — `evals/memory-core.test.mjs`,
+  `evals/lesson-strength.test.mjs`, `evals/memory-tools.test.mjs`;
+  documented in `docs/memory-tools.md`.
+- feat(vega): Vega-only gating — every decision request sends `model:"vega"`, health
+  must report `vega` loaded, classic/stand-in answers rejected; dual-engine verdict
+  shape; per-choice probabilities for all options (LA5), real-vs-stand-in A/B in
+  `doctor --json` (LA4), vision cache keyed by content sha256 (LA7), browser decision
+  head (LA9) — `evals/vega-only.test.mjs`, `evals/laya-gateway.test.mjs`,
+  `evals/vision-cache-key.test.mjs`, `evals/browser-decision.test.mjs`;
+  audit in `docs/vega-gating-audit.md`.
+- feat(graph): node contracts with retry/backoff/fallback (G1/G3), checkpoint
+  compaction (G5), human approval node (G4 partial) —
+  `evals/graph-node-contract.test.mjs`, `evals/checkpoint-compaction.test.mjs`,
+  `evals/graph-checkpoint.test.mjs`.
+- feat(eval): score regression fixtures with >1-point drift gate (V2), rubric
+  versioning (V3), cheap-first judging (V5), red-team corpora (Z2), self-eval
+  block-accuracy/delta (Z1 partial), benchmark harness `scripts/bench-verify.mjs` +
+  measured table in `BENCHMARKS.md` (P6).
+- feat(cli): read-only `replay <id>` (Z4), `audit` battery, `watch --once` (X3 partial),
+  `--json` on several commands (X4 partial), denylist indirection corpus tests (S5),
+  gate-cache fingerprint binding + 15-min TTL + future-timestamp rejection (M4 partial).
+- feat(connect): `steroids bridge` read-only provider-env + MCP connect plan
+  (`docs/steroids-bridge.md`, `evals/steroids-bridge.test.mjs` 18/18); scout source
+  inventory + machine-readable actions (`docs/SCOUT-2026-12-19.md`,
+  `docs/scout-actions.json`); evidence-based comparison matrix
+  (`docs/COMPARISON-2026-12-19.md`, 12 harnesses × 10 axes), updated
+  `COMPETITORS.md`, and executable superiority pins (`evals/superiority.test.mjs`,
+  15 tests).
+- docs: truth-checked README/ROADMAP/CHANGELOG/INSTALL/reference/guides; new
+  `docs/RELEASE-v0.1.4.md` (measured-only positioning, clone/adapt attribution,
+  honest comparison, live Vega grill gate) and `evals/docs-coverage.test.mjs`
+  (Z3 partial).
 
 ## Unreleased
 

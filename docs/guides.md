@@ -97,11 +97,14 @@ parked work.
 ```bash
 node harness/run.mjs pin --session <sessionID> --task <taskId> \
   --goal "..." [--checks a b c] [--require-evidence] [--require-parity]
-node harness/run.mjs gate     # cached verdict; stale after 15 min, fails closed
+node harness/run.mjs gate     # local verdict only; closed unless an active task passes
 node harness/run.mjs lessons  # what past sessions learned the hard way
 ```
 
-A stale cache is `VM_UNKNOWN`, never a pass. Repeated identical failures
+The gate is local-only (since 2026-12-14): no active task is `LOCAL_UNKNOWN`
+and closed, never a pass. The VM cache (`~/vm-loop-status.json`) is
+diagnostics for `doctor` and `gate-explain.mjs` only — `gate` does not read
+it. Repeated identical failures
 render `BLOCKED` in lessons — change approach or ask the human; do not
 retry identically. See [Gate](learn.md#gate).
 

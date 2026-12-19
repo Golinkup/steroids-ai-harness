@@ -539,3 +539,44 @@ export function getServerRegistry() {
 export function setServerRegistry(registry) {
   globalRegistry = registry;
 }
+
+/**
+ * Build a Steroids user-config `mcp.servers.<name>` stdio entry.
+ * Pure: no registration, no spawn, no file writes. Only keys accepted by the
+ * Steroids config schema (apps/steroids-cli/packages/adapters/src/config/schema.ts)
+ * are emitted; legacy keys (`environment`, `enable`, `remote`) are not used.
+ *
+ * @param {object} opts
+ * @param {string} opts.command
+ * @param {string[]} [opts.args]
+ * @param {Record<string,string>} [opts.env]
+ * @param {string} [opts.cwd]
+ * @param {boolean} [opts.enabled]
+ * @param {number} [opts.timeoutMs]
+ * @param {boolean} [opts.alwaysLoad]
+ * @param {'auto'|'legacy'|'2026-07-28'} [opts.protocolVersion]
+ * @returns {Record<string, unknown>}
+ */
+export function toMcpServerEntry({
+  command,
+  args = [],
+  env,
+  cwd,
+  enabled = true,
+  timeoutMs,
+  alwaysLoad,
+  protocolVersion,
+} = {}) {
+  if (typeof command !== "string" || !command.trim()) {
+    throw new Error("toMcpServerEntry: command is required");
+  }
+  const entry = { type: "stdio", command };
+  if (Array.isArray(args) && args.length) entry.args = args.map(String);
+  if (cwd) entry.cwd = String(cwd);
+  if (env) entry.env = Object.fromEntries(Object.entries(env).map(([k, v]) => [k, String(v)]));
+  entry.enabled = Boolean(enabled);
+  if (Number.isFinite(timeoutMs) && timeoutMs > 0) entry.timeoutMs = timeoutMs;
+  if (typeof alwaysLoad === "boolean") entry.alwaysLoad = alwaysLoad;
+  if (protocolVersion) entry.protocolVersion = protocolVersion;
+  return entry;
+}

@@ -84,11 +84,21 @@ export async function askBackend(baseUrl, q, { model = "vega", timeoutMs = 4000 
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
   const ans = data.answers?.[q.question || "next"] || {};
+  // Rich Vega signals preserved (gate on route/abstain/prediction_set/settle
+  // steps, never on confidence alone). Nulls when a backend omits them.
   return {
     choice: ans.choice ?? null,
     confidence: Number(ans.answer_confidence ?? ans.confidence ?? 0),
     probabilities: ans.probabilities || {},
+    scores: ans.scores ?? null,
     scoresSource: ans.scores_source ?? null,
+    route: ans.route ?? null,
+    routeReason: ans.route_reason ?? null,
+    abstain: ans.abstain ?? null,
+    unbound: ans.unbound ?? null,
+    predictionSet: ans.prediction_set ?? null,
+    settleSteps: ans.settle_steps ?? null,
+    readout: ans.readout ?? null,
     model: data.model ?? null,
     routing: data.routing ?? null,
   };
@@ -104,6 +114,7 @@ export async function runAb({
   realUrl = DEFAULT_REAL,
   standinUrl = DEFAULT_STANDIN,
   questions = RECORDED_SESSION,
+  model = "vega",
   timeoutMs = 4000,
   deadlineMs = 25000,
 } = {}) {
@@ -122,9 +133,9 @@ export async function runAb({
     }
     let real;
     let standin;
-    try { real = await askBackend(realUrl, q, { timeoutMs }); }
+    try { real = await askBackend(realUrl, q, { model, timeoutMs }); }
     catch (e) { real = null; realDown ??= String(e?.message ?? e).slice(0, 120); }
-    try { standin = await askBackend(standinUrl, q, { timeoutMs }); }
+    try { standin = await askBackend(standinUrl, q, { model, timeoutMs }); }
     catch (e) { standin = null; standinDown ??= String(e?.message ?? e).slice(0, 120); }
 
     // No answer from either side is unavailability, not disagreement: skip
@@ -142,8 +153,20 @@ export async function runAb({
     else mismatches.push({
       question: q.question,
       stateText: String(q.stateText ?? "").slice(0, 160),
-      real: { choice: real.choice, confidence: real.confidence },
-      standin: { choice: standin.choice, confidence: standin.confidence },
+      real: {
+        choice: real.choice, confidence: real.confidence,
+        route: real.route, routeReason: real.routeReason, abstain: real.abstain,
+        unbound: real.unbound, predictionSet: real.predictionSet,
+        settleSteps: real.settleSteps, scores: real.scores, scoresSource: real.scoresSource,
+        model: real.model, routing: real.routing,
+      },
+      standin: {
+        choice: standin.choice, confidence: standin.confidence,
+        route: standin.route, routeReason: standin.routeReason, abstain: standin.abstain,
+        unbound: standin.unbound, predictionSet: standin.predictionSet,
+        settleSteps: standin.settleSteps, scores: standin.scores, scoresSource: standin.scoresSource,
+        model: standin.model, routing: standin.routing,
+      },
     });
   }
 

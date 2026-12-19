@@ -74,3 +74,31 @@ No call site reads `reply.choice` / `raw.choice` and applies it without first pa
 | (3) any other ungated Vega-steered path | GO — none found | all steering flows through acceptVegaChoice; advisor/reasoner are advisory only |
 
 The Vega gating path is closed: route-less, abstaining, unbound, non-singleton, non-`auto`-route, and confidence-low answers are all rejected and fall back to a deterministic, packet-driven action. `done` is never a Vega verdict anywhere in this path (orchestrator-core.mjs comment at lines 1–4; `decideNextAction` returns only continue-fix/change-strategy/escalate-human/cannot-judge).
+
+## Vega-only enforcement (owner directive, 2026-12-19)
+
+Question 3 flagged the advisor plugin and rating loop as advisory paths that could still call a classic/stand-in server or ship a reply without naming the engine. Those paths now enforce Vega-only, fail closed, and are covered by `evals/vega-only.test.mjs` (executes the real `laya-rate.mjs`, gateways, doctor probe, and both advisor plugin copies against hermetic local HTTP fixtures).
+
+| Surface | Change | Refs |
+|---|---|---|
+| Decision requests | Every `/v1/systemone` decision/rating request sends `model: "vega"` explicitly — `laya-rate.mjs` `askVega`, advisor `ask()` in `harness/plugins/laya-advisor.js` (mirrored to `plugins/opencode/laya-advisor.js`) | `evals/vega-only.test.mjs` static + executed pins |
+| Health gate | `/health` must return structured JSON with `loaded` containing a `vega` model (plain-text legacy `ok` accepted for stub servers); classic-only, missing-`loaded`, or stand-in (`standin:true` / service `laya-local-gateway`) answers fail closed with a `VEGA_GATE` error before any decision POST | `laya-rate.mjs` `healthState()`/`ensureServer()`, `harness/doctor.mjs` `probeLaya`, advisor plugin `ensureServer` |
+| No silent fallback | `laya-rate.mjs` re-throws `e.code === VEGA_GATE` instead of swallowing it into the router-fallback row; exit code 1, no decision output | `laya-rate.mjs` `askLaya` |
+| Stand-in gateway | `laya-local-gateway.mjs` exports `DEFAULT_PORT=8767`, `VEGA_PORT=8766`; refuses to bind `:8766`; `/v1/systemone` returns 400 `vega_required` unless `body.model === "vega"`; `/health` reports `vega:false` and stays on `:8767` | `laya-local-gateway.mjs`, `evals/laya-gateway.test.mjs` |
+| Launcher | `laya-server.mjs` routes Vega by default and verifies `loaded` includes Vega before declaring ready | `laya-server.mjs` |
+| Labels | User-facing advisory/rating labels say Vega (VEGA ADVISORY, VEGA SKILL ROUTE, `Vega <source>`); mechanics/file names/ledger keys unchanged | advisor plugins, `laya-rate.mjs` |
+| Answer gating | Advisory/rating escalate on `abstain`, `unbound`, non-`auto` route, or conformal `prediction_set` wider than a singleton, alongside ties/low confidence; malformed responses missing `answers` are errors | `laya-rate.mjs`, advisor plugins |
+
+### Adapted from cloned sources (kept outside this repo at `/home/twigrapper/Work/third_party/`)
+
+- `vegaml` (Apache-2.0, NandhaKishorM/vegaml) — `router.unsettled` abstain/unbound/route/prediction-set treat-as-unsettled rule, adapted into `laya-rate.mjs` and the advisor plugin's escalate/bail-out checks.
+- `jev-rs` (Apache-2.0/MIT) + `decision-cascade` (Apache-2.0) — "missing `answers` object in the response is an error" response-validation pattern, adapted into `laya-rate.mjs` `askVega` and advisor plugin `ask()`.
+
+No dependencies were added; all three clones live outside the repo and the harness remains `node:` builtins only (`npm run test:deps`: 8/8 pass).
+
+### Verification (2026-12-19, from `/home/twigrapper/Work/harness-best`)
+
+- `node --test evals/vega-only.test.mjs evals/laya-gateway.test.mjs evals/doctor-regression.test.mjs evals/auto-rate-regression.test.mjs` — 31 tests: 27 pass, 0 fail, 4 skipped (real SDK not installed).
+- `npm run test:deps` — 8 pass, 0 fail.
+- Sanity: `node --test evals/wave10-rater-shot-gate.test.mjs evals/completion-loop-gate.test.mjs` — 13 pass, 0 fail.
+- Live grill against Vega at `:8766`: `/health` reports `loaded:["vega"]`; all five questions pinned `model:"vega"`; raw record at `/home/twigrapper/Work/grill/1-vega-only.md`.

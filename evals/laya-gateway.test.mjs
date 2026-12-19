@@ -57,6 +57,7 @@ test("health: stand-in service, honest about whether the SDK is present", async 
   assert.equal(r.status, 200);
   assert.equal(j.ok, true);
   assert.equal(j.standin, true);
+  assert.equal(j.vega, false);
   assert.equal(j.sdk, hasSdk);
   assert.match(j.note, /~/); // points at the real model location
 });
@@ -67,13 +68,29 @@ test("protocol: bad JSON → 400, unknown route → 404, missing questions → 4
   assert.equal((await post("/v1/systemone", { state: { new_message: { text: "x" } } })).status, 400);
 });
 
+test("vega-only: systemone requires explicit model 'vega' (defaults/classic refused)", async () => {
+  const r = await post("/v1/systemone", {
+    state: { new_message: { text: "x" } },
+    questions: { next: { type: "choice", instructions: "pick", criteria: { A: "a", B: "b" } } },
+  });
+  assert.equal(r.status, 400);
+  assert.equal(r.json.error.type, "vega_required");
+  assert.match(r.json.error.message, /vega/i);
+});
+
+test("stand-in refuses reserved Vega port 8766; default port stays 8767", async () => {
+  assert.equal(GATEWAY.DEFAULT_PORT, 8767);
+  assert.equal(GATEWAY.VEGA_PORT, 8766);
+  await assert.rejects(() => GATEWAY.startGateway({ port: 8766 }), /8766.*Vega|reserved for the real Vega/);
+});
+
 test("no-SDK mode: both endpoints return a structured 503 so the harness falls back", async () => {
   process.env.LAYA_GATEWAY_NO_SDK = "1";
   try {
     const v = await post("/v1/chat/completions", { messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] });
     assert.equal(v.status, 503);
     assert.equal(v.json.error.type, "sdk_missing");
-    const s = await post("/v1/systemone", { state: { new_message: { text: "x" } }, questions: { next: { type: "choice", instructions: "pick", criteria: { A: "a", B: "b" } } } });
+    const s = await post("/v1/systemone", { model: "vega", state: { new_message: { text: "x" } }, questions: { next: { type: "choice", instructions: "pick", criteria: { A: "a", B: "b" } } } });
     assert.equal(s.status, 503);
     assert.match(s.json.error.message, /fall back/);
   } finally { delete process.env.LAYA_GATEWAY_NO_SDK; }
@@ -96,6 +113,7 @@ test("vision endpoint: a real image gets a real caption, labelled as a stand-in"
 
 test("systemone endpoint: a valid choice from the option letters, self-reported confidence", { skip }, async () => {
   const r = await post("/v1/systemone", {
+    model: "vega",
     state: { new_message: { text: "phase: after. The command `node test.js` exited 0 and wrote dist/report.html (2.1 KB)." } },
     questions: { next: { type: "choice", instructions: "Choose the best next action for this agent.", criteria: {
       A: "Task succeeded, proceed to next verification step",
@@ -172,6 +190,7 @@ function startMockReal(repliesByState) {
       let body = {};
       try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { return send(400, { error: { message: "bad json" } }); }
       if (req.method === "POST" && req.url === "/v1/systemone") {
+        if (body.model !== "vega") return send(400, { error: { message: "vega required" } });
         const qname = Object.keys(body.questions || {})[0] || "next";
         const state = String(body?.state?.new_message?.text ?? "");
         const hit = Object.entries(repliesByState).find(([s]) => state === s);
@@ -204,6 +223,7 @@ test("LA5: systemone returns per-choice scores for ALL options when the model ra
   useFakeSdk('{"choice":"B","confidence":0.8,"scores":{"A":0.1,"B":0.8,"C":0.05,"D":0.05}}');
   try {
     const r = await post("/v1/systemone", {
+      model: "vega",
       state: { new_message: { text: "recorded: after npm test exited 0" } },
       questions: { next: { type: "choice", instructions: "pick", criteria: FOUR_OPTS } },
     });
@@ -221,6 +241,7 @@ test("LA5: model reply without per-option scores degrades to a winner-only vecto
   useFakeSdk('{"choice":"A","confidence":0.7}');
   try {
     const r = await post("/v1/systemone", {
+      model: "vega",
       state: { new_message: { text: "recorded: old-style reply, no scores" } },
       questions: { next: { type: "choice", instructions: "pick", criteria: FOUR_OPTS } },
     });
@@ -238,6 +259,7 @@ test("LA5: partial scores are not stretched into a ranking — winner-only fallb
   useFakeSdk('{"choice":"C","confidence":0.6,"scores":{"A":0.4}}');
   try {
     const r = await post("/v1/systemone", {
+      model: "vega",
       state: { new_message: { text: "recorded: partial scores" } },
       questions: { next: { type: "choice", instructions: "pick", criteria: FOUR_OPTS } },
     });

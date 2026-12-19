@@ -12,6 +12,10 @@ At the start of every task, run:
 node ~/.steroids/harness/run.mjs context --text "<the task>"
 ```
 
+For the Steroids LLM/MCP bridge, run `node ~/.steroids/harness/run.mjs steroids bridge`
+(read-only; see `docs/steroids-bridge.md`). It derives the provider env map and
+an MCP registration plan but never writes Steroids config.
+
 Follow what it prints. Laya is advisory: it picks the next small step, but it
 never decides that work is done.
 

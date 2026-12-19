@@ -1,0 +1,164 @@
+[
+  {
+    "id": "A01",
+    "title": "Wire .steroids/skills + .agents/skills discovery into run.mjs",
+    "target": "harness/run.mjs, harness/core/skills.mjs",
+    "source": "~/Projects/steroids docs/skills-product.md + docs/usage/08-skills.md; ~/Projects/letta-code; evals/skill-discovery.test.mjs",
+    "priority": "P0",
+    "effort": "S",
+    "kind": "adapt"
+  },
+  {
+    "id": "A02",
+    "title": "Ship the missing harness/mcp-server.mjs exposing harness tools over MCP",
+    "target": "harness/mcp-server.mjs",
+    "source": "modelcontextprotocol/modelcontextprotocol; steroids-mcp.mjs",
+    "priority": "P0",
+    "effort": "M",
+    "kind": "adapt"
+  },
+  {
+    "id": "A03",
+    "title": "Join basic-memory over MCP instead of copying AGPL code",
+    "target": "harness/mcp-server.mjs, docs/ADVANCED.md",
+    "source": "~/Projects/basic-memory (AGPL-3.0, join over MCP only)",
+    "priority": "P1",
+    "effort": "S",
+    "kind": "join"
+  },
+  {
+    "id": "A04",
+    "title": "Port mem0/LangMem memory extraction and importance scoring into consolidation",
+    "target": "harness/core/consolidation.mjs, harness/core/memory.mjs",
+    "source": "mem0ai/mem0 (Apache-2.0); ~/Projects/mem0-ref; langchain-ai/langmem (MIT)",
+    "priority": "P1",
+    "effort": "M",
+    "kind": "adapt"
+  },
+  {
+    "id": "A05",
+    "title": "Adopt Letta memory blocks and MemFS file-backed layout",
+    "target": "harness/core/memory.mjs",
+    "source": "letta-ai/letta-code (Apache-2.0); letta-ai/letta (Apache-2.0); ~/Projects/scout/letta",
+    "priority": "P1",
+    "effort": "M",
+    "kind": "adapt"
+  },
+  {
+    "id": "A06",
+    "title": "Add temporal edges to the graph store (valid_at/invalid_at)",
+    "target": "harness/core/graph store (harness/core/graph.mjs or graph-node-contract)",
+    "source": "getzep/graphiti (Apache-2.0); ~/Projects/graphiti-ref",
+    "priority": "P2",
+    "effort": "M",
+    "kind": "adapt"
+  },
+  {
+    "id": "A07",
+    "title": "Land diff-scoped verification --changed-since (D8) after the contract agent handoff",
+    "target": "harness/done/verify.mjs, harness/done/diff-checks.mjs",
+    "source": "in-flight harness/done/diff-checks.mjs (owned by contract agent; do not edit)",
+    "priority": "P0",
+    "effort": "S",
+    "kind": "wire"
+  },
+  {
+    "id": "A08",
+    "title": "Adapt Codex execpolicy and sandbox approval rules into permissions/allowlist",
+    "target": "harness/done/allowlist.mjs, docs/permissions.md",
+    "source": "openai/codex (Apache-2.0)",
+    "priority": "P1",
+    "effort": "M",
+    "kind": "adapt"
+  },
+  {
+    "id": "A09",
+    "title": "Complete hook adapter coverage for OpenCode/Cline/Codex/Gemini/Aider lifecycles",
+    "target": "harness/done/adapters.mjs",
+    "source": "anomalyco/opencode (MIT); cline/cline (Apache-2.0); ~/Projects/scout/{opencode,cline}",
+    "priority": "P1",
+    "effort": "S",
+    "kind": "adapt"
+  },
+  {
+    "id": "A10",
+    "title": "Same-LLM cross-harness comparison runner with shared fixtures (stream 6)",
+    "target": "evals/compare-harnesses.mjs, scripts/",
+    "source": "SWE-bench/SWE-bench (MIT); OpenHands/OpenHands (MIT); SWE-agent/SWE-agent (MIT); Aider-AI/aider (Apache-2.0)",
+    "priority": "P1",
+    "effort": "L",
+    "kind": "adapt"
+  },
+  {
+    "id": "A11",
+    "title": "Capture MCP resources and prompts as evidence snapshots (S4)",
+    "target": "harness/evidence.mjs, harness/run.mjs mcp",
+    "source": "modelcontextprotocol/modelcontextprotocol (MIT/Apache-2.0)",
+    "priority": "P1",
+    "effort": "M",
+    "kind": "adapt"
+  },
+  {
+    "id": "A12",
+    "title": "Skill import/export between .steroids/skills, .agents/skills and plugins",
+    "target": "harness/run.mjs skill, harness/core/skills.mjs",
+    "source": "~/Projects/steroids docs/usage/08-skills.md; ~/Projects/letta-code",
+    "priority": "P1",
+    "effort": "M",
+    "kind": "adapt"
+  },
+  {
+    "id": "A13",
+    "title": "Route llm-judge (V1) through Vega gateway with structured rubrics and score explain (V6)",
+    "target": "harness/run.mjs eval, laya-local-gateway.mjs",
+    "source": "pydantic/pydantic-ai (MIT, structured output); SWE-bench/SWE-bench (MIT, grading)",
+    "priority": "P2",
+    "effort": "M",
+    "kind": "adapt"
+  },
+  {
+    "id": "A14",
+    "title": "Add verify CI workflow, Docker runtime and Node CI matrix (R2/R3/P2)",
+    "target": ".github/workflows/harness.yml, Dockerfile",
+    "source": "SWE-bench/SWE-bench (MIT); OpenHands/OpenHands (MIT)",
+    "priority": "P1",
+    "effort": "M",
+    "kind": "adapt"
+  },
+  {
+    "id": "A15",
+    "title": "Adopt release-gate and changelog-automation skills for docs/release checks",
+    "target": ".github/workflows/harness.yml, CHANGELOG.md",
+    "source": "~/skills-library/agentic-awesome-skills/skills/{release-gate,changelog-automation}",
+    "priority": "P2",
+    "effort": "S",
+    "kind": "reuse"
+  },
+  {
+    "id": "A16",
+    "title": "Shortlist eval/memory/verification skills for harness skill loading",
+    "target": ".steroids/skills/, docs/SCOUT-2026-12-19.md",
+    "source": "~/skills-library/ECC/skills/{eval-harness,agent-eval,unified-memory,verification-loop,skill-scout}; ~/skills-library/superpowers/skills",
+    "priority": "P2",
+    "effort": "S",
+    "kind": "reuse"
+  },
+  {
+    "id": "A17",
+    "title": "CLI polish: zsh completions, watch loop, NO_COLOR, consistent --json (X2/X3/X7/X4)",
+    "target": "harness/run.mjs, completions/",
+    "source": "anomalyco/opencode (MIT); cline/cline (Apache-2.0) CLI conventions",
+    "priority": "P2",
+    "effort": "S",
+    "kind": "adapt"
+  },
+  {
+    "id": "A18",
+    "title": "Clone policy and attribution: external clones under ~/Projects/scout, zero-dep guard unchanged",
+    "target": "docs/SCOUT-2026-12-19.md, evals/deps.test.mjs",
+    "source": "owner directive 2026-12-19; evals/deps.test.mjs",
+    "priority": "P0",
+    "effort": "S",
+    "kind": "policy"
+  }
+]

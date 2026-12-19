@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { NODE } from './node-bin.mjs';
-// laya-rate.mjs — Laya is the rater/decision maker for task completion.
-// Score is deterministic evidence -> 0-100; Laya picks the next action.
+// laya-rate.mjs — Vega is the rater/decision maker for task completion.
+// Score is deterministic evidence -> 0-100; Vega picks the next action.
 // The connected model never flips "done". No human approval gate.
+// Every decision request explicitly names model "vega" and /health must report
+// Vega loaded — a classic-encoder-only or stand-in server fails closed.
 //
 // Usage:
 //   node ~/laya-rate.mjs --task harness-eval-suite --passed 21 --total 22 --json
@@ -27,20 +29,56 @@ const SERVER = fs.existsSync(SERVER_REPO)
   : `${process.env.HOME || '/home/TWIG'}/.local/share/laya/server-v2.mjs`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function health() {
-  try { return (await fetch(`http://127.0.0.1:${PORT}/health`, { signal: AbortSignal.timeout(1200) })).ok; }
-  catch { return false; }
+const VEGA_GATE = 'VEGA_GATE';
+const vegaGateError = (message) => Object.assign(new Error(message), { code: VEGA_GATE });
+// /health is the engine gate: it must report loaded includes "vega". A
+// classic-only server or the stand-in gateway fails closed with a clear error
+// (never a silent classic-encoder fallback). Plain-text "ok" health from older
+// health-only stubs is still accepted; structured /health is authoritative.
+async function healthState() {
+  try {
+    const res = await fetch(`http://127.0.0.1:${PORT}/health`, { signal: AbortSignal.timeout(1200) });
+    if (!res.ok) return { ok: false, reachable: true, error: `HTTP ${res.status}` };
+    const text = await res.text();
+    let info = null;
+    try { info = JSON.parse(text); } catch { info = null; }
+    if (!info || typeof info !== 'object') {
+      return String(text).trim().toLowerCase() === 'ok'
+        ? { ok: true, legacy: true }
+        : { ok: false, reachable: true, fatal: true, error: `unexpected /health body on :${PORT}` };
+    }
+    if (info.standin === true || /laya-local-gateway/i.test(String(info.service || ''))) {
+      return { ok: false, reachable: true, fatal: true, error: `stand-in gateway on :${PORT} is not Vega (stand-in default is 8767)` };
+    }
+    const loaded = Array.isArray(info.loaded) ? info.loaded.map((m) => String(m)) : null;
+    if (!loaded) {
+      return { ok: false, reachable: true, fatal: true, error: `:${PORT}/health does not report loaded models; cannot verify Vega` };
+    }
+    if (!loaded.some((m) => m.toLowerCase().includes('vega'))) {
+      return { ok: false, reachable: true, fatal: true, error: `:${PORT}/health reports loaded=[${loaded.join(', ')}] without Vega; refusing classic encoder fallback` };
+    }
+    return { ok: true, loaded };
+  } catch (e) {
+    return { ok: false, reachable: false, error: String(e?.message ?? e) };
+  }
 }
 async function ensure() {
-  if (await health()) return;
+  const first = await healthState();
+  if (first.ok) return;
+  if (first.fatal) throw vegaGateError(`Vega gate failed: ${first.error}`);
   // Neither the repo copy nor the installed launcher is present: nothing to
   // start, so fall through to the same failure as before (never a fake answer).
-  if (fs.existsSync(SERVER)) {
+  if (!first.reachable && fs.existsSync(SERVER)) {
     const { spawn } = await import('node:child_process');
     spawn(NODE, [SERVER], { detached: true, stdio: 'ignore' }).unref();
   }
-  for (let i = 0; i < 20; i++) { await sleep(150); if (await health()) return; }
-  throw new Error(`Laya not reachable on ${PORT}`);
+  for (let i = 0; i < 20; i++) {
+    await sleep(150);
+    const st = await healthState();
+    if (st.ok) return;
+    if (st.fatal) throw vegaGateError(`Vega gate failed: ${st.error}`);
+  }
+  throw new Error(`Vega server not reachable on ${PORT}`);
 }
 
 function arg(name, fallback = null) {
@@ -69,8 +107,11 @@ const split = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Bool
 async function askLaya(evidenceText, noShotCriteria = false) {
   try {
     return await askLayaLive(evidenceText, noShotCriteria);
-  } catch {
-    // Fail open to a safe continue decision, never lose the ledger row.
+  } catch (e) {
+    // A health-gate failure (classic-only or stand-in server) must never be
+    // swallowed into a silent fallback decision.
+    if (e?.code === VEGA_GATE) throw e;
+    // Transport errors fail open to a safe continue decision, never lose the ledger row.
     return { choice: 'B', picked: 'fix failing checks and rerun', confidence: 0, escalated: true, probabilities: {}, scores: null, source: 'router-fallback' };
   }
 }
@@ -90,8 +131,8 @@ async function askLayaLive(evidenceText, noShotCriteria = false) {
       : 'continue: capture a screenshot as evidence and re-rate this task',
     D: 'continue: investigate runtime errors and retry the work',
   };
-  // BUG FIX: the request was missing `instructions`, which the real Laya server
-  // requires on every question. Without it Laya answers HTTP 400 "no
+  // BUG FIX: the request was missing `instructions`, which the real Vega server
+  // requires on every question. Without it Vega answers HTTP 400 "no
   // 'instructions'; add the text the model should answer", askLayaLive() threw,
   // and askLaya() silently returned the hardcoded fallback
   // { choice: 'B', confidence: 0, escalated: true }. That meant every
@@ -99,19 +140,37 @@ async function askLayaLive(evidenceText, noShotCriteria = false) {
   // not from the model. laya-core.mjs already passes `instructions`; match it.
   const res = await fetch(URL, {
     method: 'POST', headers: { 'content-type': 'application/json' },
+    // Vega-only: explicitly name the engine per request so a server default
+    // can never drift to classic encoders.
     body: JSON.stringify({
+      model: 'vega',
       state: { new_message: { text: `during: ${evidenceText}` } },
       questions: { next: { type: 'choice', instructions: 'Choose the best next action for this agent.', criteria } },
     }),
     signal: AbortSignal.timeout(15000),
   });
-  if (!res.ok) throw new Error(`Laya HTTP ${res.status}`);
-  const a = (await res.json()).answers?.next || {};
+  if (!res.ok) throw new Error(`Vega HTTP ${res.status}`);
+  const body = await res.json();
+  // Adapted from jev-rs SystemOne / decision-cascade TS SDK response
+  // validation (Apache-2.0/MIT): a malformed response without answers is an
+  // error, never silently treated as an empty decision.
+  if (!body || typeof body !== 'object' || !body.answers || typeof body.answers !== 'object') {
+    throw new Error('Vega HTTP response missing answers object');
+  }
+  const a = body.answers.next || {};
   const p = a.probabilities || {};
   const ranked = Object.entries(p).sort((x, y) => y[1] - x[1]);
   const top = ranked[0] || ['B', 0];
   const tie = ranked.length > 1 && Math.abs(top[1] - ranked[1][1]) <= 0.01;
-  const escalated = tie || top[1] < 0.6;
+  // Adapted from vegaml.router.unsettled (Apache-2.0, NandhaKishorM/vegaml):
+  // abstain/unbound, non-auto route, or a conformal prediction_set wider than
+  // a singleton escalate alongside ties/low confidence; missing fields count
+  // as settled so existing legacy-shaped answers keep the confidence gate.
+  const predictionSet = Array.isArray(a.prediction_set) ? a.prediction_set : null;
+  const vegaUnsettled = a.abstain === true || a.unbound === true
+    || (a.route != null && a.route !== 'auto')
+    || (predictionSet != null && predictionSet.length > 1);
+  const escalated = vegaUnsettled || tie || top[1] < 0.6;
   return {
     choice: a.choice || top[0], confidence: top[1], escalated,
     probabilities: p, scores: a.scores || null,
@@ -226,12 +285,12 @@ async function main() {
   // direct evidence-path call with --screenshot knows what it is doing.
   const laya = await askLaya(evidenceText, Boolean(suiteFile) && noShot);
   const complete = score >= THRESHOLD;
-  // The objective score is authoritative: Laya can never authorize a stop below 90.
+  // The objective score is authoritative: Vega can never authorize a stop below 90.
   const decision = complete ? 'stop' : (laya.picked === 'stop' ? 'fix failing checks and rerun' : laya.picked);
   const row = {
     ...(sessionID ? { sessionID } : {}),
     taskId, score, threshold: THRESHOLD, complete, decision,
-    source: suiteFile ? (autoRate ? 'auto-rate' : 'suite-file') : 'laya-router+deterministic-evidence',
+    source: suiteFile ? (autoRate ? 'auto-rate' : 'suite-file') : 'vega-router+deterministic-evidence',
     ...(autoRate ? { taskFingerprint: executionFingerprint, checkCount } : {}),
     ...(process.argv.includes('--skills') || process.argv.includes('--skills-expected')
       ? { skills: skillsForRow }
@@ -244,7 +303,7 @@ async function main() {
 
   const out = { ...row, intent: complete ? 'complete' : 'continue', evidence: evidenceText, ledger: LEDGER_FILE };
   if (flag('--json')) console.log(JSON.stringify(out));
-  else console.log(`${taskId}: ${score}/100 -> ${complete ? 'COMPLETE (stop)' : `CONTINUE (${decision})`} | Laya ${laya.choice} ${(laya.confidence * 100).toFixed(0)}%${laya.escalated ? ' [escalated]' : ''}`);
+  else console.log(`${taskId}: ${score}/100 -> ${complete ? 'COMPLETE (stop)' : `CONTINUE (${decision})`} | Vega ${laya.choice} ${(laya.confidence * 100).toFixed(0)}%${laya.escalated ? ' [escalated]' : ''}`);
   process.exit(complete ? 0 : 2);
 }
 

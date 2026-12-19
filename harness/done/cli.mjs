@@ -1,7 +1,10 @@
 // cli.mjs — `run.mjs done <command>`: the enforced "done contract".
 //
 //   done init [--goal t] [--check cmd]... [--preset node|nextjs|python-uv|rust] [--from-queue <id>] [--web url [--start cmd] [--text s]] [--file p] [--lock]
-//   done verify [--json] [--only id]...     exit 0 DONE_PASS | 1 DONE_FAIL | 3 UNVERIFIABLE | 4 TAMPERED | 2 no contract
+//   done verify [--json] [--only id]... [--changed-since <ref>]
+//                                           exit 0 DONE_PASS | 1 DONE_FAIL | 3 UNVERIFIABLE | 4 TAMPERED | 2 no contract
+//                                           --changed-since runs only checks whose declared inputs changed
+//                                           since <ref> (unknown mapping runs conservatively); partial-style verdict
 //   done lock | unlock                      freeze the contract so the agent can't weaken it
 //   done install [--dry-run] [--global]     add the Stop hook to .claude/settings.json (or ~/.claude with --global)
 //   done hook [--cli <claude|opencode|gemini|aider|codex>] [--payload <json|file>]
@@ -24,6 +27,9 @@ import {
 import { clearState } from "./hook.mjs";
 import { runAdapterStop } from "./adapters.mjs";
 import { applyToolAllowlist, readToolCalls } from "./allowlist.mjs";
+import {
+  listChangedFiles, selectChecks, normalizeInputList, hashCheckInputs, projectFileList, updateInputHashCache,
+} from "./diff-checks.mjs";
 
 const RUN_MJS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "run.mjs");
 const VERIFY_CMD = `node "${RUN_MJS}" done verify`;
@@ -141,24 +147,89 @@ async function cmdVerify(flags, root) {
   if (!loaded.exists) { console.error(`No ${CONTRACT_FILE} here. Create one: done init`); return 2; }
   if (!loaded.ok) { console.error(`Invalid contract:\n  - ${loaded.errors.join("\n  - ")}`); return 2; }
   const only = many(flags, "only");
-  const report = await verifyContract(loaded.contract, root, { only });
+  const hasChangedSince = flags["changed-since"] !== undefined;
+  const changedSince = one(flags, "changed-since");
+  if (hasChangedSince && typeof changedSince !== "string") {
+    console.error("--changed-since requires a git ref (e.g. done verify --changed-since HEAD)");
+    return 2;
+  }
+  const isPartial = only.length > 0 || hasChangedSince;
+  let report;
+  let selection = null;
+  let changedInfo = null;
+  let ranIds = null;
+  let skippedIds = null;
+  if (hasChangedSince) {
+    // D8: honest failure when git/ref is unusable — never a silent full pass.
+    changedInfo = listChangedFiles(root, changedSince);
+    if (!changedInfo.ok) { console.error(changedInfo.error); return 2; }
+    const baseChecks = only.length ? loaded.contract.checks.filter((c) => only.includes(c.id)) : loaded.contract.checks;
+    selection = selectChecks(baseChecks, changedInfo.files, changedSince);
+    ranIds = selection.ran.map((x) => x.id);
+    skippedIds = selection.skipped.map((x) => x.id);
+    // Hash declared inputs into .steroids/input-hashes.json (best effort).
+    try {
+      const files = projectFileList(root);
+      const entries = [];
+      const byId = new Map(baseChecks.map((c) => [c.id, c]));
+      for (const item of [...selection.ran, ...selection.skipped]) {
+        const check = byId.get(item.id);
+        if (!check || !normalizeInputList(check.inputs).length) continue;
+        const hashed = hashCheckInputs(root, check, files);
+        if (!hashed) continue;
+        item.digest = hashed.digest;
+        item.input_files = hashed.files;
+        entries.push({ id: item.id, digest: hashed.digest, files: hashed.files, inputs: normalizeInputList(check.inputs) });
+      }
+      updateInputHashCache(root, changedSince, entries);
+    } catch { /* cache is best effort and never changes the verdict */ }
+    report = await verifyContract({ ...loaded.contract, checks: selection.ranChecks }, root);
+  } else {
+    report = await verifyContract(loaded.contract, root, { only });
+  }
   // S2: fold the contract's tool allowlist into full verifies like a failed
   // check (the Stop hook does the same in decideStop). Partials stay pure:
-  // a --only run never overwrites latest.json, so it never carries the row.
-  if (!only.length) applyToolAllowlist(report, { allowlist: loaded.contract.tool_allowlist, calls: readToolCalls(root) });
+  // a --only or --changed-since run never overwrites latest.json, so it never
+  // carries the row.
+  if (!isPartial) applyToolAllowlist(report, { allowlist: loaded.contract.tool_allowlist, calls: readToolCalls(root) });
   const tampered = lockStatus(root, loaded.fingerprint) === "tampered";
   const verdict = tampered ? "DONE_TAMPERED" : report.verdict;
   // D4: --only partials are recorded (kind "verify-partial", verdict prefixed
   // PARTIAL_) so the Stop hook / humans can see them, but they never overwrite
   // latest.json and never count as a full verdict — a partial PASS cannot
   // weaken the gate. The hook always re-runs the FULL contract itself.
-  if (!only.length) { saveLatest(root, report, { fingerprint: loaded.fingerprint }); appendLedger(root, { kind: "verify", verdict, failing: report.results.filter((r) => r.status === "fail").map((r) => r.id) }); }
-  else appendLedger(root, { kind: "verify-partial", verdict: `PARTIAL_${verdict}`, only, failing: report.results.filter((r) => r.status === "fail").map((r) => r.id) });
-  if (flags.json) console.log(JSON.stringify({ verdict, tampered, goal: loaded.contract.goal, ...report }, null, 2));
+  const failing = report.results.filter((r) => r.status === "fail").map((r) => r.id);
+  if (!isPartial) { saveLatest(root, report, { fingerprint: loaded.fingerprint }); appendLedger(root, { kind: "verify", verdict, failing }); }
+  else if (hasChangedSince) {
+    appendLedger(root, {
+      kind: "verify-partial", verdict: `PARTIAL_${verdict}`,
+      ...(only.length ? { only } : {}),
+      changed_since: changedSince, changed_files: changedInfo.files.length,
+      ran: ranIds, skipped: skippedIds, failing,
+    });
+  }
+  else appendLedger(root, { kind: "verify-partial", verdict: `PARTIAL_${verdict}`, only, failing });
+  if (flags.json) {
+    const extra = hasChangedSince ? {
+      partial: true,
+      partial_verdict: `PARTIAL_${verdict}`,
+      ledger_kind: "verify-partial",
+      changed_since: changedSince,
+      resolved_ref: changedInfo.commit,
+      changed_files: changedInfo.files,
+      ran: selection.ran,
+      skipped: selection.skipped,
+    } : {};
+    console.log(JSON.stringify({ ...extra, verdict, tampered, goal: loaded.contract.goal, ...report }, null, 2));
+  }
   else {
     console.log(renderSummary(report));
     if (tampered) console.log(`\n⚠ ${CONTRACT_FILE} changed after it was locked — restore it (git checkout -- ${CONTRACT_FILE}) or re-lock if YOU changed it.`);
-    console.log(`\n${verdict}`);
+    if (hasChangedSince) {
+      console.log(`\nRAN (${selection.ran.length}) since ${changedSince}: ${selection.ran.map((x) => `${x.id} — ${x.reason}`).join("; ") || "(none)"}`);
+      console.log(`SKIPPED (${selection.skipped.length}): ${selection.skipped.map((x) => `${x.id} — ${x.reason}`).join("; ") || "(none)"}`);
+      console.log(`\nPARTIAL_${verdict}`);
+    } else console.log(`\n${verdict}`);
   }
   return tampered ? 4 : { DONE_PASS: 0, DONE_FAIL: 1, DONE_UNVERIFIABLE: 3 }[report.verdict];
 }
@@ -322,7 +393,9 @@ export async function main(argv) {
       console.log(`steroids done — an agent cannot say "done" until independent checks pass.
 
   done init [--goal t] [--check cmd]... [--preset node|nextjs|python-uv|rust] [--from-queue <id>] [--web url [--start cmd] [--text s]] [--file p] [--lock]
-  done verify [--json] [--only id]     exit 0 PASS | 1 FAIL | 3 UNVERIFIABLE | 4 TAMPERED | 2 no contract
+  done verify [--json] [--only id] [--changed-since <ref>]
+                                       exit 0 PASS | 1 FAIL | 3 UNVERIFIABLE | 4 TAMPERED | 2 no contract
+                                       --changed-since <ref>  run only checks whose declared inputs changed (partial; never overwrites latest.json)
   done lock | unlock                   freeze / release the contract
   done install [--dry-run] [--global]  add the Stop hook to .claude/settings.json (or ~/.claude with --global)
   done hook [--cli claude|opencode|gemini|aider|codex] [--payload <json|file>]   one stop decision for every CLI

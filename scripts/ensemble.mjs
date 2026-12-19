@@ -151,6 +151,18 @@ export function adoptDiff(fromDir, toDir, diff) {
  *   none passed (its brainErrTail is the retry context). Never throws for a
  *   failing attempt: a per-attempt error is recorded and the loop continues.
  */
+export function deterministicEnsembleDecision(best, why = "deterministic-fallback") {
+  const passed = Number(best?.passed ?? 0);
+  return {
+    action: passed > 0 ? "continue-fix" : "escalate-human",
+    source: "deterministic-fallback",
+    why,
+    uncertain: true,
+    proposal: null,
+    vega: null,
+  };
+}
+
 export async function runBestOfK(opts) {
   const k = Math.max(1, Math.floor(opts.k || 1));
   const framings = opts.framings || FRAMINGS;
@@ -211,7 +223,28 @@ export async function runBestOfK(opts) {
         // never a crash of the whole ensemble — fail toward best-effort.
       }
     }
-    return { adopted: false, winningAttempt: null, brain: bestBrain, brainCalls, best, attempts };
+    // Dual-engine decide hook: only runs when every attempt failed checks
+    // (executed checks are the authority when any attempt wins). The hook sees
+    // structured attempt summaries, not raw outputs; a throwing hook degrades
+    // to an honest deterministic fallback instead of crashing the worker.
+    let decision;
+    if (typeof opts.decide === "function") {
+      try {
+        const d = await opts.decide({
+          attempts: attempts.map((a) => ({ ...a })),
+          best,
+          k,
+          prevFailures: opts.prevFailures || [],
+        });
+        decision = d && typeof d === "object" ? d : deterministicEnsembleDecision(best, "decide-hook-empty");
+      } catch (err) {
+        decision = deterministicEnsembleDecision(best, `decide-hook-error: ${String(err?.message || err).slice(0, 200)}`);
+      }
+    }
+    return {
+      adopted: false, winningAttempt: null, brain: bestBrain, brainCalls, best, attempts,
+      ...(decision !== undefined ? { decision } : {}),
+    };
   } finally {
     try { fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* best-effort */ }
   }

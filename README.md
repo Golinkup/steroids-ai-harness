@@ -115,7 +115,7 @@ AFTER    Contract verifies — done-contract checks run by the harness (tests,
 - **During** is mostly deterministic — lessons mined from your own ledgers (the 3-strikes rule), `check` denylist, queue gate — with Vega's vote advisory only.
 - **After** is numbers, not opinions: `steroids.contract.json` checks are the ground truth. CLM (`Contrastive-LM/CLM-v0.1-8B` heads + a Qwen3-8B pooling encoder, `clm-trajectory.py`) can rank candidate trajectories against the state as a second opinion; it never overrides a failing contract check.
 
-System score ≠ model capability: Laya/Vega planning/routing/ranking is advisory only and never overrides a failing check. The pilot backs uplift for a *scripted* weak executor inside the loop; a real-LLM uplift claim (and "beats a smart model alone") remains unmeasured; the opt-in real-model arm (`STEROIDS_EVAL_MODEL`) exists, but its result is not yet published — roadmap, not a result.
+System score ≠ model capability: Laya/Vega planning/routing/ranking is advisory only and never overrides a failing check. The pilot backs uplift for a *scripted* weak executor inside the loop. The opt-in real-model arm (`STEROIDS_EVAL_MODEL`) was measured once on 2026-12-15 and its run was invalid as a capability measurement (every model call hit the 240 s client timeout under upstream 429) — raw numbers in [docs/pilot-results-2026-12-15-real-model-arm.md](docs/pilot-results-2026-12-15-real-model-arm.md). No real-LLM uplift is claimed, let alone "the smartest harness" or "beats a smart model alone".
 
 ## 30-second proof (no API key, no network)
 
@@ -192,6 +192,7 @@ npm i -D playwright && npx playwright install chromium     # one-time, only for 
 | `web` | a **real browser** loads it, it isn't blank, it says what it should; screenshot saved to `.steroids/evidence/` | `start`, `ready_url`, `assert.{status,text_contains,text_not_contains,selector,wait_for,no_console_errors}` |
 | `http` | an HTTP endpoint answers as expected — no browser needed | `start`, `assert.{status,body_contains,body_not_contains,header_equals}` |
 | `json` | dot-path assertions on a command's JSON output | `run`, `expect.{path,equals,exists,contains,gt,gte,lt,lte}` |
+| `visual` | rendered frame matches a baseline within a parity threshold; `update_baseline` re-saves | `current`, `baseline`, `threshold`, `tolerance`, `update_baseline` |
 
 ### Verdicts and exit codes
 
@@ -284,6 +285,28 @@ node examples/early-exit/demo.mjs        # 30-second proof, no API key or networ
 node examples/targets/demo.mjs           # verify both example target apps
 ```
 
+## New in v0.1.4
+
+Highlights — full detail, tests and limits in [`docs/RELEASE-v0.1.4.md`](docs/RELEASE-v0.1.4.md):
+
+- **Done contracts:** contract schema 2 with in-memory migration, `done verify --changed-since <ref>` (partial; never overwrites `latest.json`), per-check `artifacts`, hook adapters for Claude Code / OpenCode / Codex / Gemini CLI / Aider, per-contract tool allowlist, `init-all` for monorepos, and `done loop` wall/cost budget guards.
+- **Evidence:** visual-diff check type (`type: "visual"`), element-tree snapshots on browser failures, read-only `evidence pack --json` sha256 manifest.
+- **Comparison:** evidence-based 10-axis matrix vs 12 harnesses, with claims tied to shipped code/tests and rival cells marked verified or `?` — [`docs/COMPARISON-2026-12-19.md`](docs/COMPARISON-2026-12-19.md) · [`COMPETITORS.md`](COMPETITORS.md) · executable pins in `evals/superiority.test.mjs`. "Same model performs better" remains an explicitly unproven hypothesis with an A/B protocol.
+- **Memory:** durable file-backed memory and cross-project `memory.jsonl` (`--global`, `--record`), budget-aware retrieval, near-duplicate consolidation, lesson strength/expiry — see [`docs/memory-tools.md`](docs/memory-tools.md).
+- **Decisions:** Vega-only gating — every decision request names `model: "vega"`, health must report `vega` loaded, classic/stand-in answers are rejected ([`docs/vega-gating-audit.md`](docs/vega-gating-audit.md)); per-choice probabilities for all options; real-vs-stand-in agreement in `doctor --json`.
+- **Ops/CLI:** `replay <id>` (read-only timeline), `audit` battery, `watch --once`, `steroids bridge` (read-only provider env + MCP connect plan — [`docs/steroids-bridge.md`](docs/steroids-bridge.md)), score-regression fixtures, rubric versioning, denylist indirection tests, red-team corpora, benchmark harness + measured table, `docs-coverage` test. Source inventory + action list for the wave: [`docs/SCOUT-2026-12-19.md`](docs/SCOUT-2026-12-19.md), [`docs/scout-actions.json`](docs/scout-actions.json); evidence-based comparison matrix: [`docs/COMPARISON-2026-12-19.md`](docs/COMPARISON-2026-12-19.md).
+
+Not claimed: "the smartest harness" or a same-model win over other harnesses. The published pilot covers a *scripted* weak executor, and the one real-model arm run was invalid as a capability measurement — see above.
+
+```bash
+node harness/run.mjs init-all --preset node    # monorepo: per-package + root contracts
+node harness/run.mjs done verify --changed-since HEAD
+node harness/run.mjs replay <ledger-id>        # read-only timeline
+node harness/run.mjs audit                     # self-audit battery
+node harness/run.mjs watch --once              # one-shot verify for scripts/CI
+node harness/run.mjs evidence pack --json      # sha256 manifest of captured evidence
+```
+
 ## Documentation map
 
 | Need | Where |
@@ -294,7 +317,13 @@ node examples/targets/demo.mjs           # verify both example target apps
 | Install on any machine | [`INSTALL.md`](INSTALL.md) |
 | Loop + queue operation | [`LOOPING.md`](LOOPING.md) · [`docs/queue-law.md`](docs/queue-law.md) · [`docs/loop-runbook.md`](docs/loop-runbook.md) |
 | Why each design choice (v0.0.2 layer) | [`docs/ADVANCED.md`](docs/ADVANCED.md) · [`COMPETITORS.md`](COMPETITORS.md) |
-| Release history / contributing | [`CHANGELOG.md`](CHANGELOG.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) |
+| Release history / contributing | [`CHANGELOG.md`](CHANGELOG.md) · [`docs/RELEASE-v0.1.4.md`](docs/RELEASE-v0.1.4.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) |
+| Durable memory tools (cross-project, budget-aware) | [`docs/memory-tools.md`](docs/memory-tools.md) |
+| Vega-only gating audit + verdict shape | [`docs/vega-gating-audit.md`](docs/vega-gating-audit.md) |
+| Steroids bridge (same LLM, both directions) | [`docs/steroids-bridge.md`](docs/steroids-bridge.md) |
+| Scout inventory + machine-readable actions | [`docs/SCOUT-2026-12-19.md`](docs/SCOUT-2026-12-19.md) · [`docs/scout-actions.json`](docs/scout-actions.json) |
+| Evidence-based comparison matrix + pins | [`docs/COMPARISON-2026-12-19.md`](docs/COMPARISON-2026-12-19.md) · [`COMPETITORS.md`](COMPETITORS.md) |
+| Watch mode (`watch --once`) | [`docs/watch-mode.md`](docs/watch-mode.md) |
 | What it takes (space/compute) + deployed inventory | [`docs/inventory-2026-12-11.md`](docs/inventory-2026-12-11.md) |
 | See agents work live (room + cursor tour) | [`scripts/agent-visibility/room.html`](scripts/agent-visibility/room.html) · [`scripts/agent-visibility/cursor-tour.mjs`](scripts/agent-visibility/cursor-tour.mjs) |
 
@@ -306,7 +335,7 @@ Every relative link in these documents is checked by
 - The Stop hook follows the standard agent Stop-hook protocol (stdin/stdout JSON, block/allow decisions) — tested at the protocol level, not inside a live agent session.
 - The lock stops lazy shortcuts. The block counter is floored by the append-only verdict ledger, so deleting or forging the hook state file no longer resets it (`done reset` is the legitimate way to clear counters) — but an agent with full shell access can still delete `.steroids/` wholesale or the lock file itself. That remaining boundary is documented in the tests.
 - `DONE_PASS` only proves your checks passed. Weak checks mean a weak guarantee; write checks that execute evidence, not vibes. Trivially-true commands (`true`, bare `echo`) now pass with a visible **weak-check warning** instead of failing silently — strengthen them.
-- A fresh install is local-first: the optional VM gate is opt-in via `VM_HOST` and fails closed when unreachable (see `INSTALL.md`).
+- A fresh install is local-first: `gate`/`status` print a **local** verdict only (the VM verdict was removed 2026-12-14; `gate` does not read the VM cache). The cache (`~/vm-loop-status.json`) is diagnostics for `doctor` and `gate-explain.mjs`; the optional VM refresh (`vm-gate-status.mjs`) is opt-in via `VM_HOST` and fails closed when unreachable (see `INSTALL.md`).
 
 ## License
 

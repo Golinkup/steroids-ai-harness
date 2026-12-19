@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // laya-local-gateway.mjs — local backend for Laya's two wire contracts, where the
-// real upstream model is not installed.
+// real upstream Vega model is not installed.
 //
-// NOT the real Laya. The real decision model is the upstream checkout in ~/laya
+// NOT Vega. The real decision model is the upstream checkout in ~/laya
 // (python -m laya.serve, started by laya-server.mjs). When ~/laya does not exist —
 // e.g. on a machine without the 1.6 GB checkpoint — this gateway serves the SAME
 // endpoints backed by the z-ai SDK (GLM), clearly labelled as a stand-in in every
-// response (`routing.standin: true`), so nothing downstream can mistake it for
-// the real model. The score still comes from executed checks; Laya stays advisory.
+// response (`routing.standin: true`, /health `vega: false`), so nothing downstream
+// can mistake it for Vega. The score still comes from executed checks; Vega stays
+// advisory. Systemone requests must explicitly ask for `model: "vega"`; defaults
+// and classic models are refused.
 //
 //   GET  /health                 → { ok, sdk, standin, port }
 //   POST /v1/chat/completions    → OpenAI-compatible vision endpoint (z-ai createVision).
@@ -29,8 +31,8 @@
 // without it, /health reports sdk:false and every POST returns a structured 503 so
 // the harness falls back exactly as designed (Pillow captions, choice-B fallback).
 //
-// Stand-in must never shadow Vega :8766. Default port is 8767. Only set
-// LAYA_GATEWAY_PORT=8766 explicitly if you intend to replace the real server.
+// Stand-in must never shadow or masquerade as Vega on :8766. Default port is
+// 8767 and :8766 is refused outright — that port belongs to the real Vega server.
 //
 //   node laya-local-gateway.mjs            # serve on 127.0.0.1:$LAYA_GATEWAY_PORT (8767)
 //   npm run laya                           # same, via package.json
@@ -42,10 +44,11 @@ import os from "node:os";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
-// Stand-in defaults to 8767, NOT the real Vega/Laya server on :8766
-// (first-binder-wins would silently shadow it). Set LAYA_GATEWAY_PORT=8766
-// explicitly only if you intend to replace the real server.
-const PORT = Number(process.env.LAYA_GATEWAY_PORT || 8767);
+// Stand-in defaults to 8767, NOT the real Vega server on :8766
+// (first-binder-wins would silently shadow it). :8766 is reserved and refused.
+export const DEFAULT_PORT = 8767;
+export const VEGA_PORT = 8766;
+const PORT = Number(process.env.LAYA_GATEWAY_PORT || DEFAULT_PORT);
 const HOST = process.env.LAYA_GATEWAY_HOST || "127.0.0.1";
 const MAX_BODY = 16 * 1024 * 1024; // images arrive as base64 data URLs
 const CALL_TIMEOUT_MS = Number(process.env.LAYA_GATEWAY_TIMEOUT_MS || 45000);
@@ -163,6 +166,11 @@ async function handleSystemone(req, res, body) {
   const stateText = String(body?.state?.new_message?.text ?? "").slice(0, 12000);
   const questions = body?.questions && typeof body.questions === "object" ? body.questions : {};
   if (!Object.keys(questions).length) return send(res, 400, { error: { message: "no questions in request", type: "bad_request" } });
+  // Vega-only: callers must explicitly name the engine. The stand-in never
+  // accepts a missing/default/classic model.
+  if (String(body?.model || "").toLowerCase() !== "vega") {
+    return send(res, 400, { error: { message: "model must be 'vega' — stand-in refuses default/classic models", type: "vega_required" } });
+  }
 
   const client = await sdk();
   if (!client) return send(res, 503, { error: { message: "no z-ai SDK on this machine — run laya-server.mjs with ~/laya for the real model, or install the SDK; the harness will fall back", type: "sdk_missing" } });
@@ -232,13 +240,16 @@ async function handleSystemone(req, res, body) {
     }
   }
   return send(res, 200, {
-    model: "glm-standin (laya-local-gateway; NOT the upstream Laya model)",
-    routing: { provider: "z-ai", standin: true },
+    model: "glm-standin (laya-local-gateway; stand-in, NOT Vega)",
+    routing: { provider: "z-ai", standin: true, vega: false, requested_model: body.model },
     answers,
   });
 }
 
 export function startGateway({ port = PORT, host = HOST } = {}) {
+  if (Number(port) === VEGA_PORT) {
+    return Promise.reject(new Error(`laya-local-gateway: refusing to bind :${VEGA_PORT} — reserved for the real Vega server; stand-in default is ${DEFAULT_PORT}`));
+  }
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     let size = 0;
@@ -254,7 +265,8 @@ export function startGateway({ port = PORT, host = HOST } = {}) {
         service: "laya-local-gateway",
         sdk: Boolean(await sdk()),
         standin: true,
-        note: "stand-in backends for Laya's wire contracts; the real model is ~/laya via laya-server.mjs",
+        vega: false,
+        note: "stand-in backends for Laya's wire contracts — NOT Vega; the real model is ~/laya via laya-server.mjs",
       });
     }
     let body = {};
@@ -271,7 +283,13 @@ export function startGateway({ port = PORT, host = HOST } = {}) {
     server.once("error", reject);
     server.listen(port, host, () => {
       server.removeListener("error", reject);
-      resolve({ server, port: server.address().port });
+      const bound = server.address().port;
+      if (bound === VEGA_PORT) {
+        server.close();
+        reject(new Error(`laya-local-gateway: refused to bind :${VEGA_PORT} — reserved for the real Vega server`));
+        return;
+      }
+      resolve({ server, port: bound });
     });
   });
 }
@@ -280,13 +298,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   try {
     const hasSdk = Boolean(await resolveSdk());
     const { port } = await startGateway();
-    console.log(`[laya-gateway] stand-in backends on http://${HOST}:${port} — NOT the upstream Laya model`);
+    console.log(`[laya-gateway] stand-in backends on http://${HOST}:${port} — NOT Vega`);
     console.log(`[laya-gateway] z-ai SDK: ${hasSdk ? "found" : "MISSING — endpoints will 503 and the harness falls back"}`);
     console.log(`[laya-gateway] vision:  export LAYA_VISION_URL=http://127.0.0.1:${port}/v1/chat/completions`);
-    console.log(`[laya-gateway] choices: laya-core finds it automatically on port ${port}`);
-    console.log("[laya-gateway] the real model, when ~/laya is installed, is served by laya-server.mjs instead");
+    console.log(`[laya-gateway] choices: laya-core finds it automatically on port ${port} (model \"vega\" required)`);
+    console.log("[laya-gateway] the real Vega model, when ~/laya is installed, is served by laya-server.mjs on :8766");
   } catch (e) {
-    console.error(`[laya-gateway] could not bind: ${e.message} — if the real Laya (~/laya) owns the port, that one is in charge.`);
-    process.exit(0);
+    console.error(`[laya-gateway] ${e.message}`);
+    process.exit(/reserved for the real Vega/.test(e.message) ? 1 : 0);
   }
 }

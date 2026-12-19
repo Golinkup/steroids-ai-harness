@@ -75,7 +75,7 @@ fresh on Ubuntu and runs the full suite (see
 
 **Portability patches**
 - All imports now resolve inside the repo (`../evals/...`, `../laya-rate.mjs`, etc.).
-- Hardcoded `/home/TWIG/...` paths in plugins and state files now use `process.env.HOME` or a repo-relative URL.
+- Hardcoded absolute user-home paths in plugins and state files now use `process.env.HOME` or a repo-relative URL.
 - Domain rules updated for this machine (`harness/core/rules-domain.md`).
 
 **Symlinks created**

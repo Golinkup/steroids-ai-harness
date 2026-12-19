@@ -13,31 +13,50 @@ Contracts: an agent cannot say done until independent checks pass.
 ```
 done init [--goal t] [--check cmd]... [--preset node|nextjs|python-uv|rust]
           [--web url [--start cmd] [--text s]] [--file p] [--lock]
-done verify [--json] [--only id]    exit 0 DONE_PASS | 1 DONE_FAIL |
+done verify [--json] [--only id] [--changed-since <ref>]
+                                    exit 0 DONE_PASS | 1 DONE_FAIL |
                                     3 DONE_UNVERIFIABLE | 4 DONE_TAMPERED | 2 no contract
-watch --once                        run done verify once, exit 0 on DONE_PASS |
-                                    1 on DONE_FAIL. No long-running watcher is
-                                    started, so it is safe in scripts and CI.
+                                    --changed-since runs only checks whose declared
+                                    inputs changed (partial; never overwrites latest.json)
 done lock | unlock                  freeze / release the contract
-done install [--dry-run]            add the agent Stop hook
+done install [--dry-run] [--global] add the agent Stop hook
+done hook [--cli claude|opencode|gemini|aider|codex] [--payload <json|file>]
+                                    one stop decision for every CLI
 done loop --agent "<cmd>" --prompt-file task.md [--max n]
 done status | reset                 status: contract, lock, escalation state
 ```
 
 Check types: `run` (command), `file`, `web` (real browser + screenshot),
-`http`, `json` — schema and options in the [README contract
-table](../README.md#the-contract). `--only <id>` re-runs one check;
-retries with backoff and weak-check warnings are built in. Explain the
-last block with `node harness/done/explain.mjs`. Concept:
-[Blocking](learn.md#blocking).
+`http`, `json`, `visual` (`type: "visual", current, baseline, threshold,
+tolerance, update_baseline` — parity score against a baseline image) — schema
+and options in the [README contract table](../README.md#the-contract).
+A contract may also declare `tool_allowlist` (tool calls outside it are
+recorded as violations) and per-check `retry`/`retry_delay_ms`. `--only <id>`
+re-runs one check; per-check `artifacts` name files the agent must read after
+a failure; retries with backoff and weak-check warnings are built in. Explain
+the last block with `node harness/done/explain.mjs`.
+Concept: [Blocking](learn.md#blocking).
+
+## init-all
+
+Walk a monorepo and write a contract per package plus one root contract of
+contracts:
+
+```
+init-all [--preset node|nextjs|python-uv|rust] [--goal t] [--force]
+```
+
+Run from the monorepo root. Prints each package contract written and the
+root contract's package references. Concept: [Blocking](learn.md#blocking).
 
 ## gate
 
-Print the VM gate status and the local session verdict. A stale cache
-(older than 15 min) is closed, never a pass; an unreachable VM is
-`VM_UNKNOWN`. Fresh installs are local-first: the VM gate is opt-in via
-`VM_HOST` (`node vm-gate-status.mjs` refreshes the cache) and fails
-closed when unreachable. Concept: [Gate](learn.md#gate).
+Print the local session verdict. The gate is local-only since 2026-12-14:
+no active task prints `LOCAL_UNKNOWN` and the gate stays closed, never a
+pass. `gate` does not read the VM cache; `~/vm-loop-status.json` is
+diagnostics for `doctor` and `gate-explain.mjs`. The optional VM refresh
+(`node vm-gate-status.mjs`) is opt-in via `VM_HOST` and fails closed when
+unreachable. Concept: [Gate](learn.md#gate).
 
 ## status
 
@@ -106,7 +125,11 @@ memory stats
 ```
 
 Requires a graph task in the session (`graph init` first) for some
-operations. Concept: [Memory (SIM)](learn.md#memory-sim).
+operations. Durable cross-project store: `memory-recall.mjs --global`
+reads `~/.steroids/memory.jsonl` (filter with `--project`/`--tags`),
+`--record "<text>"` appends, and `--gold <fixture.json>` scores a
+query → expected-memory gold set; see [memory-tools.md](memory-tools.md).
+Concept: [Memory (SIM)](learn.md#memory-sim).
 
 ## probe
 
@@ -153,6 +176,18 @@ capability measurement, not a result about the loop —
 
 List session IDs the harness has seen, last-seen age, and pinned task.
 Use `--session <id>` explicitly when pinning if yours is not logged yet.
+
+## replay
+
+Read-only reconstruction of one task/session id's timeline from the
+completion/done ledgers and evidence records:
+
+```
+replay <ledger-id> [--ledger <file>] [--done-ledger <file>] [--task-dir <dir>] [--json]
+```
+
+Never edits the ledgers it reads. Replaying host transcripts is a design
+note, not this command — see [transcript-replay.md](transcript-replay.md).
 
 ## pin
 
@@ -282,3 +317,41 @@ Environment + integration health, CI-safe (`--json` supported; exit 0
 only when ready). Reports pass/warn/fail for node, core files, MCP
 tools, gate, queue, Laya, and REA — a warn names the degraded piece
 instead of failing the whole run silently.
+
+## audit
+
+Self-audit battery (chain + docs + pool + worker + ledger). Prints a JSON
+report and exits with the report's exit code:
+
+```
+audit [--since <epoch-ms|ISO-date>]
+```
+
+## watch
+
+One-shot verify for scripts and CI — runs `done verify` once and exits
+without starting a long-running file watcher:
+
+```
+watch --once     # exit 0 on DONE_PASS, 1 on DONE_FAIL, 4 tampered, 2 no/invalid contract
+```
+
+See [watch-mode.md](watch-mode.md).
+
+## steroids
+
+Read-only bridge to the Steroids runtime. `steroids bridge` derives the
+provider/model env map Steroids uses (`ANTHROPIC_*` / `OPENAI_*` plus
+`BRAIN_MODEL` / `BRAIN_PROVIDER`) and emits a machine-checkable plan to
+register `steroids-mcp.mjs` in `~/.steroids/cli/config.json`. Secrets are
+redacted unless `--include-secrets` is passed; the plan is never applied and
+nothing under `~/.steroids` is written. Exit 0 only when both directions are
+ready and the MCP server is already registered; missing paths are reported as
+`unavailable` with reasons.
+
+```
+steroids bridge [--json] [--include-secrets] [--root <path>]
+```
+
+See [steroids-bridge.md](steroids-bridge.md) for sources, fallbacks and the
+exact env/entry shapes.

@@ -13,8 +13,10 @@
 // laya package (>=0.4.23); LAYA_VEGA_DEFAULT=1 routes ALL text to the Vega
 // engine (frozen reader + physics heads: conformal set, abstain, route)
 // instead of the classic encoder checkpoints under ~/laya/models. The wire
-// contract (/v1/systemone) is identical, so harness clients need no change.
-// Roll back to the classic encoders anytime: LAYA_VEGA_DEFAULT=0.
+// contract (/v1/systemone) is identical; harness clients explicitly send
+// model:"vega" and verify /health loaded includes "vega" (fail closed).
+// Roll back to the classic encoders only deliberately: LAYA_VEGA_DEFAULT=0
+// (clients will refuse that server; it is for engine-parity comparisons).
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -29,7 +31,21 @@ const LOG = path.join(HOME, '.local', 'state', 'laya-serve.log');
 const healthURL = `http://127.0.0.1:${PORT}/health`;
 try {
   const res = await fetch(healthURL, { signal: AbortSignal.timeout(800) });
-  if (res.ok) process.exit(0);
+  if (res.ok) {
+    const text = await res.text();
+    let info = null;
+    try { info = JSON.parse(text); } catch { info = null; }
+    const loaded = Array.isArray(info?.loaded) ? info.loaded.map(String) : null;
+    if (loaded?.some((m) => m.toLowerCase().includes('vega'))) process.exit(0);
+    if (String(text).trim().toLowerCase() === 'ok' && !info) process.exit(0);
+    // A classic-only or stand-in server already owns the port: never pretend
+    // it is Vega. Exit non-zero with the reason instead of silently passing.
+    const who = info?.standin === true || /laya-local-gateway/i.test(String(info?.service || ''))
+      ? 'stand-in gateway (not Vega)'
+      : loaded ? `loaded=[${loaded.join(', ')}] without Vega` : 'unknown non-Vega service';
+    console.error(`[laya] port ${PORT} already served by ${who}; refusing to masquerade as Vega`);
+    process.exit(1);
+  }
 } catch {}
 
 if (!fs.existsSync(PYTHON)) {
@@ -54,7 +70,7 @@ const env = {
   LAYA_PORT: String(PORT),
   LAYA_PRELOAD: process.env.LAYA_PRELOAD || '1',
   // Vega by default (see header): preload only the vega lane, never the
-  // classic checkpoints. Set LAYA_VEGA_DEFAULT=0 to roll back to them.
+  // classic checkpoints. Set LAYA_VEGA_DEFAULT=0 only for explicit rollback.
   LAYA_VEGA_DEFAULT: process.env.LAYA_VEGA_DEFAULT || '1',
   LAYA_MODELS: process.env.LAYA_MODELS || (process.env.LAYA_VEGA_DEFAULT === '0' ? 'english' : 'vega'),
   // Classic-encoder fallback wiring, only served when Vega is off. Point it
@@ -81,4 +97,4 @@ const child = spawn(PYTHON, ['-m', 'laya.serve'], {
   env,
 });
 child.unref();
-console.log(`[laya] started real laya-serve on 127.0.0.1:${PORT} (pid ${child.pid})`);
+console.log(`[laya] started real laya-serve (Vega) on 127.0.0.1:${PORT} (pid ${child.pid})`);

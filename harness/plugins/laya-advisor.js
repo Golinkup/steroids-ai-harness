@@ -1,5 +1,7 @@
 import { NODE } from '../../node-bin.mjs';
-// Auto-wires Laya as an ADVISORY router. It never blocks, approves, or flips "done".
+// Auto-wires Vega as an ADVISORY router (file/plugin id stays laya-advisor).
+// It never blocks, approves, or flips "done". Requests explicitly name model
+// "vega" and /health must report Vega loaded; classic-only/stand-in fails closed.
 // before: called on every prompt; advisory injected into the next model call.
 // after: called on session idle; outcome advisory logged for review.
 // during: still invoke ~/laya-loop.mjs during manually when a real fork appears.
@@ -9,9 +11,10 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
 const HOME = process.env.HOME || '/home/TWIG';
-const PORT = 8766;
+const PORT = Number(process.env.LOCAL_JEV_PORT || 8766);
 const ENDPOINT = `http://127.0.0.1:${PORT}/v1/systemone`;
 const SERVER = new URL('../../laya-server.mjs', import.meta.url).pathname;
+const VEGA_GATE = 'VEGA_GATE';
 const LOG = path.join(HOME, '.laya-checkins.jsonl');
 const KEYS = ['A', 'B', 'C', 'D'];
 const SKILL_OPTIONS = [
@@ -49,17 +52,49 @@ const reasonCount = new Map();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function healthy() {
+const vegaGateError = (message) => Object.assign(new Error(message), { code: VEGA_GATE });
+
+// /health must report loaded includes "vega"; classic-only servers and the
+// stand-in gateway fail closed instead of being consulted as Vega.
+async function healthState() {
   try {
     const r = await fetch(`http://127.0.0.1:${PORT}/health`, { signal: AbortSignal.timeout(800) });
-    return r.ok;
-  } catch { return false; }
+    if (!r.ok) return { ok: false, reachable: true, error: `HTTP ${r.status}` };
+    const text = await r.text();
+    let info = null;
+    try { info = JSON.parse(text); } catch { info = null; }
+    if (!info || typeof info !== 'object') {
+      return String(text).trim().toLowerCase() === 'ok'
+        ? { ok: true, legacy: true }
+        : { ok: false, reachable: true, fatal: true, error: `unexpected /health body on :${PORT}` };
+    }
+    if (info.standin === true || /laya-local-gateway/i.test(String(info.service || ''))) {
+      return { ok: false, reachable: true, fatal: true, error: `stand-in gateway on :${PORT} is not Vega (stand-in default is 8767)` };
+    }
+    const loaded = Array.isArray(info.loaded) ? info.loaded.map((m) => String(m)) : null;
+    if (!loaded) return { ok: false, reachable: true, fatal: true, error: `:${PORT}/health does not report loaded models; cannot verify Vega` };
+    if (!loaded.some((m) => m.toLowerCase().includes('vega'))) {
+      return { ok: false, reachable: true, fatal: true, error: `:${PORT}/health reports loaded=[${loaded.join(', ')}] without Vega; refusing classic encoder fallback` };
+    }
+    return { ok: true, loaded };
+  } catch (e) {
+    return { ok: false, reachable: false, error: String(e?.message ?? e) };
+  }
 }
 
+async function healthy() { return (await healthState()).ok; }
+
 async function ensureServer() {
-  if (await healthy()) return true;
-  spawn(NODE, [SERVER], { detached: true, stdio: 'ignore' }).unref();
-  for (let i = 0; i < 120; i++) { await sleep(500); if (await healthy()) return true; }
+  const first = await healthState();
+  if (first.ok) return true;
+  if (first.fatal) throw vegaGateError(`Vega gate failed: ${first.error}`);
+  if (!first.reachable) spawn(NODE, [SERVER], { detached: true, stdio: 'ignore' }).unref();
+  for (let i = 0; i < 120; i++) {
+    await sleep(500);
+    const st = await healthState();
+    if (st.ok) return true;
+    if (st.fatal) throw vegaGateError(`Vega gate failed: ${st.error}`);
+  }
   return false;
 }
 
@@ -84,7 +119,7 @@ async function ask(text, options, phase) {
   // Vega did not come up: fail closed now (the caller logs an advisor-error
   // line and marks the step unchecked) instead of waiting out the fetch
   // timeout after a 60s boot poll. Mirrors laya-core.mjs askChoice.
-  if (!(await ensureServer())) throw new Error('laya unavailable (server did not start)');
+  if (!(await ensureServer())) throw new Error('Vega unavailable (server did not start)');
   const remembered = recall(text);
   if (remembered) text = `${text}\n\nDURABLE MEMORY (from prior sessions):\n${remembered}`;
   const criteria = {};
@@ -105,16 +140,28 @@ async function ask(text, options, phase) {
     throw new Error(`Vega HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
   }
   const reply = await res.json();
-  const a = reply?.answers?.path;
+  if (!reply || typeof reply !== 'object' || !reply.answers || typeof reply.answers !== 'object') {
+    throw new Error('Vega HTTP response missing answers object');
+  }
+  const a = reply.answers.path;
   if (!a) return { picked: 'ESCALATE — no answer', confidence: 0, escalated: true };
   const p = Object.entries(a.probabilities || {}).sort((x, y) => y[1] - x[1]);
+  const topConfidence = p[0]?.[1] ?? Number(a.confidence ?? a.answer_confidence ?? 0);
   const tied = p.length > 1 && Math.abs(p[0][1] - p[1][1]) <= 0.01;
-  const escalated = tied || p[0][1] < 0.6;
+  // Adapted from vegaml.router.unsettled (Apache-2.0, NandhaKishorM/vegaml):
+  // abstain/unbound, non-auto route, or a conformal prediction_set wider than
+  // a singleton are unsettled alongside ties/low confidence. Missing fields
+  // count as settled so classic/legacy-shaped answers still use the old gate.
+  const predictionSet = Array.isArray(a.prediction_set) ? a.prediction_set : null;
+  const vegaUnsettled = a.abstain === true || a.unbound === true
+    || (a.route != null && a.route !== 'auto')
+    || (predictionSet != null && predictionSet.length > 1);
+  const escalated = vegaUnsettled || tied || topConfidence < 0.6;
   const index = KEYS.indexOf(a.choice);
   return {
     choice: a.choice,
     picked: escalated ? 'ESCALATE — ask the owner' : (options[index] ?? a.choice),
-    confidence: p[0][1],
+    confidence: topConfidence,
     escalated,
     probabilities: a.probabilities,
     memory: remembered,
@@ -207,7 +254,7 @@ export default {
           if (timeoutStreak >= 3) { breakerUntil = Date.now() + 60000; timeoutStreak = 0; }
         }
         log({ kind: 'advisor-error', phase: 'before', message: String(e?.message ?? e).slice(0, 200) });
-        record({ picked: 'Vega timed out — step unchecked', confidence: 0, escalated: true, timedOut: true, probabilities: {} });
+        record({ picked: `${e?.code === VEGA_GATE ? 'Vega gate failed' : 'Vega timed out'} — step unchecked`, confidence: 0, escalated: true, timedOut: true, probabilities: {} });
       }
     });
 
@@ -216,7 +263,7 @@ export default {
       if (!result) {
         // In this OpenCode build the context event sometimes carries a
         // different/absent sessionID. Use the newest recent advisory instead of
-        // dropping Laya from the model's context entirely.
+        // dropping Vega from the model's context entirely.
         while (pendingFifo.length && Date.now() - pendingFifo[0]._at > 60000) pendingFifo.shift();
         result = pendingFifo.pop();
         if (result) log({ kind: 'advisory-fallback', promptSID: result._sid, contextSID: event.sessionID });
@@ -227,19 +274,22 @@ export default {
       // silent pass. Normal escalated (<60%) results stay muted (checked
       // and logged, just not injected); the recall still fed the router.
       if (result.timedOut) {
-        event.system.push({ type: 'text', text: 'LAYA: Vega unavailable this step — UNCHECKED. Proceed with the smallest verified step; do not claim done without running checks.' });
+        event.system.push({ type: 'text', text: 'VEGA: unavailable this step — UNCHECKED. Proceed with the smallest verified step; do not claim done without running checks.' });
         return;
       }
-      // An abstain or a non-auto route means Vega declined to commit: treat it
-      // exactly like a low-confidence result — muted, never injected as advice.
+      // An abstain, unbound flag, non-auto route, or non-singleton conformal
+      // prediction set means Vega declined to commit: treat it exactly like a
+      // low-confidence result — muted, never injected as advice.
       // The decision fields still land in the auto-before log for review.
-      if (result.abstain === true || (result.route != null && result.route !== 'auto')) return;
+      if (result.abstain === true || result.unbound === true
+        || (result.route != null && result.route !== 'auto')
+        || (Array.isArray(result.predictionSet) && result.predictionSet.length > 1)) return;
       if ((result.confidence ?? 0) < 0.60) return;
       const lines = [
-        `LAYA ADVISORY (advisory only — keep working; do not stop for the owner unless the step is destructive or irreversible): ${result.picked} [confidence ${(result.confidence * 100).toFixed(0)}%]`,
+        `VEGA ADVISORY (advisory only — keep working; do not stop for the owner unless the step is destructive or irreversible): ${result.picked} [confidence ${(result.confidence * 100).toFixed(0)}%]`,
       ];
       if ((result.skillConfidence ?? 0) >= 0.60) {
-        lines.push(`LAYA SKILL ROUTE (advisory): ${result.skillRoute ?? 'unavailable'}${result.skillDetail ? ` [${result.skillDetail}]` : ''}`);
+        lines.push(`VEGA SKILL ROUTE (advisory): ${result.skillRoute ?? 'unavailable'}${result.skillDetail ? ` [${result.skillDetail}]` : ''}`);
         if (result.skillBody) lines.push(`LOADED SKILL (${result.skillRoute}, capped ${MAX_SKILL_CHARS} chars):\n${result.skillBody}`);
       }
       event.system.push({ type: 'text', text: lines.join('\n') });

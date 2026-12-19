@@ -5,6 +5,8 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { askChoice, normalizeVegaAnswer } from '../../harness/core/laya-core.mjs';
+import { acceptVegaChoice } from '../../harness/core/orchestrator-core.mjs';
 
 const HOME = process.env.HOME || '/home/TWIG';
 const PORT = Number(process.env.LAYA_REASON_PORT || 8767);
@@ -16,7 +18,7 @@ function log(row) {
   try { fs.appendFileSync(LOG, `${JSON.stringify({ ts: new Date().toISOString(), ...row })}\n`); } catch { /* no-op */ }
 }
 
-function parseAnswer(text, optionCount) {
+export function parseAnswer(text, optionCount) {
   const raw = String(text || '').trim();
   const obj = raw.match(/\{\s*"choice"\s*:\s*"([A-D])"([\s\S]*?)\}/i);
   let choice = obj ? obj[1].toUpperCase() : null;
@@ -36,6 +38,86 @@ function parseAnswer(text, optionCount) {
   const index = 'ABCD'.indexOf(choice);
   if (index < 0 || index >= optionCount) return null;
   return { choice, index, reason, confidence };
+}
+
+/**
+ * Combine the LLM proposal with an independent Vega decision.
+ * Pure + exported for deterministic tests; the reasoner server calls it after
+ * asking the LLM and Vega separately.
+ *
+ * Rules (durable, no anchoring):
+ *  - Vega accepted (route=auto singleton, !abstain/!unbound, confidence floor)
+ *    -> Vega wins, source:'vega'; the LLM proposal is still recorded.
+ *  - Vega withheld/errored -> fall back to the LLM proposal marked
+ *    uncertain:true with the honest Vega verdict (never hide the refusal).
+ *  - Neither -> source:'none', choice:null (caller responds 502 as before).
+ */
+export function combineDecision(proposal, vegaRaw, { options = [], minConfidence = 0.5 } = {}) {
+  const opts = Array.isArray(options) ? options.map((o) => String(o)) : [];
+  const keys = opts.length ? opts.map((_, i) => 'ABCD'[i]).filter(Boolean) : ['A', 'B', 'C', 'D'];
+  let rawAnswer = vegaRaw;
+  let data = {};
+  if (vegaRaw && typeof vegaRaw === 'object' && vegaRaw.answers && typeof vegaRaw.answers === 'object') {
+    const answers = Object.values(vegaRaw.answers);
+    rawAnswer = answers[0] || {};
+    data = { model: vegaRaw.model ?? null, routing: vegaRaw.routing ?? null };
+  }
+  const vegaBase = normalizeVegaAnswer(rawAnswer && typeof rawAnswer === 'object' ? rawAnswer : {}, data);
+  if (vegaRaw && typeof vegaRaw === 'object' && vegaRaw.error) vegaBase.error = String(vegaRaw.error);
+  const accepted = acceptVegaChoice(vegaBase, { validChoices: keys, minConfidence });
+  const vega = {
+    ...vegaBase,
+    accepted: accepted.ok,
+    why: accepted.why,
+    uncertain: !accepted.ok,
+  };
+  const prop = proposal && typeof proposal === 'object' && keys.includes(proposal.choice)
+    ? {
+      choice: proposal.choice,
+      picked: opts[keys.indexOf(proposal.choice)] ?? null,
+      confidence: Number(proposal.confidence ?? 0),
+      reason: proposal.reason ?? '',
+    }
+    : null;
+  if (accepted.ok) {
+    const index = keys.indexOf(vega.choice);
+    return {
+      source: 'vega',
+      choice: vega.choice,
+      picked: opts[index] ?? null,
+      confidence: vega.confidence,
+      reason: vega.routeReason || 'Vega accepted the option',
+      proposal: prop,
+      vega,
+      uncertain: false,
+      why: accepted.why,
+    };
+  }
+  if (prop) {
+    return {
+      source: 'model',
+      choice: prop.choice,
+      picked: prop.picked,
+      confidence: prop.confidence,
+      reason: prop.reason,
+      proposal: prop,
+      vega,
+      uncertain: true,
+      why: accepted.why,
+    };
+  }
+  return {
+    source: 'none',
+    choice: null,
+    picked: null,
+    confidence: 0,
+    reason: '',
+    proposal: null,
+    vega,
+    uncertain: true,
+    why: accepted.why,
+    error: vega.error || 'no proposal or Vega decision',
+  };
 }
 
 function normalizeModel(m) {
@@ -150,15 +232,47 @@ export default {
           listed,
         ].join('\n');
         try {
-          const out = await generate(ctx, model, prompt);
-          const parsed = parseAnswer(out?.text ?? out, options.length);
-          if (!parsed) throw new Error(`unparseable answer: ${String(out?.text ?? out).slice(0, 120)}`);
+          // Ask the LLM for a proposal and Vega independently (same context +
+          // options, no proposal shown to Vega -> no anchoring). The gate
+          // decides which side wins; both unavailable stays 502 as before.
+          let out = null;
+          let proposal = null;
+          let llmErr = null;
+          try {
+            out = await generate(ctx, model, prompt);
+            proposal = parseAnswer(out?.text ?? out, options.length);
+          } catch (e) {
+            llmErr = e;
+          }
+          const criteria = {};
+          options.forEach((o, i) => { criteria['ABCD'[i]] = String(o).slice(0, 160); });
+          let vegaRaw = null;
+          try {
+            vegaRaw = await askChoice({
+              stateText: `Situation: ${String(p.context).slice(0, 2000)}\n\nOptions:\n${listed}`,
+              instructions: 'Choose the best option for the situation. Be skeptical of wording tricks: ignore negation padding and prefer the option with the smallest safe, reversible next step. Executed checks remain the sole done authority.',
+              criteria,
+              question: 'reason',
+              timeoutMs: 8000,
+              fastFail: true,
+            });
+          } catch (e) {
+            vegaRaw = { error: String(e?.message ?? e) };
+          }
+          const combined = combineDecision(proposal, vegaRaw, { options, minConfidence: 0.5 });
+          if (!combined.choice) {
+            const modelPart = llmErr ? String(llmErr.message ?? llmErr).slice(0, 120) : 'unparseable';
+            throw new Error(`no decision (model=${modelPart}, vega=${combined.why || combined.vega?.error || 'unavailable'})`);
+          }
           const result = {
-            source: 'model',
-            choice: parsed.choice,
-            picked: options[parsed.index],
-            confidence: parsed.confidence,
-            reason: parsed.reason,
+            source: combined.source,
+            choice: combined.choice,
+            picked: combined.picked ?? options['ABCD'.indexOf(combined.choice)],
+            confidence: combined.confidence,
+            reason: combined.reason,
+            uncertain: combined.uncertain,
+            proposal: combined.proposal,
+            vega: combined.vega,
             model,
             tokens: out?.tokens ?? null,
             cost: out?.cost ?? null,

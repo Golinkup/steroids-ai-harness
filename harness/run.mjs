@@ -861,6 +861,7 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
     compare         two runs, identical conditions — what actually changed
     skill           record a skill load (feeds laya-rate honestly)
     doctor          environment + integration health; exit code is CI-safe
+    steroids bridge [--json]   same LLM as Steroids: provider env + MCP connect plan (read-only)
     audit           self-audit battery: chain + docs + pool + worker + ledger
 
   Start here:
@@ -1590,6 +1591,20 @@ switch (command) {
     console.log(JSON.stringify(result, null, 2));
     if (result.action === "error") process.exit(1);
     break;
+  }
+
+  case "steroids": {
+    const sub = rest[0];
+    if (sub !== "bridge") {
+      console.error("Usage: run.mjs steroids bridge [--json] [--include-secrets] [--root <path>]");
+      process.exit(64);
+    }
+    const { bridgeStatus, formatHuman } = await import("./core/steroids-bridge.mjs");
+    const includeSecrets = rest.includes("--include-secrets");
+    const report = bridgeStatus({ root: flag("root") || undefined, includeSecrets });
+    if (rest.includes("--json")) console.log(JSON.stringify(report, null, 2));
+    else console.log(formatHuman(report, { includeSecrets }));
+    process.exit(report.ok ? 0 : 1);
   }
 
   case "watch": {

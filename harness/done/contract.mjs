@@ -32,6 +32,34 @@ import { normalizeToolAllowlist } from "./allowlist.mjs";
 
 export const CONTRACT_FILE = "steroids.contract.json";
 export const DEFAULT_LIMITS = Object.freeze({ max_blocks: 12, timeout_s: 300 });
+// D7: contracts are versioned. Schema 1 is the historical unversioned shape
+// (no `schema` key at all); schema 2 is the current shape (same fields plus
+// per-check `inputs` for D8). Old contracts migrate in memory on load and are
+// never rewritten on disk, so locks keep matching the bytes the human approved.
+export const CONTRACT_SCHEMA_VERSION = 2;
+export const SUPPORTED_CONTRACT_SCHEMAS = Object.freeze([1, 2]);
+
+/** Pure in-memory migration: no-schema/schema-1 -> schema 2, preserving fields. */
+export function migrateContract(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const v = raw.schema === undefined ? 1 : raw.schema;
+  if (v === CONTRACT_SCHEMA_VERSION) return { ...raw, schema: CONTRACT_SCHEMA_VERSION };
+  if (v === 1) return { ...raw, schema: CONTRACT_SCHEMA_VERSION };
+  return raw;
+}
+
+function normalizeInputs(value, id, errors) {
+  if (value === undefined || value === null) return [];
+  if (typeof value === "string") {
+    const s = value.trim();
+    return s ? [s] : [];
+  }
+  if (!Array.isArray(value) || value.some((p) => typeof p !== "string")) {
+    errors.push(`check "${id}": \`inputs\` must be a string or an array of strings`);
+    return [];
+  }
+  return [...new Set(value.map((p) => p.trim()).filter(Boolean))];
+}
 
 export function projectRoot() {
   return path.resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd());
@@ -73,6 +101,16 @@ export const jsonPathOk = (p) => String(p ?? "").split(".").every((s) => {
 export function normalize(raw) {
   const errors = [];
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, errors: ["contract must be a JSON object"], contract: null };
+  // D7: fail closed on schema numbers we do not understand. Missing schema is
+  // the legacy unversioned shape (schema 1) and migrates in memory to 2.
+  const rawSchema = raw.schema === undefined ? 1 : raw.schema;
+  if (!Number.isInteger(rawSchema) || !SUPPORTED_CONTRACT_SCHEMAS.includes(rawSchema)) {
+    const shown = JSON.stringify(raw.schema);
+    const reason = Number.isInteger(rawSchema) && rawSchema > CONTRACT_SCHEMA_VERSION
+      ? `unsupported future contract schema ${shown} — this harness reads schema ${SUPPORTED_CONTRACT_SCHEMAS.join(" and ")}; refusing to guess at newer fields`
+      : `invalid contract schema ${shown} — \`schema\` must be integer ${SUPPORTED_CONTRACT_SCHEMAS.join(" or ")}`;
+    return { ok: false, errors: [reason], contract: null };
+  }
   if (!Array.isArray(raw.checks) || raw.checks.length === 0) errors.push("`checks` must be a non-empty array");
 
   const limits = { ...DEFAULT_LIMITS, ...(raw.limits && typeof raw.limits === "object" ? raw.limits : {}) };
@@ -120,13 +158,17 @@ export function normalize(raw) {
     const artifacts = (c.artifacts == null ? [] : Array.isArray(c.artifacts) ? c.artifacts : [c.artifacts])
       .map((p) => (typeof p === "string" ? p.trim() : ""))
       .filter(Boolean);
-    return { ...c, id, type, artifacts, timeout_s: Number(c.timeout_s) || limits.timeout_s };
+    // D8: per-check input mapping (globs/paths relative to the project root)
+    // used by `done verify --changed-since`. Absent stays [] (mapping unknown
+    // → changed-since runs the check conservatively).
+    const inputs = normalizeInputs(c.inputs, id, errors);
+    return { ...c, id, type, artifacts, inputs, timeout_s: Number(c.timeout_s) || limits.timeout_s };
   }).filter(Boolean);
 
   return {
     ok: errors.length === 0,
     errors,
-    contract: { goal: typeof raw.goal === "string" ? raw.goal : "", checks, limits, tool_allowlist: allowlist.allowlist },
+    contract: { schema: CONTRACT_SCHEMA_VERSION, goal: typeof raw.goal === "string" ? raw.goal : "", checks, limits, tool_allowlist: allowlist.allowlist },
   };
 }
 
@@ -137,8 +179,18 @@ export function loadContract(root = projectRoot()) {
   let raw;
   try { raw = JSON.parse(fs.readFileSync(file, "utf8")); }
   catch (e) { return { exists: true, ok: false, errors: [`${CONTRACT_FILE} is not valid JSON: ${e.message}`], contract: null, file }; }
-  const norm = normalize(raw);
-  return { exists: true, file, raw, fingerprint: fingerprint(raw), ...norm };
+  // D7: migrate in memory (old contracts keep working), but fingerprint the
+  // raw on-disk object exactly as before so existing locks stay valid and any
+  // on-disk edit is still detected. Never rewrite the file here.
+  const norm = normalize(migrateContract(raw));
+  const sourceSchema = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw.schema === undefined ? 1 : raw.schema) : null;
+  return {
+    exists: true, file, raw, fingerprint: fingerprint(raw),
+    schema: norm.contract?.schema ?? null,
+    sourceSchema,
+    migrated: norm.ok && sourceSchema === 1,
+    ...norm,
+  };
 }
 
 export function writeContract(root, contract) {
