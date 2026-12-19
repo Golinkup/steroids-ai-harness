@@ -31,8 +31,10 @@ const PLATEAU = Number(process.env.HARNESS_PLATEAU || 3);
 const TASK_BUDGET_MS = Number(process.env.HARNESS_TASK_BUDGET_MS || 2 * 60 * 60 * 1000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const LOG = `${process.env.HOME || '/home/TWIG'}/.opencode-observability.jsonl`;
+const MAX_BYTES = 64 * 1024 * 1024; // rotate at 64 MiB; keep one .1 generation
+function rotateIfNeeded() { try { if (fs.statSync(LOG).size > MAX_BYTES) fs.renameSync(LOG, `${LOG}.1`); } catch { /* best effort */ } }
 
-const log = (row) => { try { fs.appendFileSync(LOG, `${JSON.stringify({ ts: new Date().toISOString(), ...row })}\n`); } catch { /* never block */ } };
+const log = (row) => { try { rotateIfNeeded(); fs.appendFileSync(LOG, `${JSON.stringify({ ts: new Date().toISOString(), ...row })}\n`); } catch { /* never block */ } };
 const drained = new Map();
 let activeQueue = null;
 function drainQueue(sessionID, score) {

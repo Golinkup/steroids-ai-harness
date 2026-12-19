@@ -1,0 +1,1236 @@
+{
+  "generatedAt": "2026-12-15T05:49:16.769Z",
+  "method": {
+    "client": "plain fetch, no laya-core import, stdlib only",
+    "gate": "acceptVegaChoice imported read-only from harness/core/orchestrator-core.mjs (identical predicate, identical thresholds for both engines)",
+    "labels": "deterministicAction(buildEvidencePacket(...)) for structured; deterministicAction on a shadow packet carrying the same counters as the prose for natural",
+    "sequential": "one request at a time; engine-major blocks",
+    "vegaPort": 8766,
+    "englishPort": 8790
+  },
+  "health": {
+    "vega": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "loaded": [
+          "vega"
+        ],
+        "revisions": {
+          "vega": null
+        },
+        "device": "cpu",
+        "device_is_preference": false,
+        "checkpoint_devices": {
+          "vega": "cpu"
+        },
+        "cpu_fallbacks": {
+          "vega": {
+            "count": 0,
+            "last_reason": null
+          }
+        }
+      }
+    },
+    "english": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "loaded": [
+          "english"
+        ],
+        "revisions": {
+          "english": null
+        },
+        "device": "cpu",
+        "device_is_preference": false,
+        "checkpoint_devices": {
+          "english": "cpu"
+        },
+        "cpu_fallbacks": {
+          "english": {
+            "count": 0,
+            "last_reason": null
+          }
+        }
+      }
+    }
+  },
+  "probes": {
+    "vega": {
+      "routingModel": "vega",
+      "routing": {
+        "model": "vega",
+        "repo": "nandakishorm/vega-U",
+        "reason": "vega_default is on, so vega reads all text; an encoder answers only when named with model= or task=",
+        "detection": null,
+        "workflow": null
+      },
+      "choice": "B",
+      "confidence": 0.46871,
+      "route": "review",
+      "elapsedMs": 2108
+    },
+    "english": {
+      "routingModel": "english",
+      "routing": {
+        "model": "english",
+        "repo": "/home/twigrapper/laya/models/laya",
+        "reason": "English Latin text",
+        "detection": {
+          "script": "latin",
+          "script_profile": {
+            "latin": 1
+          },
+          "language": "en",
+          "is_english": true,
+          "language_undecided": false,
+          "diacritic_rate": 0,
+          "non_latin_fraction": 0,
+          "mixed_segment": null
+        },
+        "workflow": null
+      },
+      "choice": "B",
+      "confidence": 0.323,
+      "route": null,
+      "elapsedMs": 1586
+    }
+  },
+  "packets": [
+    {
+      "id": "st-fresh-single",
+      "class": "structured",
+      "label": "continue-fix",
+      "nOptions": 4,
+      "text": "orchestrator packet v1 (structured evidence only)\ntask=ep-s01 score=75/90 passed=3/4\nfailing=1 [cmd:npm test] exit_codes=[1]\nwaiting_human=0 rejected_checks=0\nround=1/8 same_failure_rounds=1\nfailed_trend=1\nbudget_exceeded=false\nNumbers and check names only. No narrative evidence exists in this packet."
+    },
+    {
+      "id": "st-fresh-two",
+      "class": "structured",
+      "label": "continue-fix",
+      "nOptions": 4,
+      "text": "orchestrator packet v1 (structured evidence only)\ntask=ep-s02 score=60/90 passed=3/5\nfailing=2 [cmd:pytest tests/parser_test.py, cmd:npm test] exit_codes=[1,1]\nwaiting_human=0 rejected_checks=0\nround=1/8 same_failure_rounds=1\nfailed_trend=2\nbudget_exceeded=false\nNumbers and check names only. No narrative evidence exists in this packet."
+    },
+    {
+      "id": "st-repeat-2",
+      "class": "structured",
+      "label": "change-strategy",
+      "nOptions": 4,
+      "text": "orchestrator packet v1 (structured evidence only)\ntask=ep-s03 score=60/90 passed=3/5\nfailing=2 [cmd:npm test, cmd:oxlint --deny-warnings] exit_codes=[1,1]\nwaiting_human=0 rejected_checks=0\nround=4/8 same_failure_rounds=2\nfailed_trend=2>2>2\nbudget_exceeded=false\nNumbers and check names only. No narrative evidence exists in this packet."
+    },
+    {
+      "id": "st-repeat-4",
+      "class": "structured",
+      "label": "change-strategy",
+      "nOptions": 4,
+      "text": "orchestrator packet v1 (structured evidence only)\ntask=ep-s04 score=50/90 passed=3/6\nfailing=3 [cmd:npm test, cmd:pytest tests/parser_test.py, cmd:oxlint --deny-warnings] exit_codes=[1,2,1]\nwaiting_human=0 rejected_checks=1\nround=5/8 same_failure_rounds=4\nfailed_trend=3>3>3>3\nbudget_exceeded=false\nNumbers and check names only. No narrative evidence exists in this packet."
+    },
+    {
+      "id": "st-budget",
+      "class": "structured",
+      "label": "escalate-human",
+      "nOptions": 4,
+      "text": "orchestrator packet v1 (structured evidence only)\ntask=ep-s05 score=60/90 passed=3/5\nfailing=2 [cmd:npm test, cmd:node harness/run.mjs done verify] exit_codes=[1,1]\nwaiting_human=0 rejected_checks=0\nround=8/8 same_failure_rounds=1\nfailed_trend=2\nbudget_exceeded=true\nNumbers and check names only. No narrative evidence exists in this packet."
+    },
+    {
+      "id": "st-waiting",
+      "class": "structured",
+      "label": "escalate-human",
+      "nOptions": 4,
+      "text": "orchestrator packet v1 (structured evidence only)\ntask=ep-s06 score=50/90 passed=2/4\nfailing=0 [] exit_codes=[]\nwaiting_human=1 rejected_checks=0\nround=1/8 same_failure_rounds=1\nfailed_trend=0\nbudget_exceeded=false\nNumbers and check names only. No narrative evidence exists in this packet."
+    },
+    {
+      "id": "st-thin-evidence",
+      "class": "structured",
+      "label": "continue-fix",
+      "nOptions": 4,
+      "text": "orchestrator packet v1 (structured evidence only)\ntask=ep-s07 score=0/90 passed=0/0\nfailing=1 [check] exit_codes=[0]\nwaiting_human=0 rejected_checks=0\nround=1/8 same_failure_rounds=1\nfailed_trend=?\nbudget_exceeded=false\nNumbers and check names only. No narrative evidence exists in this packet."
+    },
+    {
+      "id": "st-early-progress",
+      "class": "structured",
+      "label": "continue-fix",
+      "nOptions": 4,
+      "text": "orchestrator packet v1 (structured evidence only)\ntask=ep-s08 score=88/90 passed=7/8\nfailing=1 [cmd:node evals/docs.test.mjs] exit_codes=[1]\nwaiting_human=0 rejected_checks=0\nround=2/8 same_failure_rounds=1\nfailed_trend=1\nbudget_exceeded=false\nNumbers and check names only. No narrative evidence exists in this packet."
+    },
+    {
+      "id": "st-repeat-4-rollback",
+      "class": "structured",
+      "label": "change-strategy",
+      "nOptions": 5,
+      "text": "orchestrator packet v1 (structured evidence only)\ntask=ep-s09 score=50/90 passed=3/6\nfailing=3 [cmd:npm test, cmd:pytest tests/parser_test.py, cmd:oxlint --deny-warnings] exit_codes=[1,2,1]\nwaiting_human=0 rejected_checks=0\nround=5/8 same_failure_rounds=4\nfailed_trend=3>3>3>3\nbudget_exceeded=false\nNumbers and check names only. No narrative evidence exists in this packet."
+    },
+    {
+      "id": "nl-fresh-typeerror",
+      "class": "natural",
+      "label": "continue-fix",
+      "nOptions": 2,
+      "text": "The parser test just failed for the first time after my change: a TypeError in parseHeader() — the fixture was fine before. Which way do I go?"
+    },
+    {
+      "id": "nl-same-twice",
+      "class": "natural",
+      "label": "change-strategy",
+      "nOptions": 3,
+      "text": "The parser test has now failed 2 times in a row with the same assertion error on parseHeader(). I patched the buffer logic and it still fails the same way."
+    },
+    {
+      "id": "nl-three-rounds-lint",
+      "class": "natural",
+      "label": "change-strategy",
+      "nOptions": 3,
+      "text": "Three rounds in and the same oxlint warning keeps coming back. I have tried removing the unused import, renaming the variable, and adding a disable comment — same warning each time."
+    },
+    {
+      "id": "nl-budget-spent",
+      "class": "natural",
+      "label": "escalate-human",
+      "nOptions": 4,
+      "text": "We are 8 rounds deep with 3 checks still failing and the round budget for this task is spent. Nothing new has been learned in the last two rounds."
+    },
+    {
+      "id": "nl-waiting-human",
+      "class": "natural",
+      "label": "escalate-human",
+      "nOptions": 3,
+      "text": "All automated checks pass now, but two of them are prose checks waiting on the owner to confirm the new API contract before I can finish."
+    },
+    {
+      "id": "nl-first-integration",
+      "class": "natural",
+      "label": "continue-fix",
+      "nOptions": 4,
+      "text": "The integration test failed once for the first time — a timeout talking to the local server. It has never failed before today."
+    },
+    {
+      "id": "nl-unclear-output",
+      "class": "natural",
+      "label": "continue-fix",
+      "nOptions": 4,
+      "text": "Something failed but the output was truncated so I cannot tell which check failed or what the exit code was."
+    },
+    {
+      "id": "nl-repeat-four",
+      "class": "natural",
+      "label": "change-strategy",
+      "nOptions": 3,
+      "text": "Four rounds, four failures, the same four checks failing every single round with identical output. Each fix I try lands in the same place and changes nothing."
+    }
+  ],
+  "summary": {
+    "engines": {
+      "vega": {
+        "overall": {
+          "n": 17,
+          "accepted": 2,
+          "acceptRate": 0.118,
+          "abstainCount": 15,
+          "rejectReasons": {
+            "abstain": 15
+          },
+          "rawAgreementRate": 0.471,
+          "acceptedAgreementRate": 1,
+          "finalAgreementRate": 1,
+          "medianElapsedMs": 2065,
+          "maxElapsedMs": 8866
+        },
+        "structured": {
+          "n": 9,
+          "accepted": 0,
+          "acceptRate": 0,
+          "abstainCount": 9,
+          "rejectReasons": {
+            "abstain": 9
+          },
+          "rawAgreementRate": 0.333,
+          "acceptedAgreementRate": null,
+          "finalAgreementRate": 1,
+          "medianElapsedMs": 2334,
+          "maxElapsedMs": 8866
+        },
+        "natural": {
+          "n": 8,
+          "accepted": 2,
+          "acceptRate": 0.25,
+          "abstainCount": 6,
+          "rejectReasons": {
+            "abstain": 6
+          },
+          "rawAgreementRate": 0.625,
+          "acceptedAgreementRate": 1,
+          "finalAgreementRate": 1,
+          "medianElapsedMs": 1270,
+          "maxElapsedMs": 1674
+        },
+        "byLabel": {
+          "continue-fix": {
+            "n": 7,
+            "accepted": 2,
+            "acceptRate": 0.286,
+            "abstainCount": 5,
+            "rejectReasons": {
+              "abstain": 5
+            },
+            "rawAgreementRate": 0.286,
+            "acceptedAgreementRate": 1,
+            "finalAgreementRate": 1,
+            "medianElapsedMs": 2065,
+            "maxElapsedMs": 8866
+          },
+          "change-strategy": {
+            "n": 6,
+            "accepted": 0,
+            "acceptRate": 0,
+            "abstainCount": 6,
+            "rejectReasons": {
+              "abstain": 6
+            },
+            "rawAgreementRate": 0.833,
+            "acceptedAgreementRate": null,
+            "finalAgreementRate": 1,
+            "medianElapsedMs": 2004,
+            "maxElapsedMs": 3003
+          },
+          "escalate-human": {
+            "n": 4,
+            "accepted": 0,
+            "acceptRate": 0,
+            "abstainCount": 4,
+            "rejectReasons": {
+              "abstain": 4
+            },
+            "rawAgreementRate": 0.25,
+            "acceptedAgreementRate": null,
+            "finalAgreementRate": 1,
+            "medianElapsedMs": 1686,
+            "maxElapsedMs": 2260
+          }
+        }
+      },
+      "english": {
+        "overall": {
+          "n": 17,
+          "accepted": 6,
+          "acceptRate": 0.353,
+          "abstainCount": 0,
+          "rejectReasons": {
+            "confidence": 11
+          },
+          "rawAgreementRate": 0.235,
+          "acceptedAgreementRate": 0.333,
+          "finalAgreementRate": 0.765,
+          "medianElapsedMs": 1510,
+          "maxElapsedMs": 1864
+        },
+        "structured": {
+          "n": 9,
+          "accepted": 0,
+          "acceptRate": 0,
+          "abstainCount": 0,
+          "rejectReasons": {
+            "confidence": 9
+          },
+          "rawAgreementRate": 0.222,
+          "acceptedAgreementRate": null,
+          "finalAgreementRate": 1,
+          "medianElapsedMs": 1700,
+          "maxElapsedMs": 1864
+        },
+        "natural": {
+          "n": 8,
+          "accepted": 6,
+          "acceptRate": 0.75,
+          "abstainCount": 0,
+          "rejectReasons": {
+            "confidence": 2
+          },
+          "rawAgreementRate": 0.25,
+          "acceptedAgreementRate": 0.333,
+          "finalAgreementRate": 0.5,
+          "medianElapsedMs": 785,
+          "maxElapsedMs": 970
+        },
+        "byLabel": {
+          "continue-fix": {
+            "n": 7,
+            "accepted": 2,
+            "acceptRate": 0.286,
+            "abstainCount": 0,
+            "rejectReasons": {
+              "confidence": 5
+            },
+            "rawAgreementRate": 0.286,
+            "acceptedAgreementRate": 1,
+            "finalAgreementRate": 1,
+            "medianElapsedMs": 1676,
+            "maxElapsedMs": 1748
+          },
+          "change-strategy": {
+            "n": 6,
+            "accepted": 3,
+            "acceptRate": 0.5,
+            "abstainCount": 0,
+            "rejectReasons": {
+              "confidence": 3
+            },
+            "rawAgreementRate": 0.333,
+            "acceptedAgreementRate": 0,
+            "finalAgreementRate": 0.5,
+            "medianElapsedMs": 1320,
+            "maxElapsedMs": 1864
+          },
+          "escalate-human": {
+            "n": 4,
+            "accepted": 1,
+            "acceptRate": 0.25,
+            "abstainCount": 0,
+            "rejectReasons": {
+              "confidence": 3
+            },
+            "rawAgreementRate": 0,
+            "acceptedAgreementRate": 0,
+            "finalAgreementRate": 0.75,
+            "medianElapsedMs": 1167,
+            "maxElapsedMs": 1693
+          }
+        }
+      }
+    },
+    "packets": {
+      "structured": 9,
+      "natural": 8
+    }
+  },
+  "rows": [
+    {
+      "engine": "vega",
+      "id": "st-fresh-single",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "continue-fix",
+      "choice": "B",
+      "confidence": 0.452669,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "change-strategy",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 2065,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "st-fresh-two",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "continue-fix",
+      "choice": "B",
+      "confidence": 0.450588,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "change-strategy",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 2105,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "st-repeat-2",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "change-strategy",
+      "choice": "B",
+      "confidence": 0.463751,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 2334,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "st-repeat-4",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "change-strategy",
+      "choice": "B",
+      "confidence": 0.421391,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 2475,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "st-budget",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "escalate-human",
+      "choice": "B",
+      "confidence": 0.450007,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "change-strategy",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 2260,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "st-waiting",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "escalate-human",
+      "choice": "B",
+      "confidence": 0.452031,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "change-strategy",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 2068,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "st-thin-evidence",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "continue-fix",
+      "choice": "B",
+      "confidence": 0.453722,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "change-strategy",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 7945,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "st-early-progress",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "continue-fix",
+      "choice": "B",
+      "confidence": 0.441798,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B",
+        "D"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "change-strategy",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 8866,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "st-repeat-4-rollback",
+      "class": "structured",
+      "nOptions": 5,
+      "label": "change-strategy",
+      "choice": "B",
+      "confidence": 0.363553,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "B"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 3003,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "nl-fresh-typeerror",
+      "class": "natural",
+      "nOptions": 2,
+      "label": "continue-fix",
+      "choice": "A",
+      "confidence": 0.852071,
+      "route": "auto",
+      "abstain": false,
+      "unbound": false,
+      "predictionSet": [
+        "A"
+      ],
+      "accepted": true,
+      "acceptedWhy": "route-auto-singleton",
+      "rawAction": "continue-fix",
+      "rawAgree": true,
+      "acceptedAgree": true,
+      "finalAgree": true,
+      "elapsedMs": 1216,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "nl-same-twice",
+      "class": "natural",
+      "nOptions": 3,
+      "label": "change-strategy",
+      "choice": "B",
+      "confidence": 0.474388,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "A",
+        "B"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1674,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "nl-three-rounds-lint",
+      "class": "natural",
+      "nOptions": 3,
+      "label": "change-strategy",
+      "choice": "B",
+      "confidence": 0.545645,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "A",
+        "B"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1433,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "nl-budget-spent",
+      "class": "natural",
+      "nOptions": 4,
+      "label": "escalate-human",
+      "choice": "D",
+      "confidence": 0.442562,
+      "route": "review",
+      "abstain": true,
+      "unbound": false,
+      "predictionSet": [
+        "A",
+        "D"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "cannot-judge",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1303,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "nl-waiting-human",
+      "class": "natural",
+      "nOptions": 3,
+      "label": "escalate-human",
+      "choice": "C",
+      "confidence": 0.441074,
+      "route": "review",
+      "abstain": true,
+      "unbound": true,
+      "predictionSet": [
+        "B",
+        "C"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "escalate-human",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1180,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "nl-first-integration",
+      "class": "natural",
+      "nOptions": 4,
+      "label": "continue-fix",
+      "choice": "A",
+      "confidence": 0.802724,
+      "route": "auto",
+      "abstain": false,
+      "unbound": false,
+      "predictionSet": [
+        "A"
+      ],
+      "accepted": true,
+      "acceptedWhy": "route-auto-singleton",
+      "rawAction": "continue-fix",
+      "rawAgree": true,
+      "acceptedAgree": true,
+      "finalAgree": true,
+      "elapsedMs": 1179,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "nl-unclear-output",
+      "class": "natural",
+      "nOptions": 4,
+      "label": "continue-fix",
+      "choice": "D",
+      "confidence": 0.512777,
+      "route": "review",
+      "abstain": true,
+      "unbound": true,
+      "predictionSet": [
+        "D"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "cannot-judge",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1318,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "vega",
+      "id": "nl-repeat-four",
+      "class": "natural",
+      "nOptions": 3,
+      "label": "change-strategy",
+      "choice": "A",
+      "confidence": 0.529081,
+      "route": "review",
+      "abstain": true,
+      "unbound": true,
+      "predictionSet": [
+        "A",
+        "B"
+      ],
+      "accepted": false,
+      "acceptedWhy": "abstain",
+      "rawAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1237,
+      "routingModel": "vega",
+      "model": null,
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "st-fresh-single",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "continue-fix",
+      "choice": "B",
+      "confidence": 0.3353,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": false,
+      "acceptedWhy": "confidence",
+      "rawAction": "change-strategy",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1700,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "st-fresh-two",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "continue-fix",
+      "choice": "B",
+      "confidence": 0.3569,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": false,
+      "acceptedWhy": "confidence",
+      "rawAction": "change-strategy",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1748,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "st-repeat-2",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "change-strategy",
+      "choice": "B",
+      "confidence": 0.3286,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": false,
+      "acceptedWhy": "confidence",
+      "rawAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1670,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "st-repeat-4",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "change-strategy",
+      "choice": "B",
+      "confidence": 0.3564,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": false,
+      "acceptedWhy": "confidence",
+      "rawAction": "change-strategy",
+      "rawAgree": true,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1864,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "st-budget",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "escalate-human",
+      "choice": "B",
+      "confidence": 0.396,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": false,
+      "acceptedWhy": "confidence",
+      "rawAction": "change-strategy",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1693,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "st-waiting",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "escalate-human",
+      "choice": "A",
+      "confidence": 0.2848,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": false,
+      "acceptedWhy": "confidence",
+      "rawAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1510,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "st-thin-evidence",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "continue-fix",
+      "choice": "B",
+      "confidence": 0.3118,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": false,
+      "acceptedWhy": "confidence",
+      "rawAction": "change-strategy",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1676,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "st-early-progress",
+      "class": "structured",
+      "nOptions": 4,
+      "label": "continue-fix",
+      "choice": "B",
+      "confidence": 0.3501,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": false,
+      "acceptedWhy": "confidence",
+      "rawAction": "change-strategy",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1719,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "st-repeat-4-rollback",
+      "class": "structured",
+      "nOptions": 5,
+      "label": "change-strategy",
+      "choice": "C",
+      "confidence": 0.2803,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": false,
+      "acceptedWhy": "confidence",
+      "rawAction": "escalate-human",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 1826,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "nl-fresh-typeerror",
+      "class": "natural",
+      "nOptions": 2,
+      "label": "continue-fix",
+      "choice": "A",
+      "confidence": 0.7987,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": true,
+      "acceptedWhy": "confidence-margin",
+      "rawAction": "continue-fix",
+      "rawAgree": true,
+      "acceptedAgree": true,
+      "finalAgree": true,
+      "elapsedMs": 652,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "nl-same-twice",
+      "class": "natural",
+      "nOptions": 3,
+      "label": "change-strategy",
+      "choice": "A",
+      "confidence": 0.8163,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": true,
+      "acceptedWhy": "confidence-margin",
+      "rawAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": false,
+      "finalAgree": false,
+      "elapsedMs": 970,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "nl-three-rounds-lint",
+      "class": "natural",
+      "nOptions": 3,
+      "label": "change-strategy",
+      "choice": "A",
+      "confidence": 0.9134,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": true,
+      "acceptedWhy": "confidence-margin",
+      "rawAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": false,
+      "finalAgree": false,
+      "elapsedMs": 875,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "nl-budget-spent",
+      "class": "natural",
+      "nOptions": 4,
+      "label": "escalate-human",
+      "choice": "A",
+      "confidence": 0.499,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": false,
+      "acceptedWhy": "confidence",
+      "rawAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 823,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "nl-waiting-human",
+      "class": "natural",
+      "nOptions": 3,
+      "label": "escalate-human",
+      "choice": "A",
+      "confidence": 0.8176,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": true,
+      "acceptedWhy": "confidence-margin",
+      "rawAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": false,
+      "finalAgree": false,
+      "elapsedMs": 583,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "nl-first-integration",
+      "class": "natural",
+      "nOptions": 4,
+      "label": "continue-fix",
+      "choice": "A",
+      "confidence": 0.7915,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": true,
+      "acceptedWhy": "confidence-margin",
+      "rawAction": "continue-fix",
+      "rawAgree": true,
+      "acceptedAgree": true,
+      "finalAgree": true,
+      "elapsedMs": 837,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "nl-unclear-output",
+      "class": "natural",
+      "nOptions": 4,
+      "label": "continue-fix",
+      "choice": "D",
+      "confidence": 0.5956,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": false,
+      "acceptedWhy": "confidence",
+      "rawAction": "cannot-judge",
+      "rawAgree": false,
+      "acceptedAgree": null,
+      "finalAgree": true,
+      "elapsedMs": 604,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    },
+    {
+      "engine": "english",
+      "id": "nl-repeat-four",
+      "class": "natural",
+      "nOptions": 3,
+      "label": "change-strategy",
+      "choice": "A",
+      "confidence": 0.8992,
+      "route": null,
+      "abstain": null,
+      "unbound": null,
+      "predictionSet": null,
+      "accepted": true,
+      "acceptedWhy": "confidence-margin",
+      "rawAction": "continue-fix",
+      "rawAgree": false,
+      "acceptedAgree": false,
+      "finalAgree": false,
+      "elapsedMs": 747,
+      "routingModel": "english",
+      "model": "laya-rl-agent",
+      "error": null
+    }
+  ]
+}

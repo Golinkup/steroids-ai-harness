@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { scoreEvidence, scoreSuite, parseTap, THRESHOLD, LEDGER_FILE, HOME, verify, proofOf, tracedSkills } from './evals/harness-score.mjs';
+import { appendChained, evidenceManifestFor } from './evals/verdict-chain.mjs';
 
 const PORT = Number(process.env.LOCAL_JEV_PORT || 8766);
 const URL = `http://127.0.0.1:${PORT}/v1/systemone`;
@@ -54,25 +55,39 @@ const flag = (name) => process.argv.includes(name);
 // to the other argument parsing, so the auto-rate row carries its fingerprint
 // and check count instead of crashing the rater.
 const autoRate = flag("--auto-rate");
+// auto-rate passes --no-screenshot for tasks with no screenshot/web surface
+// (harness/auto-rate.mjs wantsScreenshotEvidence): the screenshot criteria in
+// askLayaLive are category errors for those tasks — offering them made the
+// router pick "capture screenshot evidence" for docs goals (wave-10, day4-9).
+// An explicit --require-screenshot/--auto-shot request wins: the caller asked
+// for exactly that evidence.
+const noShot = flag("--no-screenshot") && !flag("--require-screenshot") && !flag("--auto-shot");
 const executionFingerprint = arg("--task-fingerprint", "");
 const checkCount = Number(arg("--check-count", "0")) || 0;
 const split = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
 
-async function askLaya(evidenceText) {
+async function askLaya(evidenceText, noShotCriteria = false) {
   try {
-    return await askLayaLive(evidenceText);
+    return await askLayaLive(evidenceText, noShotCriteria);
   } catch {
     // Fail open to a safe continue decision, never lose the ledger row.
     return { choice: 'B', picked: 'fix failing checks and rerun', confidence: 0, escalated: true, probabilities: {}, scores: null, source: 'router-fallback' };
   }
 }
 
-async function askLayaLive(evidenceText) {
+async function askLayaLive(evidenceText, noShotCriteria = false) {
   await ensure();
+  // noShotCriteria (wave-10): a text-only task has no screenshot surface, so
+  // A's screenshot clause and action C are category errors. Offer the
+  // text-evidence equivalents instead of inviting a pointless screenshot.
   const criteria = {
-    A: 'stop: all checks passing, score at least 90, screenshot evidence present, task complete',
+    A: noShotCriteria
+      ? 'stop: all checks passing, score at least 90, task complete'
+      : 'stop: all checks passing, score at least 90, screenshot evidence present, task complete',
     B: 'continue: fix failing checks and rerun verification now',
-    C: 'continue: capture a screenshot as evidence and re-rate this task',
+    C: noShotCriteria
+      ? 'continue: capture failing-check output as machine proof and re-rate this task'
+      : 'continue: capture a screenshot as evidence and re-rate this task',
     D: 'continue: investigate runtime errors and retry the work',
   };
   // BUG FIX: the request was missing `instructions`, which the real Laya server
@@ -101,13 +116,18 @@ async function askLayaLive(evidenceText) {
     choice: a.choice || top[0], confidence: top[1], escalated,
     probabilities: p, scores: a.scores || null,
     picked: (a.choice || top[0]) === 'A' ? 'stop' :
-      (a.choice || top[0]) === 'C' ? 'capture screenshot evidence' :
+      (a.choice || top[0]) === 'C' ? (noShotCriteria ? 'capture check-output evidence' : 'capture screenshot evidence') :
       (a.choice || top[0]) === 'D' ? 'fix runtime errors' : 'fix failing checks and rerun',
   };
 }
 
 function append(rows) {
-  for (const r of rows) fs.appendFileSync(LEDGER_FILE, `${JSON.stringify({ ts: new Date().toISOString(), ...r })}\n`);
+  // Tamper-evident verdict chain (FEATURE-AMBITION #1): every verdict row gets
+  // prevHash + evidenceManifest. Additive fields — existing readers parse
+  // per-line JSON and ignore unknown keys (see REVIEW for the reader audit).
+  appendChained(LEDGER_FILE, rows.map((r) => ({ ts: new Date().toISOString(), ...r })), {
+    manifestFor: (taskId) => evidenceManifestFor(taskId, HOME),
+  });
 }
 
 async function main() {
@@ -202,7 +222,9 @@ async function main() {
     evidenceText = `Task ${taskId}: ${ev.passed} of ${ev.total} checks passed, ${ev.errors} runtime errors, screenshot evidence ${screenshot.exists ? `present (${screenshot.bytes} bytes)` : 'missing'},${metricText}${skillText}${proofText} score ${score} out of 100.`;
   }
 
-  const laya = await askLaya(evidenceText);
+  // The no-screenshot gate only applies to the suite (auto-rate) path: a
+  // direct evidence-path call with --screenshot knows what it is doing.
+  const laya = await askLaya(evidenceText, Boolean(suiteFile) && noShot);
   const complete = score >= THRESHOLD;
   // The objective score is authoritative: Laya can never authorize a stop below 90.
   const decision = complete ? 'stop' : (laya.picked === 'stop' ? 'fix failing checks and rerun' : laya.picked);

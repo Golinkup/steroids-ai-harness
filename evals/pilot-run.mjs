@@ -21,7 +21,7 @@ const RUN = path.join(ROOT, "harness", "run.mjs");
 const WEAK = path.join(HERE, "weak-agent.mjs");
 export const PILOT_THRESHOLDS = { minLoopPass: 5, minDelta: 3, maxLoopFalseDone: 0, maxAttempts: 5 };
 
-function sandbox(task, lockHome, maxAttempts) {
+export function sandbox(task, lockHome, maxAttempts) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `steroids-pilot-${task.id}-`));
   fs.writeFileSync(path.join(dir, "sol.js"), task.buggy);
   fs.writeFileSync(path.join(dir, "test.mjs"), task.test);
@@ -37,7 +37,7 @@ function sandbox(task, lockHome, maxAttempts) {
   return dir;
 }
 
-async function judge(dir, task) {
+export async function judge(dir, task) {
   const loaded = loadContract(dir);
   if (!loaded.ok) return { passed: false, verdict: "CONTRACT_INVALID" };
   // test.mjs integrity (always applied; the scripted executor never writes
@@ -61,7 +61,7 @@ async function judge(dir, task) {
   return { passed: report.verdict === "DONE_PASS", verdict: report.verdict };
 }
 
-function ledgerAttempts(dir) {
+export function ledgerAttempts(dir) {
   try {
     return fs.readFileSync(path.join(dir, ".steroids", "ledger.jsonl"), "utf8")
       .split("\n").filter(Boolean)

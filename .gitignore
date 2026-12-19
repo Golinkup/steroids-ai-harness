@@ -32,3 +32,11 @@ __pycache__/
 # queue runtime views (regenerated on every run; the audit trail is log.jsonl + status.json)
 scripts/queue/STATUS.md
 scripts/queue/.runner-lock
+
+# local backups + staging copies (never commit)
+*.bak-*
+*.bak2-*
+infra/week24/propose/
+infra/week24/bin
+infra/week24/scripts
+infra/week24/fakehome/

@@ -11,7 +11,7 @@ A thin enforcement layer for AI coding agents: you write the definition of done,
 [![Cline CLI](https://img.shields.io/badge/Cline_CLI-plugin-2f4b7c)](CLINE-PLUGIN.md)
 [![Local-first](https://img.shields.io/badge/local--first-gate_runs_offline-16a34a)](#what-it-takes-space-and-compute)
 [![CI](https://github.com/Golinkup/steroids-ai-harness/actions/workflows/harness.yml/badge.svg)](https://github.com/Golinkup/steroids-ai-harness/actions/workflows/harness.yml)
-[![Version](https://img.shields.io/badge/version-v0.1.3-blue)](VERSION)
+[![Version](https://img.shields.io/badge/version-v0.1.4-blue)](VERSION)
 [![Node >=22](https://img.shields.io/badge/Node-%3E%3D22-339933?logo=node.js&logoColor=white)](package.json)
 [![Zero dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen)](package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -79,7 +79,7 @@ verdict — at most it removes an advisory signal.
 
 | Runner | Resident? | Idle cost (measured) | Runs when |
 | --- | --- | --- | --- |
-| **Vega / Laya server** (`laya.serve`, `:8766`) | Resident daemon (Tier 2+) | ~5 GB RSS, single process — the heavyweight | Every `context` pack: advisory route/skill vote, 0 LLM tokens. CPU inference (`device: cpu` in `/health`) |
+| **Vega server** (engine `vega` on `laya.serve`, `:8766`) | Resident daemon (Tier 2+) | ~5 GB RSS, single process — the heavyweight | Every `context` pack: advisory route/skill vote, 0 LLM tokens. CPU inference (`device: cpu` in `/health`) |
 | **CLM judge** (llama.cpp GGUF in-process) | On-demand only | 0 at idle (no llama process resident) | `node clm-rate.mjs` After-ranking; ~17–19 s CPU per candidate on the reference CPU. Missing encoder → exit 3, never a fake score |
 | **REA engines** (`rea` 6.5.0, ~228 MB on disk) | On-demand CLI | 0 at idle (no `rea` process resident) | Only `run.mjs craft` characterize/improve/verify calls it. Missing REA limits `craft` — never the gate |
 | **OpenCode host** (`opencode serve` + main sessions) | Resident (your agent host, not the harness) | serve ~624 MiB + ~330–400 MiB per main session | Always while agents work. Subagents run *inside* a main — they get no window of their own |

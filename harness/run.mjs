@@ -14,6 +14,7 @@ import { NODE } from '../node-bin.mjs';
 //   node run.mjs status                   one-line state, always exit 0
 //   node run.mjs doctor [--json]          environment + gate diagnosis (exit 1 = fail/gate closed)
 //   node run.mjs sessions                 list session IDs seen by the harness
+//   node run.mjs replay <ledger-id>       reconstruct what an id did from ledger + evidence (read-only)
 //   node run.mjs pin --session <id> --task <id> --goal "..." [--checks a b]
 //   node run.mjs craft --target <url> --build <url> [--artifact <path>] [--problem <text>]
 //                                       REA -> parity -> SIM memory handoff, one command
@@ -32,10 +33,12 @@ import { probePair, recordProbe, describeProbe, PROBE_FILE } from "./probe.mjs";
 import { rulesSnippet } from "./core/rules-core.mjs";
 import { AgentMemory } from "./core/memory.mjs";
 import { createConsolidation } from "./core/consolidation.mjs";
-import { evidencePathFor, readEvidence, evidenceStatus, comparePathFor, parityStatus, imageProofOf } from "./evidence.mjs";
+import { evidencePathFor, readEvidence, evidenceStatus, comparePathFor, parityStatus, imageProofOf, sha256Of } from "./evidence.mjs";
 import { spawnSync } from "node:child_process";
 import { checkSpec, pinStatus } from "./auto-rate.mjs";
 import path from "node:path";
+import { CONTRACT_FILE, loadContract, lockStatus, projectRoot } from "./done/contract.mjs";
+import { verifyContract, renderSummary } from "./done/verify.mjs";
 import { createCtx, contextEvent, promptEvent, runHooks } from "./ctx-shim.mjs";
 import { randomUUID as uuidv4 } from 'node:crypto';
 
@@ -44,6 +47,7 @@ const { activeState, verify, taskPolicy, taskFileFor, writeTask, taskFingerprint
   await importLib("evals/harness-score.mjs");
 
 const HOME = process.env.HOME || "/home/twig";
+const root = projectRoot();
 // REA provider wiring: local Ghidra + a Node build that meets REA's version floor.
 // Both live under ~/.local/lib/rea; nothing here touches the system runtime.
 const REA_LIB = path.join(HOME, ".local", "lib", "rea");
@@ -399,9 +403,16 @@ async function runGraphCommand(subcommand) {
       break;
     }
     case 'step': {
-      const state = await graphEngine.step();
-      await graphEngine.checkpoint(`After step ${state.task.currentStep}`);
-      console.log(`Step completed. Current step: ${state.task.currentStep}`);
+      try {
+        const state = await graphEngine.step();
+        await graphEngine.checkpoint(`After step ${state.task.currentStep}`);
+        console.log(`Step completed. Current step: ${state.task.currentStep}`);
+      } catch (error) {
+        // G1: a node whose mini-contract checks DONE_FAIL refuses to advance —
+        // exit non-zero and leave the checkpoint trail untouched.
+        console.error(`Step refused (DONE_FAIL): ${error instanceof Error ? error.message : String(error)}`);
+        process.exit(1);
+      }
       break;
     }
     case 'run': {
@@ -823,6 +834,7 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
 
   Enforcement (the core):
     done            contracts: init --preset, verify, lock, install, hook, loop, status
+    init-all        monorepo: per-package contracts + one root contract of contracts
     gate | status   the local gate: cached verdict, stale after 15 min, fails closed
     evidence        what the harness captured itself — screenshots + sha256, readable
     check           evidence actions (read / list) against captured runs
@@ -836,6 +848,7 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
 
   Sessions & orchestration:
     sessions        sessions seen by the harness        pin   pin a session for follow-up
+    replay          reconstruct one id's timeline: verdicts, attempts, evidence refs (read-only)
     graph           plan → step → checkpoint orchestration (resumable)
     resume          resume an interrupted run from its checkpoint
     server          registry of tool/MCP servers: list, connect, health
@@ -848,6 +861,7 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
     compare         two runs, identical conditions — what actually changed
     skill           record a skill load (feeds laya-rate honestly)
     doctor          environment + integration health; exit code is CI-safe
+    audit           self-audit battery: chain + docs + pool + worker + ledger
 
   Start here:
     steroids done init --preset node      # write a contract for this project
@@ -860,6 +874,12 @@ switch (command) {
   case "done": {
     const { main: doneMain } = await import("./done/cli.mjs");
     process.exit(await doneMain(rest));
+  }
+
+  case "init-all": {
+    // ROADMAP X6: monorepo walker — per-package contracts + one root contract of contracts.
+    const { initAllMain } = await import("./done/init-all.mjs");
+    process.exit(await initAllMain(rest));
   }
 
   case "context": {
@@ -969,6 +989,13 @@ switch (command) {
     break;
   }
 
+  case "replay": {
+    // ROADMAP Z4: read-only reconstruction of one id's history. replay.mjs
+    // only ever reads, so replaying can never alter the ledger it replays.
+    const { replayMain } = await import("./replay.mjs");
+    process.exit(await replayMain(rest, { home: HOME, taskDir: TASK_DIR }));
+  }
+
   case "pin": {
     const sessionID = flag("session");
     const taskId = flag("task");
@@ -1016,6 +1043,24 @@ switch (command) {
   }
 
   case "evidence": {
+    if (rest[0] === "pack") {
+      // Read-only manifest of captured evidence (FEATURES #4): every
+      // *.evidence.json + its screenshots, with bytes + sha256 for re-verify.
+      const files = [];
+      const seen = new Set();
+      const add = (f) => {
+        const p = path.isAbsolute(f) ? f : path.join(HOME, f);
+        if (seen.has(p) || !existsSync(p)) return;
+        seen.add(p);
+        try { const buf = readFileSync(p); files.push({ path: p, bytes: buf.length, sha256: sha256Of(buf) }); } catch { /* skip unreadable */ }
+      };
+      for (const n of readdirSync(TASK_DIR)) if (n.endsWith(".evidence.json")) add(path.join(TASK_DIR, n));
+      for (const e of [...seen]) {
+        try { for (const s of (JSON.parse(readFileSync(e, "utf8"))?.screenshots || [])) if (s?.path) add(s.path); } catch { /* not json */ }
+      }
+      console.log(JSON.stringify({ files, count: files.length }, null, 2));
+      break;
+    }
     // Tool contract: capture a REAL screenshot and consult Laya in one command,
     // then write a task-bound evidence record the gate checks. Neither step
     // depends on the model remembering an advisory.
@@ -1361,6 +1406,16 @@ switch (command) {
     process.exit(report.exitCode);
   }
 
+  // FEATURE-AMBITION #7: the ORCHESTRATION.md tick checklist as one command.
+  // Delegates every check to existing scripts/modules (harness/audit.mjs); the
+  // JSON verdict prints, then the exit code IS the verdict: 0/1/2.
+  case "audit": {
+    const { runAudit, sinceMsOf } = await import("./audit.mjs");
+    const report = runAudit({ sinceMs: sinceMsOf(flag("since")) });
+    console.log(JSON.stringify(report, null, 2));
+    process.exit(report.exitCode);
+  }
+
   case "gate":
   case "status": {
     const event = await runHooks(hooks.context, contextEvent(), "context");
@@ -1534,6 +1589,26 @@ switch (command) {
     const result = await decide(input);
     console.log(JSON.stringify(result, null, 2));
     if (result.action === "error") process.exit(1);
+    break;
+  }
+
+  case "watch": {
+    const once = rest.includes("--once");
+    if (!once) {
+      console.error("usage: run.mjs watch --once   # run done verify once, exit 0 on DONE_PASS, 1 on DONE_FAIL");
+      process.exit(64);
+    }
+    // --once runs done verify exactly once and exits. No long-running watcher
+    // is started, so this is safe to use in scripts and CI.
+    const loaded = loadContract(root);
+    if (!loaded.exists) { console.error(`No ${CONTRACT_FILE} here. Create one: done init`); process.exit(2); }
+    if (!loaded.ok) { console.error(`Invalid contract:\n  - ${loaded.errors.join("\n  - ")}`); process.exit(2); }
+    const report = await verifyContract(loaded.contract, root);
+    const tampered = lockStatus(root, loaded.fingerprint) === "tampered";
+    const verdict = tampered ? "DONE_TAMPERED" : report.verdict;
+    console.log(renderSummary(report));
+    console.log(`\n${verdict}`);
+    process.exit(tampered ? 4 : { DONE_PASS: 0, DONE_FAIL: 1 }[verdict] ?? 1);
     break;
   }
 

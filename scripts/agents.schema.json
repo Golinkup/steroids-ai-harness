@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "steroids/agents.schema.json",
+  "title": "Agent failure ledger (ORCHESTRATION.md tick step 0)",
+  "description": "Ephemeral ledger at /tmp/opencode/week24/agents.json (director-owned, reconstructible from disk). Consumed by scripts/agent-sweep.mjs; shape pinned here so a wiped ledger can be rebuilt identically. No runtime validator (no new deps) — schema is for humans/tools.",
+  "type": "object",
+  "required": ["agents"],
+  "properties": {
+    "_comment": { "type": "string" },
+    "updatedAt": { "type": "string", "description": "ISO timestamp of last director write" },
+    "agents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["wave", "dispatchedAt", "expect", "status", "attempts"],
+        "properties": {
+          "wave": { "type": "string", "description": "wave id, e.g. wave-20-watchdog" },
+          "session": { "type": ["string", "null"], "description": "agent session id if known" },
+          "dispatchedAt": { "type": "string", "description": "ISO timestamp; stall age is measured from this" },
+          "expect": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "deliverable patterns relative to the ledger dir; trailing /** means non-empty dir, else prefix glob on filenames"
+          },
+          "status": { "type": "string", "description": "prefix-matched by sweep: running | running-retry | landed* | failed*" },
+          "attempts": { "type": "integer", "minimum": 1 },
+          "retrySession": { "type": "string" },
+          "evidence": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -5,6 +5,7 @@
  */
 import { randomUUID as uuidv4 } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { judgeAfterCheapFirst } from './cheap-first.mjs';
 export class EvaluationHarness {
     cases = new Map();
     contract = null;
@@ -136,12 +137,20 @@ export class EvaluationHarness {
         console.log(`[Eval] Running case ${caseDef.id} (${version})`);
         // Execute the agent (stub - would call actual agent)
         const execution = await this.executeAgent(caseDef, version);
-        // Run all evaluators
+        // Run all evaluators. Cheap-first (ROADMAP V5): the deterministic
+        // evidence runs before any judge call, and when the checks already
+        // decide the outcome the judges are skipped entirely instead of
+        // being consulted. `caseDef.cheapFirst === false` opts a case back
+        // into the old always-judge behaviour.
         const codeEvals = await this.runCodeEvaluators(caseDef, execution);
-        const llmJudge = this.llmJudge ? await this.llmJudge.judge(caseDef, execution) : undefined;
-        const agentJudge = this.agentJudge ? await this.agentJudge.judge(caseDef, execution) : undefined;
-        const trajectory = this.evaluateTrajectory(caseDef, execution);
         const criticalViolations = this.checkCriticalViolations(caseDef, execution);
+        const judged = await judgeAfterCheapFirst({
+            caseDef, execution, codeEvals, criticalViolations,
+            llmJudge: this.llmJudge, agentJudge: this.agentJudge,
+            cheapFirst: caseDef.cheapFirst !== false,
+        });
+        const { llmJudge, agentJudge, cheapFirst } = judged;
+        const trajectory = this.evaluateTrajectory(caseDef, execution);
         // Determine outcome
         const outcome = this.determineOutcome(codeEvals, llmJudge, agentJudge, criticalViolations);
         const score = this.calculateScore(codeEvals, llmJudge, agentJudge);
@@ -154,7 +163,7 @@ export class EvaluationHarness {
             candidate: this.contract?.candidate.model || 'unknown',
             outcome,
             score,
-            details: { codeEvals, llmJudge, agentJudge, trajectory, criticalViolations },
+            details: { codeEvals, llmJudge, agentJudge, trajectory, criticalViolations, cheapFirst },
             latencyMs: Date.now() - startTime,
         };
         this.results.push(result);
@@ -468,7 +477,53 @@ export class EvaluationHarness {
 }
 // ========== ABC CHECKLIST (NeurIPS 2025) ==========
 export class ABCChecklist {
-    // Outcome Validity checks
+    // ========== RUBRIC VERSIONING (ROADMAP V3) ==========
+    // Immutable registry of rubric versions. v1 is seeded at the bottom of
+    // this class with the original checklist items. New rubrics are ADDITIVE:
+    // registerRubricVersion() adds a version and makes it current, but can
+    // never redefine an existing one — so a session that pinned an old
+    // version always re-scores with the exact items it was scored with.
+    static rubrics = new Map();
+    static currentRubricVersion = 0;
+    static registerRubricVersion(version, sectionsFn, name = '') {
+        if (!Number.isInteger(version) || version < 1) {
+            throw new Error(`rubric version must be a positive integer, got ${JSON.stringify(version)}`);
+        }
+        if (typeof sectionsFn !== 'function') {
+            throw new Error(`rubric v${version} needs a sections function`);
+        }
+        if (this.rubrics.has(version)) {
+            throw new Error(`rubric v${version} is already defined — published rubric versions are immutable`);
+        }
+        // Items are stamped with their rubric version at registration and
+        // frozen there; the registry's stamp wins over anything an item
+        // carries, so a v1 item can never claim to be v2.
+        const stamp = (items) => (Array.isArray(items) ? items : []).map((item) => ({ ...item, version }));
+        this.rubrics.set(version, {
+            version,
+            name,
+            sections: (benchmark) => {
+                const sections = sectionsFn(benchmark) || {};
+                const stamped = {};
+                for (const [section, items] of Object.entries(sections)) stamped[section] = stamp(items);
+                return stamped;
+            },
+        });
+        if (version > this.currentRubricVersion) this.currentRubricVersion = version;
+        return this.rubrics.get(version);
+    }
+    static resolveRubric(requested = this.currentRubricVersion) {
+        const version = typeof requested === 'string' ? Number(requested.trim()) : requested;
+        const rubric = this.rubrics.get(version);
+        if (!rubric) {
+            const known = [...this.rubrics.keys()].sort((a, b) => a - b).map((v) => `v${v}`).join(', ');
+            throw new Error(`unknown rubric version ${JSON.stringify(requested)} (known: ${known || 'none'}) — a pinned session must re-score with a version this build knows, never silently with the latest`);
+        }
+        return rubric;
+    }
+    // Outcome Validity checks — FROZEN v1 item definitions (and the T/R
+    // sections below): do not edit. A rubric change is a new
+    // registerRubricVersion(), never a modification of published items.
     static checkOutcomeValidity(benchmark) {
         const results = [];
         // O.a.1: Semantic equivalence to ground truth
@@ -640,24 +695,47 @@ export class ABCChecklist {
             },
         ];
     }
-    static runFullChecklist(benchmark) {
-        const outcome = this.checkOutcomeValidity(benchmark);
-        const task = this.checkTaskValidity(benchmark);
-        const reporting = this.checkReporting(benchmark);
-        const all = [...outcome, ...task, ...reporting];
+    static runFullChecklist(benchmark, opts = {}) {
+        // Rubric versioning (ROADMAP V3): every scored report records the
+        // rubric version it used (report.rubricVersion). A session pins that
+        // version and re-scores with `opts.rubricVersion`, so an old session
+        // is judged by the items it was scored with — not by whatever the
+        // checklist has since moved to. Callers that pass nothing (every
+        // legacy caller, e.g. `run.mjs eval abc`) score with the current
+        // rubric: the pre-versioning behaviour, unchanged. A pin to a
+        // version this build does not know throws instead of silently
+        // re-scoring with the latest.
+        const rubric = this.resolveRubric(opts?.rubricVersion);
+        const sections = rubric.sections(benchmark);
+        const all = Object.values(sections).flat();
         const passed = all.filter(r => r.passed).length;
         const total = all.length;
+        const sectionSummary = {};
+        for (const [section, items] of Object.entries(sections)) {
+            sectionSummary[section] = { total: items.length, passed: items.filter(r => r.passed).length };
+        }
         return {
+            rubricVersion: rubric.version,
+            ...sectionSummary,
             totalChecks: total,
             passedChecks: passed,
             failedChecks: total - passed,
             passRate: passed / total,
-            outcomeValidity: { total: outcome.length, passed: outcome.filter(r => r.passed).length },
-            taskValidity: { total: task.length, passed: task.filter(r => r.passed).length },
-            reporting: { total: reporting.length, passed: reporting.filter(r => r.passed).length },
             details: all,
             verdict: passed === total ? 'PASS' : 'FAIL',
         };
+    }
+    // v1 = the original checklist, frozen as-is: the three section methods
+    // above ARE the v1 items. Registered here — after their definitions —
+    // so pinned sessions can always be re-scored against the exact items
+    // they were scored with. A future rubric is another
+    // registerRubricVersion() call (a new version), never an edit to these.
+    static {
+        this.registerRubricVersion(1, (benchmark) => ({
+            outcomeValidity: this.checkOutcomeValidity(benchmark),
+            taskValidity: this.checkTaskValidity(benchmark),
+            reporting: this.checkReporting(benchmark),
+        }), 'initial ABC checklist (NeurIPS 2025)');
     }
 }
 // Wilson score interval for binomial proportion

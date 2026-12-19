@@ -20,6 +20,12 @@
 // Output:
 //   {"action":"click","element":1,"label":"Departure","confidence":0.93,
 //    "probabilities":{...},"top":[...],"elapsedMs":148}
+//
+// With --explore (ROADMAP LA9) a low-confidence answer (< 0.6) does not gate
+// out: the ranked top-2 candidates come back in `candidates` and the executor
+// (runBrowserGoal) tries them in order before giving up on the step.
+// captureSnapshot()/diagnoseSelector() (ROADMAP E3) turn a missing selector
+// into a named state: what the element tree actually contains.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -79,7 +85,30 @@ export function buildDecisionInput({
   return { stateText, criteria, options };
 }
 
-export async function decide(input = {}, { ask = askChoice, minConfidence = 0.5 } = {}) {
+// LA9: rank the answer's probabilities into decision-shaped candidates. Done
+// is never a candidate (an unsure "nothing to do" must not end the run; only a
+// confident DONE does, handled by decide()). Deterministic: probability desc,
+// option key asc breaks ties, so the same reply always yields the same order.
+export function candidatePlan(reply, options, { threshold = 0.6, count = 2 } = {}) {
+  const confidence = Number(reply?.confidence ?? 0);
+  const low = confidence < threshold;
+  const ranked = Object.entries(reply?.probabilities || {})
+    .filter(([key]) => key !== 'done')
+    .sort((a, b) => Number(b[1]) - Number(a[1]) || String(a[0]).localeCompare(String(b[0])));
+  const candidates = ranked.slice(0, low ? Math.max(1, count) : 1).map(([key, probability]) => {
+    const o = options.find((x) => x.key === key);
+    return {
+      key,
+      probability: Number(probability),
+      action: o?.element?.op === 'type' ? 'type' : 'click',
+      element: o?.index ?? null,
+      label: o?.label ?? key,
+    };
+  });
+  return { mode: low ? 'multi' : 'single', confidence, candidates };
+}
+
+export async function decide(input = {}, { ask = askChoice, minConfidence = 0.5, explore = false, exploreThreshold = 0.6 } = {}) {
   const { stateText, criteria, options } = buildDecisionInput(input);
   let reply;
   try {
@@ -104,6 +133,72 @@ export async function decide(input = {}, { ask = askChoice, minConfidence = 0.5 
     });
 
   if (reply?.error) return { action: 'error', error: reply.error, elapsedMs: reply.elapsedMs };
+
+  // LA9 explore mode: hard vega failures (transport/abstain/unbound/no-choice)
+  // still gate out, but a unsure answer is answered with ranked candidates
+  // instead of an error — the executor tries them in order. Probabilities,
+  // never the prose, drive the choice.
+  if (explore) {
+    const predictionSet = reply?.predictionSet ?? reply?.prediction_set ?? null;
+    const hard = !new Set(Object.keys(criteria)).has(reply?.choice)
+      ? 'no-choice'
+      : reply?.abstain === true ? 'abstain'
+      : reply?.unbound === true ? 'unbound'
+      : null;
+    const gated = (why) => ({
+      action: 'error',
+      error: `vega-gated:${why}`,
+      why,
+      choice: reply?.choice ?? null,
+      confidence: Number(reply?.confidence ?? 0),
+      route: reply?.route ?? null,
+      abstain: reply?.abstain ?? false,
+      predictionSet,
+      probabilities: reply?.probabilities || {},
+      top: ranked,
+      elapsedMs: reply?.elapsedMs,
+    });
+    if (hard) return gated(hard);
+    const plan = candidatePlan(reply, options, { threshold: exploreThreshold, count: 2 });
+    if (chosen?.key === 'done' && plan.confidence >= exploreThreshold) {
+      return {
+        action: 'done',
+        element: null,
+        label: 'DONE',
+        confidence: reply.confidence,
+        candidates: [],
+        probabilities: reply.probabilities || {},
+        top: ranked,
+        model: reply.model ?? null,
+        routing: reply.routing?.model ?? null,
+        elapsedMs: reply.elapsedMs,
+        route: reply.route ?? null,
+        abstain: reply.abstain ?? false,
+        predictionSet,
+        why: 'route-auto-singleton',
+      };
+    }
+    if (!plan.candidates.length) {
+      return { ...gated('confidence'), error: 'no candidate probabilities', why: 'no-probabilities' };
+    }
+    const primary = plan.candidates[0];
+    return {
+      action: primary.action,
+      element: primary.element,
+      label: primary.label,
+      confidence: reply.confidence,
+      candidates: plan.candidates,
+      probabilities: reply.probabilities || {},
+      top: ranked,
+      model: reply.model ?? null,
+      routing: reply.routing?.model ?? null,
+      elapsedMs: reply.elapsedMs,
+      route: reply.route ?? null,
+      abstain: reply.abstain ?? false,
+      predictionSet,
+      why: plan.mode === 'multi' ? 'low-confidence-top2' : 'route-auto-singleton',
+    };
+  }
 
   const gate = acceptVegaChoice(reply, { validChoices: new Set(Object.keys(criteria)), minConfidence });
   const predictionSet = reply?.predictionSet ?? reply?.prediction_set ?? null;
@@ -136,6 +231,101 @@ export async function decide(input = {}, { ask = askChoice, minConfidence = 0.5 
     predictionSet,
     why: 'route-auto-singleton',
   };
+}
+
+// --- E3: element-tree snapshot — failures name the exact missing state ------
+// A bare "selector X not found" forces the next agent to re-discover the page
+// from scratch. Capture the element tree once at check time and diagnose the
+// selector against it: which part is missing, what the page does contain, and
+// the nearest elements by name. Pure functions — fixtures test them, no browser.
+
+export function parseSelector(sel) {
+  const s = String(sel ?? '');
+  return {
+    tag: /^([a-z][a-z0-9-]*)/i.exec(s)?.[1]?.toLowerCase() ?? '',
+    ids: [...s.matchAll(/#([\w-]+)/g)].map((m) => m[1]),
+    classes: [...s.matchAll(/\.([\w-]+)/g)].map((m) => m[1]),
+  };
+}
+
+const tokensOf = (text) => new Set(String(text ?? '').toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length > 1));
+
+function nearestNodes(nodes, selector, limit = 3) {
+  const want = tokensOf(selector);
+  if (!want.size) return [];
+  return nodes
+    .map((n, i) => {
+      const have = tokensOf(`${n.tag ?? ''} ${n.id ?? ''} ${(n.classes ?? []).join(' ')} ${n.label ?? ''} ${n.role ?? ''}`);
+      let score = 0;
+      for (const t of want) if (have.has(t)) score += 1;
+      return { n, i, score };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .slice(0, limit)
+    .map((x) => x.n);
+}
+
+function tagTally(nodes) {
+  const counts = new Map();
+  for (const n of nodes) {
+    const t = String(n.tag ?? '?').toLowerCase() || '?';
+    counts.set(t, (counts.get(t) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 4).map(([t, c]) => `${c} ${t}`).join(', ');
+}
+
+const formatNode = (n) => `${n.tag || 'element'}${n.id ? `#${n.id}` : ''}${n.label ? ` "${n.label}"` : ''}`;
+
+// `page` is anything readPage()-shaped: { url, title, elements: [...] }.
+// Node shape kept loose (id/classes optional) so snapshots of older reads and
+// hand-built fixtures diagnose identically.
+export function captureSnapshot(page = {}, { maxNodes = 300 } = {}) {
+  const rows = asArray(page.elements ?? page.nodes);
+  return {
+    url: page.url ?? '',
+    title: page.title ?? '',
+    nodes: rows.slice(0, maxNodes).map((el) => ({
+      tag: String(el.tag ?? el.role ?? 'element').toLowerCase(),
+      role: String(el.role ?? ''),
+      label: String(el.label ?? el.name ?? el.text ?? '').slice(0, 120),
+      id: String(el.id ?? ''),
+      classes: Array.isArray(el.classes) ? el.classes.map(String) : [],
+      visible: el.visible !== false,
+    })),
+  };
+}
+
+// Call ONLY after the driver has established the selector is missing (page.$ /
+// waitForSelector failed) — this names the state, it does not re-decide it.
+export function diagnoseSelector(snapshot, selector) {
+  const nodes = Array.isArray(snapshot?.nodes) ? snapshot.nodes : [];
+  const sel = String(selector ?? '').trim();
+  if (!nodes.length) {
+    return `selector "${sel}" not found: element-tree snapshot is empty — the page rendered 0 elements (blank page, or the DOM had not hydrated when the snapshot was taken)`;
+  }
+  const want = parseSelector(sel);
+  const facts = [];
+  if (want.tag) {
+    const same = nodes.filter((n) => String(n.tag ?? '').toLowerCase() === want.tag);
+    facts.push(same.length
+      ? `${same.length} <${want.tag}> element(s) exist but none match the full selector`
+      : `no <${want.tag}> elements exist (page has ${tagTally(nodes)})`);
+  }
+  for (const id of want.ids) {
+    facts.push(nodes.some((n) => String(n.id) === id)
+      ? `element #${id} exists but fails another part of the selector`
+      : `no element has id "${id}"`);
+  }
+  for (const cls of want.classes) {
+    facts.push(nodes.some((n) => (n.classes ?? []).includes(cls))
+      ? `class "${cls}" exists on some element but not the one the full selector needs`
+      : `no element has class "${cls}"`);
+  }
+  const near = nearestNodes(nodes, sel, 3);
+  return `selector "${sel}" not found: snapshot has ${nodes.length} element(s)`
+    + (facts.length ? `; ${facts.join('; ')}` : '')
+    + (near.length ? `; nearest by name: ${near.map(formatNode).join(', ')}` : '');
 }
 
 // --- Browser execution: thin WebDriver transport, no dependencies ----------
@@ -293,21 +483,37 @@ export async function runBrowserGoal({ goal = '', sessionId, url = '', text = ''
     }
     let decision;
     let result;
+    let settled = false;
+    let candidatesTried = 0;
     for (;;) {
       decision = await decideAction({ goal, elements: page.elements, page: `${page.title}\n${page.url}\n${page.text}`, history });
       if (decision.action === 'error') throw new Error(decision.error);
-      try {
-        result = await doAct(sessionId, decision, text);
-        break;
-      } catch (error) {
-        if (!isStaleElementError(error.message) || retries >= MAX_LOOKUP_RETRIES) throw error;
-        retries += 1;
-        history.push(`retry ${retries}: "${decision.label}" was replaced in the DOM before the click`);
-        page = await read();
-        if (!page?.elements?.length) throw error;
+      // LA9: a low-confidence decision carries ranked candidates; a stale first
+      // pick falls through to the next one instead of burning a re-decide.
+      const queue = Array.isArray(decision.candidates) && decision.candidates.length ? decision.candidates : [decision];
+      for (let ci = 0; ci < queue.length; ci++) {
+        const cand = { ...decision, ...queue[ci] };
+        candidatesTried += 1;
+        try {
+          result = await doAct(sessionId, cand, text);
+          settled = true;
+          break;
+        } catch (error) {
+          if (ci + 1 < queue.length && isStaleElementError(error.message)) {
+            history.push(`candidate fallback: "${cand.label}" failed before acting; trying next of ${queue.length}`);
+            continue;
+          }
+          if (!isStaleElementError(error.message) || retries >= MAX_LOOKUP_RETRIES) throw error;
+          retries += 1;
+          history.push(`retry ${retries}: "${decision.label}" was replaced in the DOM before the click`);
+          page = await read();
+          if (!page?.elements?.length) throw error;
+          break;
+        }
       }
+      if (settled) break;
     }
-    const step = { step: i + 1, action: decision.action, label: decision.label, confidence: decision.confidence, elapsedMs: decision.elapsedMs, url: page.url, result, retries };
+    const step = { step: i + 1, action: decision.action, label: decision.label, confidence: decision.confidence, elapsedMs: decision.elapsedMs, url: page.url, result, retries, candidatesTried };
     steps.push(step);
     history.push(`${decision.action} ${decision.label}`);
     if (result.done || decision.action === 'done') break;
@@ -347,7 +553,7 @@ if (isCLI) {
       });
       console.log(JSON.stringify(result, null, 2));
     } else {
-      const result = await decide(input);
+      const result = await decide(input, { explore: argv.includes('--explore') });
       console.log(JSON.stringify(result, null, 2));
       if (result.action === 'error') process.exit(1);
     }

@@ -3,6 +3,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readGateCache, describeGate } from "./gate-cache.mjs";
+import { probeLayaAb } from "./core/laya-ab.mjs";
 
 // doctor.mjs — one diagnosis command for the loop: can this machine run the
 // harness at all (node/files/MCP), and what is blocking a claim (gate cache,
@@ -41,6 +42,7 @@ export function buildDoctorReport({
   gate = { stale: true, text: "unknown gate" },
   queue = { missing: true },
   laya = { ok: false },
+  layaAb = null, // LA4: real-vs-stand-in A/B result from probeLayaAb(), or null
   rea = { ok: false },
   mode = "vm",
 } = {}) {
@@ -111,6 +113,22 @@ export function buildDoctorReport({
       threshold: gate.threshold ?? null,
       complete: gate.complete ?? null,
     },
+    // LA4: how close the stand-in gateway runs to the real Laya model on the
+    // recorded session. Advisory measurement — never gates or approves.
+    laya_ab: layaAb
+      ? {
+          probed: layaAb.probed === true,
+          questions: layaAb.questions ?? null,
+          compared: layaAb.compared ?? 0,
+          agreed: layaAb.agreed ?? 0,
+          agreement: layaAb.agreement ?? null,
+          mismatches: layaAb.mismatches ?? [],
+          skipped: layaAb.skipped ?? [],
+          realAvailable: layaAb.realAvailable ?? null,
+          standinAvailable: layaAb.standinAvailable ?? null,
+          note: layaAb.note ?? null,
+        }
+      : { probed: false, note: "not probed — pass layaAb or run probeLayaAb()" },
     checks,
   };
 }
@@ -118,6 +136,12 @@ export function buildDoctorReport({
 export function formatDoctorText(report) {
   const lines = [`doctor: ${report.status} (ready=${report.ready}, mode=${report.mode}, exit=${report.exitCode})`];
   for (const c of report.checks) lines.push(`- ${c.name}: ${c.status} — ${c.detail}`);
+  const ab = report.laya_ab;
+  if (ab?.probed) {
+    lines.push(ab.agreement === null
+      ? `- laya_ab: no comparison — ${ab.note ?? "backends unavailable"}`
+      : `- laya_ab: agreement ${(ab.agreement * 100).toFixed(0)}% (${ab.agreed}/${ab.compared} on the recorded session)`);
+  }
   lines.push(`gate: ${report.gate.closed ? "CLOSED" : "open"} — ${String(report.gate.text).replace(/\s+/g, " ").trim()}`);
   return lines.join("\n");
 }
@@ -197,6 +221,14 @@ export async function runDoctor({ json = false, home = process.env.HOME || "/hom
     gate,
     queue: overrides.queue ?? readQueueDoctor(home),
     laya: overrides.laya ?? await probeLaya(),
+    // LA4: real-vs-stand-in A/B on the recorded session. Bounded so doctor
+    // stays a diagnosis, not a wait: 3s per call, 12s overall; down backends
+    // fail fast (connection refused) and the report says so honestly. The
+    // probe queries the real model, so loop-adjacent callers can opt out with
+    // HARNESS_NO_LAYA_AB=1 — the report then says "disabled", never fakes 100%.
+    layaAb: overrides.layaAb ?? (process.env.HARNESS_NO_LAYA_AB === "1"
+      ? { probed: false, note: "A/B probe disabled (HARNESS_NO_LAYA_AB=1)" }
+      : await probeLayaAb({ timeoutMs: 3000, deadlineMs: 12000 })),
     rea: overrides.rea ?? { ok: fs.existsSync(path.join(home, ".local/bin/rea")) },
     mode: mode ?? (process.env.HARNESS_LOCAL_GATE === "1" ? "local" : "vm"),
   });

@@ -204,21 +204,50 @@ test('pin never overwrites an existing contract; STEROIDS_QUEUE_DONE_INIT=0 writ
   assert.equal(existsSync(path.join(work2, 'steroids.contract.json')), false);
 });
 
-test('tick --id claims a named pending item and reports busy while another is active', (t) => {
+test('tick --id claims a named pending item; busy-on-foreign-active is single-slot only (K-slot claims it when a slot is free)', (t) => {
+  // Single-slot (FREEQUEUE_MAX_ACTIVE=1): today's exact behavior — a second
+  // claim-by-id reports busy and steals nothing.
   const dir = scratch(t);
   const b = { ...structuredClone(PROPOSED), id: 'queue-2', goal: 'Second job' };
   seed(dir, [structuredClone(PROPOSED), b]);
-  const r1 = spawn(dir, ['tick', '--id', 'queue-2']);
+  const r1 = spawn(dir, ['tick', '--id', 'queue-2'], { FREEQUEUE_MAX_ACTIVE: '1' });
   assert.equal(r1.status, 0, r1.out);
   assert.match(r1.out, /"claimed"/);
   assert.match(r1.out, /queue-2/);
   assert.equal(item(dir, 'queue-2').status, 'active');
   assert.equal(item(dir, 'queue-1').status, 'pending', 'head auto-approved but not claimed');
-  const r2 = spawn(dir, ['tick', '--id', 'queue-1']);
+  const r2 = spawn(dir, ['tick', '--id', 'queue-1'], { FREEQUEUE_MAX_ACTIVE: '1' });
   assert.equal(r2.status, 0, r2.out);
   assert.match(r2.out, /"busy"/);
   assert.match(r2.out, /queue-2/);
   assert.equal(item(dir, 'queue-1').status, 'pending', 'busy claim stole nothing');
+
+  // K-slot (default 3, PERF-SCALE §2a): with a slot free, claim-by-id claims
+  // the named item instead of reporting busy.
+  const dirK = scratch(t);
+  seed(dirK, [structuredClone(PROPOSED), structuredClone(b)]);
+  const k1 = spawn(dirK, ['tick', '--id', 'queue-2']);
+  assert.equal(k1.status, 0, k1.out);
+  assert.match(k1.out, /"claimed"/);
+  const k2 = spawn(dirK, ['tick', '--id', 'queue-1']);
+  assert.equal(k2.status, 0, k2.out);
+  assert.match(k2.out, /"claimed"/);
+  assert.equal(item(dirK, 'queue-1').status, 'active', 'K-slot: second claim fills a free slot');
+  assert.equal(item(dirK, 'queue-2').status, 'active');
+
+  // At the K cap, claim-by-id reports busy again.
+  const dirC = scratch(t);
+  seed(dirC, [structuredClone(PROPOSED), structuredClone(b),
+    { ...structuredClone(PROPOSED), id: 'queue-3', goal: 'Third job' }]);
+  const c1 = spawn(dirC, ['tick', '--id', 'queue-1'], { FREEQUEUE_MAX_ACTIVE: '2' });
+  assert.match(c1.out, /"claimed"/);
+  const c2 = spawn(dirC, ['tick', '--id', 'queue-2'], { FREEQUEUE_MAX_ACTIVE: '2' });
+  assert.match(c2.out, /"claimed"/);
+  const c3 = spawn(dirC, ['tick', '--id', 'queue-3'], { FREEQUEUE_MAX_ACTIVE: '2' });
+  assert.equal(c3.status, 0, c3.out);
+  assert.match(c3.out, /"busy"/);
+  assert.match(c3.out, /queue-1/);
+  assert.equal(item(dirC, 'queue-3').status, 'pending', 'cap held: nothing stolen');
 });
 
 test('tick --id for a missing item returns not-pending and claims nothing', (t) => {

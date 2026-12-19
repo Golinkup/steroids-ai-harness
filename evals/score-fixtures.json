@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "tolerance": 1,
+  "note": "Recorded (input -> score) pairs for the pure scoring functions in evals/harness-score.mjs. CI fails when live scoring drifts more than `tolerance` points from a recorded score. Re-record deliberately: node evals/score-fixtures.mjs --bump --reason \"...\".",
+  "cases": [
+    {
+      "id": "evidence-no-skill-no-proof-caps-80",
+      "fn": "scoreEvidence",
+      "input": { "total": 10, "passed": 10 },
+      "score": 80,
+      "note": "All checks green but no skill trace and no parsed proof: the two honesty caps (85 for no skills, 80 for no parsed proof) bind, so a typed-in claim cannot reach 100."
+    },
+    {
+      "id": "evidence-full-green-verified",
+      "fn": "scoreEvidence",
+      "input": { "total": 10, "passed": 10, "skills": { "used": ["s1"], "expected": [] }, "verified": { "ok": true } },
+      "score": 100,
+      "note": "Checks green, skill evidence present, parsed proof ok: no cap applies."
+    },
+    {
+      "id": "evidence-85-cap-without-skill-trace",
+      "fn": "scoreEvidence",
+      "input": { "total": 10, "passed": 10, "verified": { "ok": true } },
+      "score": 85,
+      "note": "Parsed proof ok but no skills recorded: the no-skill-evidence cap (85, below the gate) is the only cap that binds."
+    },
+    {
+      "id": "evidence-half-passed-partial-skills",
+      "fn": "scoreEvidence",
+      "input": { "total": 4, "passed": 2, "skills": { "used": ["s"], "expected": ["s", "x"] }, "verified": { "ok": true } },
+      "score": 50,
+      "note": "2/4 checks (35+15+15=65) but skills match only 1 of 2 expected: the skill cap (50) is stricter than the evidence score."
+    },
+    {
+      "id": "evidence-missing-screenshot-and-errors",
+      "fn": "scoreEvidence",
+      "input": { "total": 10, "passed": 10, "screenshot": { "required": true, "exists": false }, "errors": 2, "skills": { "used": ["s"] }, "verified": { "ok": true } },
+      "score": 75,
+      "note": "Required screenshot missing (0 of 15) and 2 runtime errors (15-10=5): 70+0+5=75, caps clear."
+    },
+    {
+      "id": "evidence-partial-checks-with-errors",
+      "fn": "scoreEvidence",
+      "input": { "total": 3, "passed": 1, "errors": 1, "skills": { "used": ["a"], "expected": ["a"] }, "verified": { "ok": true } },
+      "score": 48,
+      "note": "1/3 checks (23.33) + 15 screenshot + 10 clean = 48.33 -> rounds to 48."
+    },
+    {
+      "id": "metrics-perfect-strict",
+      "fn": "scoreAgentMetrics",
+      "input": { "taskCompletion": 1, "toolCalls": { "expected": ["a", "b"], "used": ["a", "b"] }, "arguments": { "total": 2, "correct": 2 } },
+      "score": 100,
+      "note": "Completion, tool selection and argument correctness all perfect: strict MIN is 1.0."
+    },
+    {
+      "id": "metrics-lenient-average",
+      "fn": "scoreAgentMetrics",
+      "input": { "taskCompletion": 1, "toolCalls": { "expected": ["a", "b"], "used": ["a"] }, "arguments": { "total": 2, "correct": 1 }, "strict": false },
+      "score": 67,
+      "note": "Non-strict: (1 + 0.5 + 0.5) / 3 = 66.67 -> rounds to 67. Strict mode would have scored min = 50."
+    },
+    {
+      "id": "metrics-min-wins-strict",
+      "fn": "scoreAgentMetrics",
+      "input": { "taskCompletion": 0.5, "toolCalls": { "expected": [], "used": [] }, "arguments": { "total": 0, "correct": 0 } },
+      "score": 50,
+      "note": "Empty expected list / zero args count as 1; the strict MIN is the 0.5 completion, so one weak metric cannot be hidden."
+    },
+    {
+      "id": "skills-two-of-three",
+      "fn": "scoreSkillsPct",
+      "input": { "used": ["a", "b"], "expected": ["a", "b", "c"] },
+      "score": 67,
+      "note": "2 of 3 expected skills used: 66.67 -> rounds to 67."
+    },
+    {
+      "id": "skills-no-usage-zero",
+      "fn": "scoreSkillsPct",
+      "input": { "used": [], "expected": ["a"] },
+      "score": 0,
+      "note": "No used skills at all means no skill evidence, even when one was expected."
+    },
+    {
+      "id": "skills-any-counts-without-expectation",
+      "fn": "scoreSkillsPct",
+      "input": { "used": ["a"], "expected": [] },
+      "score": 100,
+      "note": "An empty expected list means any skill counts."
+    },
+    {
+      "id": "suite-minimum-failing-case",
+      "fn": "suiteMinimum",
+      "input": { "tap": "ok 1 - a\nnot ok 2 - b" },
+      "score": 0,
+      "note": "scoreSuite is the strict MINIMUM: one failing case drives the whole suite to 0."
+    },
+    {
+      "id": "suite-minimum-all-pass",
+      "fn": "suiteMinimum",
+      "input": { "tap": "ok 1 - a\nok 2 - b" },
+      "score": 100,
+      "note": "All cases pass: minimum is 100."
+    }
+  ]
+}

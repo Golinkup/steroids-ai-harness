@@ -1,0 +1,34 @@
+# Steroids worker LANE template — PERF-SCALE §2a item 5 (wave-12).
+# Documentation of the exact unit; NOT auto-installed. Owner installs:
+#   mkdir -p ~/.config/systemd/user/steroids-worker@.service.d
+#   cp infra/lanes/steroids-worker@.service ~/.config/systemd/user/
+#   cp infra/lanes/lanes.conf ~/.config/systemd/user/steroids-worker@.service.d/lanes.conf
+#   cp infra/lanes/queue-lanes.conf ~/.config/systemd/user/steroids-queue.service.d/lanes.conf
+#   systemctl --user daemon-reload
+# Enable/disable/monitor/rollback: infra/lanes/README.md.
+[Unit]
+Description=Steroids autonomous worker lane %i (K-slot queue drain, 24h)
+After=default.target steroids-queue.service
+Wants=steroids-queue.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/twigrapper/Projects/steroids-ai-harness
+ExecStart=/usr/bin/node /home/twigrapper/Projects/steroids-ai-harness/bin/steroids-worker.mjs
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+# Per-lane state dir (steroids-worker.mjs already honors WORKER_STATE_DIR):
+# each lane gets its own worker.lock + worker-state.json, so lanes never
+# fight over each other's lock and one lane's crash cannot block the others.
+Environment=WORKER_STATE_DIR=/home/twigrapper/.local/state/steroids-247/lane-%i
+# Stable lane identity, stamped as claimedBy on every claim this lane drives
+# (FREEQUEUE_CLAIM_AS on its `tick` children): no lane adopts another lane's
+# in-flight item. %i is the instance id (0, 1, 2).
+Environment=WORKER_LANE_ID=lane-%i
+# K-slot claims; matches the queue service's cap (queue-lanes.conf).
+Environment=FREEQUEUE_MAX_ACTIVE=3
+
+[Install]
+WantedBy=default.target

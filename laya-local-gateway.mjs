@@ -17,6 +17,13 @@
 //                                  laya-core askLaya/askChoice with real model decisions.
 //                                  Confidence is the model's self-report, not calibrated
 //                                  logprobs — it is returned as `confidence_source`.
+//                                  Per LA5, the model is asked to score EVERY option
+//                                  (a ranking, not just the winner): `probabilities`
+//                                  then covers all letters and `scores_source` says
+//                                  whether that came from the model ("model-ranked")
+//                                  or was synthesized from the winner alone
+//                                  ("winner-only" — winner gets its self-reported
+//                                  confidence, the rest 0). Honest labels either way.
 //
 // Zero runtime dependencies. The z-ai SDK is resolved dynamically and is OPTIONAL:
 // without it, /health reports sdk:false and every POST returns a structured 503 so
@@ -90,6 +97,9 @@ async function sdk() {
   return zai;
 }
 
+/** Test hook: drop the cached SDK client so a new ZAI_SDK_PATH takes effect. */
+export function resetSdkCache() { zai = null; sdkChecked = false; }
+
 const textOf = (content) =>
   Array.isArray(content)
     ? content.filter((p) => p?.type === "text").map((p) => String(p.text || "")).join("\n")
@@ -106,6 +116,20 @@ function send(res, code, body) {
   res.end(`${json}\n`);
 }
 
+/**
+ * Race a backend call against the gateway timeout. The timer is cleared when
+ * the call settles — a bare Promise.race leaves a 45s setTimeout behind that
+ * keeps the event loop (and any test runner) alive long after the answer.
+ */
+function withCallTimeout(promise) {
+  let timer;
+  const timeout = new Promise((_, rej) => {
+    timer = setTimeout(() => rej(new Error("gateway timeout")), CALL_TIMEOUT_MS);
+    timer.unref?.();
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 /** POST /v1/chat/completions — OpenAI-shaped vision call, answered by z-ai createVision. */
 async function handleChatCompletions(req, res, body) {
   // Validate the request shape BEFORE the backend check: a bad request is a 400
@@ -120,10 +144,9 @@ async function handleChatCompletions(req, res, body) {
 
   const content = [{ type: "text", text: text || "Describe the attached image in one short factual sentence." },
     ...images.map((url) => ({ type: "image_url", image_url: { url } }))];
-  const out = await Promise.race([
+  const out = await withCallTimeout(
     client.chat.completions.createVision({ messages: [{ role: "user", content }], thinking: { type: "disabled" } }),
-    new Promise((_, rej) => setTimeout(() => rej(new Error("gateway timeout")), CALL_TIMEOUT_MS)),
-  ]);
+  );
   const answer = String(out?.choices?.[0]?.message?.content ?? "").trim();
   if (!answer) return send(res, 502, { error: { message: "empty vision response", type: "upstream" } });
   return send(res, 200, {
@@ -158,27 +181,52 @@ async function handleSystemone(req, res, body) {
       "Context:",
       stateText || "(none)",
       "",
-      'Reply with ONLY minified JSON: {"choice":"<one letter>","confidence":<0..1>}',
+      // LA5: rank ALL options, not just the winner — the model scores every letter.
+      `Reply with ONLY minified JSON: {"choice":"<one letter>","confidence":<0..1>,"scores":{"${letters.join('":<0..1>,"')}":<0..1>}} — scores must contain a 0..1 number for EVERY option letter.`,
     ].join("\n");
     try {
-      const out = await Promise.race([
-        client.chat.completions.create({
-          messages: [
-            { role: "assistant", content: 'You are a strict decision router. Output ONLY minified JSON {"choice":"X","confidence":<0..1>} — X must be exactly one of the given option letters, nothing else.' },
-            { role: "user", content: prompt },
-          ],
-          thinking: { type: "disabled" },
-        }),
-        new Promise((_, rej) => setTimeout(() => rej(new Error("gateway timeout")), CALL_TIMEOUT_MS)),
-      ]);
+      const out = await withCallTimeout(client.chat.completions.create({
+        messages: [
+          { role: "assistant", content: `You are a strict decision router. Output ONLY minified JSON {"choice":"X","confidence":<0..1>,"scores":{"<letter>":<0..1> for every option}} — X must be exactly one of the given option letters, scores must cover every option letter, nothing else.` },
+          { role: "user", content: prompt },
+        ],
+        thinking: { type: "disabled" },
+      }));
       const raw = String(out?.choices?.[0]?.message?.content ?? "");
-      const m = raw.match(/\{[^{}]*\}/);
-      const parsed = m ? JSON.parse(m[0]) : null;
+      // Greedy first→last brace span: the reply now nests a "scores" object,
+      // so the old non-greedy \{[^{}]*\} would match the inner object only.
+      const m = raw.match(/\{[\s\S]*\}/);
+      let parsed = null;
+      if (m) { try { parsed = JSON.parse(m[0]); } catch { parsed = null; } }
       const choice = parsed && letters.includes(String(parsed.choice).trim().toUpperCase()) ? String(parsed.choice).trim().toUpperCase() : null;
       const confidence = choice ? Math.min(1, Math.max(0, Number(parsed.confidence) || 0.5)) : 0;
-      answers[name] = choice
-        ? { choice, probabilities: { [choice]: confidence }, answer_confidence: confidence, confidence_source: "model-self-report" }
-        : { choice: null, probabilities: {}, answer_confidence: 0, error: `unparseable model reply: ${raw.slice(0, 120)}` };
+      // LA5: per-choice scores for ALL options. Use the model's ranking when it
+      // gave a finite number for every letter; otherwise degrade to the winner's
+      // self-report (winner = confidence, rest = 0) and say so in scores_source —
+      // never present synthesized scores as if the model ranked them.
+      let probabilities = null;
+      let scoresSource = "winner-only";
+      const rawScores = parsed && typeof parsed.scores === "object" && parsed.scores !== null ? parsed.scores : null;
+      if (rawScores) {
+        const vals = letters.map((l) => Number(rawScores[l]));
+        if (vals.every((v) => Number.isFinite(v))) {
+          probabilities = Object.fromEntries(letters.map((l, i) => [l, Math.min(1, Math.max(0, vals[i]))]));
+          scoresSource = "model-ranked";
+        }
+      }
+      if (choice) {
+        if (!probabilities) probabilities = Object.fromEntries(letters.map((l) => [l, l === choice ? confidence : 0]));
+        answers[name] = {
+          choice,
+          probabilities,
+          answer_confidence: confidence,
+          confidence_source: "model-self-report",
+          scores_source: scoresSource,
+          ranking: Object.entries(probabilities).sort((a, b) => b[1] - a[1]).map(([l]) => l),
+        };
+      } else {
+        answers[name] = { choice: null, probabilities: {}, answer_confidence: 0, error: `unparseable model reply: ${raw.slice(0, 120)}` };
+      }
     } catch (e) {
       answers[name] = { choice: null, probabilities: {}, answer_confidence: 0, error: String(e.message || e) };
     }

@@ -223,6 +223,10 @@ export class AgentMemory {
 
   // Consolidation (background)
   async consolidate() {
+    // record() appends forever: collapse near-duplicate semantic facts first,
+    // then extract patterns against the deduped set.
+    this.mergeSimilarFacts();
+
     // Extract patterns from episodic → semantic
     const recentEvents = this.episodic.events.slice(-100);
     const patterns = this.extractPatterns(recentEvents);
@@ -318,6 +322,32 @@ export class AgentMemory {
     }
     
     return sequences;
+  }
+
+  // Merge near-duplicate semantic facts (Jaccard > 0.9 on words) into one:
+  // keep max confidence, union the tags, refresh updatedAt. Mirrors
+  // MemoryConsolidation.mergeSimilarFacts so both paths dedupe identically.
+  mergeSimilarFacts() {
+    const facts = this.semantic.facts;
+    let merged = 0;
+
+    for (let i = 0; i < facts.length; i++) {
+      for (let j = i + 1; j < facts.length; j++) {
+        const sim = this.similarity(String(facts[i].content ?? ''), String(facts[j].content ?? ''));
+        if (sim > 0.9) {
+          facts[i].confidence = Math.max(facts[i].confidence || 0, facts[j].confidence || 0);
+          facts[i].tags = [...new Set([...(facts[i].tags || []), ...(facts[j].tags || [])])];
+          facts[i].updatedAt = new Date().toISOString();
+
+          // Remove j
+          facts.splice(j, 1);
+          j--;
+          merged++;
+        }
+      }
+    }
+
+    return merged;
   }
 
   similarity(a, b) {

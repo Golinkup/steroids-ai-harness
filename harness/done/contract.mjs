@@ -6,7 +6,7 @@
 //   {
 //     "goal": "checkout page works",
 //     "checks": [
-//       { "id": "tests",  "run": "npm test" },
+//       { "id": "tests",  "run": "npm test", "artifacts": ["out/report.txt"] },
 //       { "id": "build",  "run": "npm run build", "expect": { "stdout_contains": "built" } },
 //       { "id": "page",   "type": "web", "url": "http://localhost:3000",
 //         "start": "npm start", "assert": { "status": 200, "text_contains": "Checkout" } },
@@ -15,8 +15,12 @@
 //         "start": "npm start",
 //         "assert": { "status": 200, "body_contains": "\"ok\"", "header_equals": { "content-type": "application/json" } } },
 //       { "id": "report-data", "type": "json", "run": "node scripts/emit-report.js",
-//         "expect": { "path": "summary.passed", "gte": 21 } }
+//         "expect": { "path": "summary.passed", "gte": 21 } },
+//       { "id": "look",   "type": "visual", "current": "out/frame.png", "baseline": "evidence/baseline.png",
+//         "threshold": 95, "update_baseline": false }
 //     ],
+//     "tool_allowlist": ["read", "write"],   // optional (S2): tools the agent may call;
+//                                            // recorded calls outside it fail like a check
 //     "limits": { "max_blocks": 12, "timeout_s": 300 }
 //   }
 
@@ -24,6 +28,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
+import { normalizeToolAllowlist } from "./allowlist.mjs";
 
 export const CONTRACT_FILE = "steroids.contract.json";
 export const DEFAULT_LIMITS = Object.freeze({ max_blocks: 12, timeout_s: 300 });
@@ -55,6 +60,15 @@ const inferType = (c) => c.type || (c.run ? (c.expect?.path ? "json" : "command"
 // status/body/header check says `type: "http"` explicitly, and a `run` whose
 // `expect.path` is set infers "json".
 
+/** True when every dot segment of p is something jsonGet can walk: a name
+ *  ("summary"), an index chain ("results[0][1]"), or a leading index ("[0]").
+ *  jsonGet silently skips anything else, so a malformed path would assert
+ *  against the wrong node — contracts must not contain one. */
+export const jsonPathOk = (p) => String(p ?? "").split(".").every((s) => {
+  const m = s.match(/^([^[\]]*)((?:\[\d+\])*)$/);
+  return !!m && (m[1] !== "" || m[2] !== "");
+});
+
 /** Validate + normalise. Never throws: returns { ok, errors, contract }. */
 export function normalize(raw) {
   const errors = [];
@@ -64,6 +78,11 @@ export function normalize(raw) {
   const limits = { ...DEFAULT_LIMITS, ...(raw.limits && typeof raw.limits === "object" ? raw.limits : {}) };
   limits.max_blocks = Math.min(50, Math.max(1, Math.trunc(Number(limits.max_blocks)) || DEFAULT_LIMITS.max_blocks));
   limits.timeout_s = Math.min(3600, Math.max(1, Number(limits.timeout_s) || DEFAULT_LIMITS.timeout_s));
+
+  // S2: the optional tool allowlist. Absent → null (inapplicable, a no-op,
+  // never an error); a wrong shape is a contract error like any other field.
+  const allowlist = normalizeToolAllowlist(raw.tool_allowlist);
+  for (const e of allowlist.errors) errors.push(e);
 
   const seen = new Set();
   const checks = (Array.isArray(raw.checks) ? raw.checks : []).map((c, i) => {
@@ -82,18 +101,32 @@ export function normalize(raw) {
     else if (type === "json") {
       if (!(typeof c.run === "string" && c.run.trim())) errors.push(`check "${id}": \`run\` must be a non-empty string`);
       else if (!(c.expect && typeof c.expect.path === "string" && c.expect.path)) errors.push(`check "${id}": \`expect.path\` is required (dot path into the JSON output, e.g. "summary.passed" or "results[0].id")`);
+      else if (!jsonPathOk(c.expect.path)) errors.push(`check "${id}": \`expect.path\` "${c.expect.path}" is malformed — each segment must be a name or name[0] (e.g. "results[0].id")`);
       else if (!["equals", "exists", "contains", "gt", "gte", "lt", "lte"].some((k) => k in c.expect)) errors.push(`check "${id}": \`expect\` needs one of equals/exists/contains/gt/gte/lt/lte`);
+      else if ("exists" in c.expect && typeof c.expect.exists !== "boolean") errors.push(`check "${id}": \`expect.exists\` must be a boolean (exists: "false" would read as true)`);
     }
-    else if (!["command", "web", "file", "http", "json"].includes(type)) errors.push(`check "${id}": unknown type (use run, url, path, or type "http"/"json")`);
+    else if (type === "visual") {
+      if (!(typeof c.baseline === "string" && c.baseline.trim())) errors.push(`check "${id}": \`baseline\` is required (path to the reference image)`);
+      if (!(typeof c.current === "string" && c.current.trim())) errors.push(`check "${id}": \`current\` is required (path to the frame to compare)`);
+      if (c.threshold !== undefined && !(Number.isFinite(Number(c.threshold)) && Number(c.threshold) > 0 && Number(c.threshold) <= 100)) errors.push(`check "${id}": \`threshold\` must be a number in (0, 100]`);
+      if (c.tolerance !== undefined && !(Number.isFinite(Number(c.tolerance)) && Number(c.tolerance) >= 0 && Number(c.tolerance) <= 255)) errors.push(`check "${id}": \`tolerance\` must be a number 0-255`);
+      if (c.update_baseline !== undefined && typeof c.update_baseline !== "boolean") errors.push(`check "${id}": \`update_baseline\` must be a boolean`);
+    }
+    else if (!["command", "web", "file", "http", "json", "visual"].includes(type)) errors.push(`check "${id}": unknown type (use run, url, path, or type "http"/"json"/"visual")`);
+    // D6: any check may name the files an agent must read when it fails.
+    if (c.artifacts != null && !Array.isArray(c.artifacts) && typeof c.artifacts !== "string") errors.push(`check "${id}": \`artifacts\` must be a string or an array of strings`);
     if (c.retry !== undefined && (!Number.isInteger(c.retry) || c.retry < 0 || c.retry > 5)) errors.push(`check "${id}": \`retry\` must be an integer 0-5`);
     if (c.retry_delay_ms !== undefined && (!Number.isFinite(Number(c.retry_delay_ms)) || Number(c.retry_delay_ms) < 0 || Number(c.retry_delay_ms) > 10000)) errors.push(`check "${id}": \`retry_delay_ms\` must be 0-10000`);
-    return { ...c, id, type, timeout_s: Number(c.timeout_s) || limits.timeout_s };
+    const artifacts = (c.artifacts == null ? [] : Array.isArray(c.artifacts) ? c.artifacts : [c.artifacts])
+      .map((p) => (typeof p === "string" ? p.trim() : ""))
+      .filter(Boolean);
+    return { ...c, id, type, artifacts, timeout_s: Number(c.timeout_s) || limits.timeout_s };
   }).filter(Boolean);
 
   return {
     ok: errors.length === 0,
     errors,
-    contract: { goal: typeof raw.goal === "string" ? raw.goal : "", checks, limits },
+    contract: { goal: typeof raw.goal === "string" ? raw.goal : "", checks, limits, tool_allowlist: allowlist.allowlist },
   };
 }
 

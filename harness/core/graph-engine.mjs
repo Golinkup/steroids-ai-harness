@@ -24,20 +24,78 @@ function deepMerge(base, update) {
 
 // Node function signature: async function that takes state and returns partial state updates
 // Edge condition signature: async function that takes state and returns boolean
+//
+// Node contract (G1 mini-contract + G3 per-node retry policy), passed as the
+// optional third argument of addNode():
+//   {
+//     checks:    [async (state, updates) => boolean | { pass, reason }],
+//                // G1: the node's own mini-contract. step() REFUSES to
+//                // advance (no merge, no checkpoint, non-zero at the CLI)
+//                // when any check is DONE_FAIL.
+//     retries:   2,      // G3: extra attempts after the first failure
+//     backoffMs: 50,     // G3: delay before retry 1; doubles each retry
+//     fallback:  'safe', // G3: node executed once when all attempts fail
+//   }
+// A node with no contract behaves exactly as before this feature existed.
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function validateNodeContract(name, contract) {
+  if (!isPlainObject(contract)) throw new Error(`Node ${name}: contract must be an object`);
+  if (contract.checks !== undefined &&
+      (!Array.isArray(contract.checks) || contract.checks.some((c) => typeof c !== 'function'))) {
+    throw new Error(`Node ${name}: checks must be an array of functions`);
+  }
+  if (contract.retries !== undefined && (!Number.isInteger(contract.retries) || contract.retries < 0)) {
+    throw new Error(`Node ${name}: retries must be a non-negative integer`);
+  }
+  if (contract.backoffMs !== undefined && (!Number.isFinite(contract.backoffMs) || contract.backoffMs < 0)) {
+    throw new Error(`Node ${name}: backoffMs must be a non-negative number`);
+  }
+  if (contract.fallback !== undefined && typeof contract.fallback !== 'string') {
+    throw new Error(`Node ${name}: fallback must be a node name string`);
+  }
+}
+
+// A check passes on `true` or `{pass:true}`; everything else is a failure
+// with a human-readable reason (`false`, `{pass:false,reason}`, a thrown
+// error, or any other return shape).
+function checkOutcome(result) {
+  if (result === true) return { pass: true };
+  if (result === false) return { pass: false, reason: 'check returned false' };
+  if (isPlainObject(result) && typeof result.pass === 'boolean') {
+    return result.pass ? { pass: true } : { pass: false, reason: result.reason || 'check failed' };
+  }
+  return { pass: false, reason: 'check must return boolean or {pass, reason}' };
+}
 
 export class GraphEngine {
   constructor(checkpointStore) {
     this.nodes = new Map();
     this.edges = new Map();
+    this.contracts = new Map();
     this.entryPoint = null;
     this.checkpointStore = checkpointStore;
     this.state = null;
   }
 
-  // Register a node
-  addNode(name, fn) {
+  // Register a node, optionally with a mini-contract / retry policy.
+  // Re-registering a node without a contract keeps any contract already set.
+  addNode(name, fn, contract) {
     this.nodes.set(name, fn);
+    if (contract !== undefined) {
+      validateNodeContract(name, contract);
+      this.contracts.set(name, contract);
+    }
     if (!this.edges.has(name)) this.edges.set(name, []);
+    return this;
+  }
+
+  // Attach (or replace) a node's contract after registration.
+  setNodeContract(name, contract) {
+    if (!this.nodes.has(name)) throw new Error(`Node ${name} not found`);
+    validateNodeContract(name, contract);
+    this.contracts.set(name, contract);
     return this;
   }
 
@@ -106,8 +164,10 @@ export class GraphEngine {
     this.recordEvent('step_start', this.state.task.currentStep, { node: currentNode });
 
     try {
-      const updates = await nodeFn(this.state);
-      this.state = this.mergeState(this.state, updates);
+      // G1+G3: a node with a contract runs under its checks and per-node
+      // retry policy; the returned candidate state is only committed when
+      // every check passes. A node without a contract takes the legacy path.
+      this.state = await this.runNodeWithPolicy(currentNode, this.contracts.get(currentNode), true);
       this.state.updatedAt = new Date().toISOString();
 
       // Record step completion
@@ -127,6 +187,85 @@ export class GraphEngine {
       });
       throw error;
     }
+  }
+
+  // Run a node under its mini-contract and retry policy and return the
+  // candidate merged state to commit. Throws (state never advances) when
+  // every attempt fails and no fallback can save it. `allowFallback=false`
+  // is used for the fallback node itself, so chains never recurse.
+  async runNodeWithPolicy(name, contract, allowFallback) {
+    const nodeFn = this.nodes.get(name);
+    // No contract: legacy behaviour, byte for byte — raw errors propagate
+    // unchanged and no policy events are recorded.
+    if (!contract) return this.mergeState(this.state, await nodeFn(this.state));
+
+    const attempts = Math.max(1, 1 + (contract.retries ?? 0));
+    const backoffMs = contract.backoffMs ?? 0;
+    let lastReason = null;
+
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      let failure = null;
+      let updates = null;
+      try {
+        updates = await nodeFn(this.state);
+      } catch (error) {
+        failure = error instanceof Error ? error.message : String(error);
+      }
+      if (!failure) {
+        const candidate = this.mergeState(this.state, updates);
+        failure = await this.runNodeChecks(name, contract, candidate, updates);
+        if (!failure) return candidate;
+      }
+      lastReason = failure;
+      this.recordEvent('node_attempt', this.state.task.currentStep, {
+        node: name, attempt, attempts, ok: false, reason: failure,
+      });
+      if (attempt < attempts) {
+        // G3: backoff doubles per retry (backoffMs, 2*backoffMs, 4*...).
+        const delay = backoffMs * 2 ** (attempt - 1);
+        this.recordEvent('node_retry', this.state.task.currentStep, {
+          node: name, attempt, backoffMs: delay,
+        });
+        if (delay > 0) await sleep(delay);
+      }
+    }
+
+    if (allowFallback && contract.fallback && contract.fallback !== name && this.nodes.has(contract.fallback)) {
+      this.recordEvent('node_fallback', this.state.task.currentStep, {
+        node: name, fallback: contract.fallback, reason: lastReason,
+      });
+      try {
+        return await this.runNodeWithPolicy(contract.fallback, this.contracts.get(contract.fallback), false);
+      } catch (fallbackError) {
+        const fbMsg = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+        const error = new Error(
+          `Node ${name} DONE_FAIL after ${attempts} attempt(s): ${lastReason}; fallback ${contract.fallback} also failed: ${fbMsg}`
+        );
+        error.node = name;
+        throw error;
+      }
+    }
+
+    const error = new Error(`Node ${name} DONE_FAIL after ${attempts} attempt(s): ${lastReason}`);
+    error.node = name;
+    throw error;
+  }
+
+  // G1: run the node's own checks against the candidate state. Returns the
+  // first failure reason, or null when every check passes.
+  async runNodeChecks(name, contract, candidate, updates) {
+    const checks = contract?.checks;
+    if (!Array.isArray(checks) || checks.length === 0) return null;
+    for (let i = 0; i < checks.length; i += 1) {
+      let outcome;
+      try {
+        outcome = checkOutcome(await checks[i](candidate, updates));
+      } catch (error) {
+        return `check ${i + 1} threw: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      if (!outcome.pass) return `check ${i + 1} failed: ${outcome.reason}`;
+    }
+    return null;
   }
 
   // Run until completion or human approval needed

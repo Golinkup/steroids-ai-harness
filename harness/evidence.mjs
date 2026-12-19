@@ -4,6 +4,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { importLib } from "./paths.mjs";
 
@@ -13,6 +14,9 @@ const { scoreImages } = await importLib("visual-compare.mjs");
 
 export const MIN_BYTES = 100;
 export const DEFAULT_HOME = process.env.HOME || "/home/TWIG";
+
+/** SHA-256 of a buffer — reused by `run.mjs evidence pack` for the manifest. */
+export const sha256Of = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 
 /** Evidence file matching a pinned task: per-session file, else the global one. */
 export function evidencePathFor(task, home = DEFAULT_HOME) {

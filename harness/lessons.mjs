@@ -45,6 +45,16 @@ export const MAX_LESSONS = 3;
 export const DEFAULT_WINDOW_DAYS = 30;
 /** One failed run is an anecdote, not a lesson; three is a pattern. */
 export const MIN_TASK_RUNS = 3;
+
+// Strength scoring (ROADMAP M2): a lesson is only as loud as its evidence is
+// fresh and repeated. Evidence that keeps arriving raises strength (promotion);
+// evidence that stops arriving decays hyperbolically and weak lessons expire.
+/** Evidence this fresh predicts at full weight; quieter evidence decays after it. */
+export const STALE_AFTER_DAYS = 7;
+/** The loop rule (3-strikes) applied to every rule kind, not just gate fails. */
+export const PROMOTE_STRIKES = 3;
+/** A stale lesson must still carry at least this strength to keep being injected. */
+export const MIN_STRENGTH = 0.5;
 // The ledger also records eval-suite cases (212 rows each, deliberately failing).
 // Those are the harness testing itself, not work that went wrong — counting them
 // buries the one real signal (autonomous-loop) under fixtures.
@@ -54,6 +64,25 @@ const inWindow = (ts, days) => {
   const t = Date.parse(String(ts ?? ""));
   if (!Number.isFinite(t)) return true; // undated rows are not silently dropped
   return Date.now() - t <= Math.max(1, Number(days) || DEFAULT_WINDOW_DAYS) * 86400000;
+};
+
+/** Days since the last prediction; undated evidence counts as just seen. */
+const ageDays = (last) => {
+  const t = Date.parse(String(last ?? ""));
+  if (!Number.isFinite(t)) return 0;
+  return Math.max(0, (Date.now() - t) / 86400000);
+};
+
+/** Fresh evidence predicts at full weight; quiet evidence decays as STALE/age. */
+const recency = (last) => {
+  const age = ageDays(last);
+  return age <= STALE_AFTER_DAYS ? 1 : STALE_AFTER_DAYS / age;
+};
+
+/** 3 strikes promotes a rule to STOP/BLOCKED; quiet evidence demotes it to stale. */
+const strengthState = (strikes, last) => {
+  if (strikes >= PROMOTE_STRIKES) return "promoted";
+  return ageDays(last) > STALE_AFTER_DAYS ? "stale" : "active";
 };
 
 /** Parse a jsonl ledger, skipping blank, malformed and non-object lines. */
@@ -136,7 +165,9 @@ const short = (cmd, max = 60) => {
 /**
  * Mine every ledger into at most `max` one-line lessons, most damning first.
  * Weights are deliberately simple: how often it failed, then how recently.
- * Returns [{ kind, text, evidence }] — never throws on a missing ledger.
+ * Returns [{ kind, text, evidence, strength, state }] — never throws on a
+ * missing ledger. `strength` is weight × recency (M2); `state` is one of
+ * promoted (3+ strikes), stale (evidence went quiet) or active.
  */
 export function buildLessons({ ratings = [], ledger = [], probes = [], gateFails = [], max = MAX_LESSONS, days = DEFAULT_WINDOW_DAYS, taskId = null } = {}) {
   const candidates = [];
@@ -147,10 +178,12 @@ export function buildLessons({ ratings = [], ledger = [], probes = [], gateFails
   for (const fail of mineGateFails(gateRows, { days })) {
     // Loop rule (3-strikes): one or two failures teach the fix; the third
     // identical failure means the approach is wrong — stop, don't retry it.
-    const blocked = fail.fails >= 3;
+    const blocked = fail.fails >= PROMOTE_STRIKES;
     candidates.push({
       kind: "gate-fail",
       weight: fail.fails,
+      strikes: fail.fails,
+      last: fail.last,
       evidence: fail,
       text: blocked
         ? `GATE ${fail.taskId}: LOCAL_FAIL "${short(fail.reason)}" x${fail.fails} last ${day(fail.last)} — STOP/BLOCKED: same failure 3+ times, change approach or ask the human; do not retry identically.`
@@ -168,35 +201,56 @@ export function buildLessons({ ratings = [], ledger = [], probes = [], gateFails
     candidates.push({
       kind: "probe",
       weight: 1.05,
+      strikes: 0, // a probe predicts a winner, not a failure: no strikes to give
+      last: claim.ts,
       evidence: { runs: 2, fails: 1, last: claim.ts },
       text: `PROBE ${claim.name ?? "unnamed"}: \`${short(win.cmd)}\` beat \`${short(lose.cmd)}\` (${a} vs ${b}) — reuse the winner.`,
     });
   }
 
   for (const suite of taskId ? [] : mineSuites(ratings, { days })) {
+    // 3-strikes as a rule: a suite that has failed 3+ times is not advice
+    // material anymore — the approach behind it is wrong.
+    const blocked = suite.fails >= PROMOTE_STRIKES;
     candidates.push({
       kind: "suite",
       weight: suite.failRate,
+      strikes: suite.fails,
+      last: suite.last,
       evidence: suite,
-      text: `SUITE ${suite.name}: failed in ${suite.fails} check(s) across ${suite.runs} rating run(s), last ${day(suite.last)} — fix this before claiming done.`,
+      text: blocked
+        ? `SUITE ${suite.name}: failed in ${suite.fails} check(s) across ${suite.runs} rating run(s), last ${day(suite.last)} — STOP/BLOCKED: same suite failing 3+ times, change approach before claiming done.`
+        : `SUITE ${suite.name}: failed in ${suite.fails} check(s) across ${suite.runs} rating run(s), last ${day(suite.last)} — fix this before claiming done.`,
     });
   }
 
   for (const task of mineTasks(taskId ? ledger.filter((r) => r.taskId === taskId) : ledger, { days }).filter((t) => t.runs >= MIN_TASK_RUNS)) {
+    // 3-strikes as a rule: a task below the gate 3+ times has already proven
+    // that rerunning it identically is the wrong move.
+    const blocked = task.fails >= PROMOTE_STRIKES;
     candidates.push({
       kind: "task",
       // Raw failure count, not rate: 183 failures of 437 is the strongest
       // evidence in the ledger, while 1-of-1 would otherwise outrank it.
       weight: task.fails,
+      strikes: task.fails,
+      last: task.last,
       evidence: task,
-      text: `TASK ${task.id}: ${task.fails} below-gate run(s) of ${task.runs}, best ${task.best}/100 — rerun the gate instead of reporting from memory.`,
+      text: blocked
+        ? `TASK ${task.id}: ${task.fails} below-gate run(s) of ${task.runs}, best ${task.best}/100 — STOP/BLOCKED: same task below gate 3+ times, change approach or ask the human; do not rerun identically.`
+        : `TASK ${task.id}: ${task.fails} below-gate run(s) of ${task.runs}, best ${task.best}/100 — rerun the gate instead of reporting from memory.`,
     });
   }
 
+  // Strength (M2): weight × recency. Fresh evidence predicts at full weight;
+  // quiet evidence decays. Fresh lessons always inject (unchanged behaviour);
+  // stale ones must still carry MIN_STRENGTH or they have expired.
   return candidates
-    .sort((a, b) => b.weight - a.weight)
+    .map((c) => ({ ...c, strength: c.weight * recency(c.last), state: strengthState(c.strikes, c.last) }))
+    .filter((c) => ageDays(c.last) <= STALE_AFTER_DAYS || c.strength >= MIN_STRENGTH)
+    .sort((a, b) => b.strength - a.strength)
     .slice(0, Math.max(0, Number(max) || MAX_LESSONS))
-    .map(({ kind, text, evidence }) => ({ kind, text, evidence }));
+    .map(({ kind, text, evidence, strength, state }) => ({ kind, text, evidence, strength, state }));
 }
 
 /** Inject-ready block, or null when the ledgers have nothing to say. */

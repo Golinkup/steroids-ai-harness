@@ -41,14 +41,14 @@ cleanup via `ctx.onDispose(...)`. Plugins run in a per-session worker
   **Not ported:** the OpenCode auto-continue/settle/`ctx.session.wait()` loop. Cline exposes no
   equivalent queue here; continuation is handled by the existing `harness/cline-watcher.mjs` and
   the gate remains a command the agent runs. This matches the harness's own "ported limits" note.
-- `laya-advisor.js` → `beforeRun()` (Laya "before" advisory, 0-token) + `onEvent('run-finished')`
+- `laya-advisor.js` → `beforeRun()` (Vega "before" advisory via `:8766`, model `vega`, 0-LLM-token) + `onEvent('run-finished')`
   (Laya "after" classification). Best-effort: a single bounded POST (2s) to `127.0.0.1:8766/v1/systemone`;
   if Laya is down it degrades silently (advisory-only by design). Skill-body loading is skipped (paths differ).
 - `enforcement.js` → `beforeTool()` denies read/edit/write of protected paths and secret-touching
   shell commands and `run.mjs gate`/`laya-rate` circular checks (denylist inlined from `harness/denylist.mjs`);
   `afterTool()` writes the audit row.
 - `observability.js` → `onEvent()` + `afterTool()` append to `~/.cline-observability.jsonl`;
-  Laya check-ins to `~/.laya-checkins.jsonl`.
+  Vega check-ins to `~/.laya-checkins.jsonl`.
 - `laya-reasoner.js` → **intentionally omitted**: it served an HTTP `/v1/reason` tier that needs a
   model-generation API Cline plugins do not expose. The advisor already falls back to the router
   best-guess on low confidence (identical to the OpenCode advisor's behaviour). YAGNI.
@@ -71,5 +71,5 @@ cleanup via `ctx.onDispose(...)`. Plugins run in a per-session worker
 - Disable the plugin: add its name/path to settings' disabled plugin list, or move
   `~/.cline/plugins/steroids-harness.js` aside. The `~/.clinerules` rules are independent.
 - Known-limits: the VM/SSH gate (`~/vm-loop-status.json`) fails on host-key verification (unrelated
-  to this port; `~/.ssh` is off-limits); Laya advisory needs `node ~/steroids-ai-harness/laya-server.mjs`
+  to this port; `~/.ssh` is off-limits); Vega advisory server needs `node ~/steroids-ai-harness/laya-server.mjs`
   running on :8766 (the plugin does not auto-start it — advisory-only).

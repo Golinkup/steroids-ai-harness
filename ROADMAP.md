@@ -35,7 +35,7 @@ Status legend: `[ ]` open · `[x]` shipped in v0.1.2 · `[~]` partially shipped 
 - [ ] L6. Loop checkpoints: after each attempt, snapshot the worktree (git stash-style) so a bad attempt can be rolled back · M · H
 - [ ] L7. Agent adapters: a tiny `--agent opencode` / `--agent claude -p` preset map so loop works with real CLIs out of the box · M · H
 
-## 3. Laya — decision + vision layer (`laya-core.mjs`, `vision-core.mjs`, `laya-local-gateway.mjs`, `laya-rate.mjs`)
+## 3. Vega — decision + vision layer (decision engine `vega` served by `laya-serve`; mechanics: `laya-core.mjs`, `vision-core.mjs`, `laya-local-gateway.mjs`, `laya-rate.mjs`)
 
 - [x] LA1. Local stand-in gateway: same `/v1/chat/completions` + `/v1/systemone` wire contracts, z-ai-backed, port-takeover semantics (real model wins 8766) · S · H
 - [x] LA2. Gateway evals: protocol always; real-model tests skip, never fake, without the SDK (`evals/laya-gateway.test.mjs`) · S · H
@@ -46,7 +46,7 @@ Status legend: `[ ]` open · `[x]` shipped in v0.1.2 · `[~]` partially shipped 
 - [ ] LA7. Vision caching across runs keyed by file content hash (sha256, not mtime) so CI reruns don't re-caption · S · M
 - [ ] LA8. Vision provider 4: z-ai SDK direct (in-process) before Pillow fallback — gateway becomes optional · S · M
 - [ ] LA9. Browser decision head: askChoice probabilities drive multi-candidate actions (try top-2 when confidence < 0.6) · M · H
-- [ ] LA10. `laya-rate` gate: score bands (0-59 / 60-79 / 80+) mapped to advisory text that `gate` actually prints · S · M
+- [ ] LA10. rating authority: executed checks + gate decide done (vega-gated); `laya-rate` TAP score bands (0-59 / 60-79 / 80+) mapped to advisory text that `gate` actually prints · S · M
 
 ## 4. Evidence & browser (`evidence.mjs`, `browser-agent.mjs`, `vision-core.mjs`)
 

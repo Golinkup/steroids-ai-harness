@@ -16,7 +16,9 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { stateDir } from "./contract.mjs";
+import { stateDir, DEFAULT_LIMITS, jsonPathOk } from "./contract.mjs";
+import { importLib } from "../paths.mjs";
+import { captureSnapshot, diagnoseSelector } from "../browser-agent.mjs";
 
 const TAIL_LINES = 40;
 const TAIL_CHARS = 3500;
@@ -44,6 +46,17 @@ export function checkEnv(extra = {}) {
   return { ...process.env, PATH: parts.join(sep), CI: process.env.CI ?? "1", STEROIDS_VERIFY: "1", ...extra };
 }
 
+/** normalize() guarantees a finite timeout_s, but verifyContract is exported and
+ *  called directly (evals, one-off scripts) where it can be missing: NaN would
+ *  crash spawnSync (ERR_OUT_OF_RANGE) and take the whole verify down with no
+ *  verdict at all. Degrade to the contract default instead — a runaway check
+ *  still fails loudly; the verifier itself never dies. */
+function timeoutMs(check) {
+  const s = Number(check.timeout_s);
+  const sec = Number.isFinite(s) && s > 0 ? s : DEFAULT_LIMITS.timeout_s;
+  return Math.max(1, Math.round(sec * 1000));
+}
+
 /** A check that passes without executing evidence weakens every guarantee built on it.
  *  Warn (never change the verdict) so "DONE_PASS" is never silently vacuous. */
 export function weakCheckWarning(check) {
@@ -60,7 +73,7 @@ function runCommand(check, root) {
   const t0 = Date.now();
   const cwd = check.cwd ? path.resolve(root, check.cwd) : root;
   const r = spawnSync(check.run, {
-    shell: true, cwd, encoding: "utf8", timeout: check.timeout_s * 1000, maxBuffer: 32 * 1024 * 1024,
+    shell: true, cwd, encoding: "utf8", timeout: timeoutMs(check), maxBuffer: 32 * 1024 * 1024,
     env: checkEnv(),
   });
   const ms = Date.now() - t0;
@@ -121,6 +134,26 @@ function killTree(child) {
   try { process.platform === "win32" ? child.kill() : process.kill(-child.pid, "SIGTERM"); } catch { /* already gone */ }
 }
 
+// E3: element-tree snapshot for web checks. Broader than the interactive-only
+// set: a failing `selector` assert can name any element (#id, .class, tag), so
+// the snapshot keeps everything with an id/class plus the interactive roles.
+const SNAPSHOT_SCRIPT = `
+const rows = [...document.querySelectorAll('button,input,select,textarea,a,[role="button"],[role="link"],[id],[class]')]
+  .slice(0, 400)
+  .map((el) => ({
+    tag: el.tagName.toLowerCase(),
+    role: el.getAttribute('role') || '',
+    label: (el.getAttribute('aria-label') || el.innerText || el.getAttribute('placeholder') || el.getAttribute('name') || el.id || el.tagName).trim().replace(/\\s+/g, ' ').slice(0, 80),
+    id: el.id || '',
+    classes: [...el.classList].slice(0, 8),
+    visible: !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length),
+  }));
+return { url: location.href, title: document.title, elements: rows };`;
+
+async function capturePageSnapshot(page) {
+  return captureSnapshot(await page.evaluate(SNAPSHOT_SCRIPT));
+}
+
 async function runWeb(check, root) {
   const t0 = Date.now();
   const base = { id: check.id, type: "web", label: check.url };
@@ -160,7 +193,14 @@ async function runWeb(check, root) {
     if (a.non_empty !== false && text.trim().length === 0) problems.push("page rendered no visible text (blank page)");
     for (const s of asList(a.text_contains)) if (!text.includes(s)) problems.push(`page text is missing "${s}"`);
     for (const s of asList(a.text_not_contains)) if (text.includes(s)) problems.push(`page text contains forbidden "${s}"`);
-    for (const sel of asList(a.selector)) if (!(await page.$(sel))) problems.push(`selector ${sel} not found`);
+    // E3: a missing selector names its exact state — capture the element tree
+    // once and diagnose against it instead of a bare "not found".
+    let snapshot = null;
+    for (const sel of asList(a.selector)) {
+      if (await page.$(sel)) continue;
+      if (!snapshot) snapshot = await capturePageSnapshot(page).catch(() => null);
+      problems.push(snapshot ? diagnoseSelector(snapshot, sel) : `selector ${sel} not found`);
+    }
     if (a.no_console_errors && consoleErrors.length) problems.push(`${consoleErrors.length} console error(s): ${consoleErrors[0].slice(0, 160)}`);
 
     const dir = path.join(stateDir(root), "evidence");
@@ -168,6 +208,13 @@ async function runWeb(check, root) {
     const file = path.join(dir, `${check.id}-${Date.now()}.png`);
     await page.screenshot({ path: file, fullPage: check.full_page !== false });
     const evidence = { file: path.relative(root, file), sha256: sha256File(file), bytes: fs.statSync(file).size, http_status: status, text_chars: text.trim().length };
+    if (problems.length && snapshot) {
+      try {
+        const snapFile = path.join(dir, `${check.id}-${Date.now()}-elements.json`);
+        fs.writeFileSync(snapFile, JSON.stringify(snapshot, null, 2) + "\n");
+        evidence.element_snapshot = path.relative(root, snapFile);
+      } catch { /* evidence is best effort */ }
+    }
     return problems.length
       ? done({ status: "fail", detail: problems.join("; "), tail: tailOf(serverLog), evidence })
       : done({ status: "pass", detail: `HTTP ${status}, ${evidence.text_chars} chars of text, screenshot ${evidence.file}`, evidence });
@@ -255,7 +302,7 @@ function runJson(check, root) {
   const t0 = Date.now();
   const cwd = check.cwd ? path.resolve(root, check.cwd) : root;
   const r = spawnSync(check.run, {
-    shell: true, cwd, encoding: "utf8", timeout: check.timeout_s * 1000, maxBuffer: 32 * 1024 * 1024,
+    shell: true, cwd, encoding: "utf8", timeout: timeoutMs(check), maxBuffer: 32 * 1024 * 1024,
     env: checkEnv(),
   });
   const base = { id: check.id, type: "json", label: check.run, ms: Date.now() - t0 };
@@ -267,6 +314,11 @@ function runJson(check, root) {
     return { ...base, status: "fail", detail: "output is not valid JSON (the check's command must print JSON to stdout)", tail: tailOf(`${r.stdout}\n${r.stderr}`) };
   }
   const a = check.expect || {};
+  // Fail closed on shape: a json check with no path proves nothing, and a path
+  // jsonGet cannot parse would silently assert against the wrong node (an
+  // unparseable segment is skipped) — a typo must fail, never pass by accident.
+  if (!a.path) return { ...base, status: "fail", detail: "json check requires expect.path (a dot path into the JSON output, e.g. \"summary.passed\")" };
+  if (!jsonPathOk(a.path)) return { ...base, status: "fail", detail: `expect.path "${a.path}" is malformed — each segment must be a name or name[0] (e.g. "results[0].id")` };
   const shown = (v) => { const s = JSON.stringify(v); return s === undefined ? String(v) : s.length > 120 ? `${s.slice(0, 117)}…` : s; };
   const value = jsonGet(parsed, a.path);
   const problems = [];
@@ -287,6 +339,55 @@ function runJson(check, root) {
     : { ...base, status: "pass", detail: `"${a.path}" = ${shown(value)}` };
 }
 
+// ───────────────────────── visual checks (parity against a baseline image) ─────────────────────────
+
+/** E5: type "visual" — compare `current` against `baseline`, pass when the
+ *  parity score is >= threshold. Scoring reuses visual-compare.mjs: the
+ *  node-native PNG decoder first (no subprocess), python/Pillow as fallback.
+ *  `update_baseline: true` accepts the current frame as the new baseline —
+ *  the verdict for THIS run still compares against the old one. */
+async function runVisual(check, root) {
+  const t0 = Date.now();
+  const base = { id: check.id, type: "visual", label: `${check.current} ≈ ${check.baseline}` };
+  const done = (o) => ({ ...base, ms: Date.now() - t0, ...o });
+  const baselineFile = path.resolve(root, check.baseline);
+  const currentFile = path.resolve(root, check.current);
+  if (!fs.existsSync(currentFile)) return done({ status: "fail", detail: `current frame not found: ${check.current} — produce the frame this check compares` });
+  if (!fs.existsSync(baselineFile)) return done({ status: "fail", detail: `baseline image not found: ${check.baseline} — commit a baseline, or set update_baseline to accept the current frame` });
+
+  let libs = null;
+  try { libs = await importLib("visual-compare.mjs"); } catch { /* reported below */ }
+  if (!libs) return done({ status: "unverifiable", detail: "visual-compare.mjs not found — set HARNESS_LIB to the directory that holds it" });
+  const { scorePairNative, scoreImages, pngSize } = libs;
+  const tolerance = Number(check.tolerance ?? 12);
+  const threshold = Number(check.threshold ?? 95);
+
+  let score = scorePairNative(currentFile, baselineFile, { tolerance });
+  if (score === null) score = scoreImages({ path: currentFile }, { path: baselineFile }, { tolerance });
+  if (score === null) return done({ status: "fail", detail: `cannot decode ${check.current} or ${check.baseline} as PNG (node decoder and Pillow both failed)` });
+
+  // A frame whose size no longer matches the baseline is a layout regression
+  // even when the shared top-left area is identical — cap it below a normal gate
+  // (same rule as visual-compare's degraded score).
+  const da = pngSize(currentFile); const db = pngSize(baselineFile);
+  const sizeDiff = Boolean(da && db && (da.width !== db.width || da.height !== db.height));
+  if (sizeDiff) score = Math.min(score, 50);
+
+  const evidence = { similarity: score, threshold, tolerance, baseline: check.baseline, current: check.current };
+  if (check.update_baseline === true) {
+    try {
+      fs.mkdirSync(path.dirname(baselineFile), { recursive: true });
+      fs.copyFileSync(currentFile, baselineFile);
+      evidence.baseline_updated = true;
+    } catch { /* best-effort: the verdict stands either way */ }
+  }
+  const note = sizeDiff ? ` — size differs (${da.width}x${da.height} vs ${db.width}x${db.height})` : "";
+  const updated = evidence.baseline_updated ? " — baseline updated from the current frame" : "";
+  return score >= threshold
+    ? done({ status: "pass", detail: `parity ${score}% meets threshold ${threshold}%${updated}`, evidence })
+    : done({ status: "fail", detail: `parity ${score}% is below threshold ${threshold}%${note}${updated}`, evidence });
+}
+
 // ───────────────────────── orchestration ─────────────────────────
 
 export async function verifyContract(contract, root, { only } = {}) {
@@ -299,6 +400,7 @@ export async function verifyContract(contract, root, { only } = {}) {
       : c.type === "file" ? runFile(c, root)
       : c.type === "http" ? runHttp(c, root)
       : c.type === "json" ? runJson(c, root)
+      : c.type === "visual" ? runVisual(c, root)
       : runWeb(c, root);
     // D5: flaky-network retries. `retry: 2` = up to 2 extra attempts on FAIL
     // only (never on pass/unverifiable), backoff retry_delay_ms doubling.
@@ -314,6 +416,14 @@ export async function verifyContract(contract, root, { only } = {}) {
     if (attempts > 1) {
       r.retries = attempts - 1;
       r.detail = `${r.detail} (attempt ${attempts} of ${maxRetries + 1})`;
+    }
+    // D6: a check may name the files an agent must read when it fails.
+    // Existence is resolved here (root is known) so the persisted report —
+    // latest.json, the ledger — stays truthful about what was on disk.
+    const arts = (Array.isArray(c.artifacts) ? c.artifacts : c.artifacts != null ? [c.artifacts] : [])
+      .filter((p) => typeof p === "string" && p.trim());
+    if (arts.length) {
+      r.artifacts = arts.map((p) => ({ path: p.trim(), exists: fs.existsSync(path.resolve(root, p.trim())) }));
     }
     // A trivial check that FAILS is the most diagnostic fact available: the
     // contract itself was hollow, so a pass here would have proved nothing.
@@ -392,6 +502,7 @@ export function firstFrameSite(text) {
 // Ordered: the first pattern that matches is the hypothesis. Confidence is the
 // rule's strength, not a guess about the codebase — the message says so.
 const CAUSE_RULES = [
+  { re: /parity \d+% is below threshold/i, cause: "the current frame drifted from the visual baseline beyond the allowed tolerance", confidence: 0.8, next: "diff the current frame against the baseline; if the change is intended, re-baseline (update_baseline), otherwise fix whatever the render does differently" },
   { re: /timed out after/i, cause: "the check ran out of its time budget before finishing", confidence: 0.85, next: "raise this check's timeout_s, or make the command faster (cache, parallelism, narrower scope)" },
   { re: /could not run:|MODULE_NOT_FOUND|Cannot find module|command not found/i, cause: "a dependency or binary the check needs is not installed", confidence: 0.85, next: "run the project's install/build step first (npm ci / uv sync / cargo build), then re-verify" },
   { re: /the start command exited early/i, cause: "the server the check was told to start died during startup", confidence: 0.8, next: "run the start command yourself and read its startup error before touching the check" },
@@ -476,6 +587,16 @@ export function renderFailure(report, { goal, attempt, max, repeats = 1, verifyC
     lines.push(`  ✗ ${r.id} — ${r.label}`, `    ${r.detail}`);
     if (r.evidence?.http_status != null) lines.push(`    server answered HTTP ${r.evidence.http_status} with ${r.evidence.bytes} bytes`);
     if (r.evidence?.file) lines.push(`    evidence: ${r.evidence.file}${r.evidence.sha256 ? ` (sha256 ${r.evidence.sha256.slice(0, 12)})` : ""}`);
+    if (r.type === "visual" && r.evidence?.current) lines.push(`    compare: ${r.evidence.current} vs baseline ${r.evidence.baseline} — parity ${r.evidence.similarity}% (threshold ${r.evidence.threshold}%, tolerance ${r.evidence.tolerance}/255)${r.evidence.baseline_updated ? " — baseline updated from the current frame" : ""}`);
+    // D6: the files this check names for the agent to read next.
+    const arts = r.artifacts ?? [];
+    if (arts.length) {
+      const shown = (a) => (typeof a === "string" ? a : a.path);
+      const present = arts.filter((a) => typeof a === "string" || a.exists !== false).map(shown);
+      const missing = arts.filter((a) => typeof a !== "string" && a.exists === false).map(shown);
+      if (present.length) lines.push(`    artifacts to read next: ${present.join(", ")}`);
+      if (missing.length) lines.push(`    missing artifacts: ${missing.join(", ")}`);
+    }
     if (r.retries) lines.push(`    tried ${r.retries + 1} time(s) — still failing`);
     if (r.warning) lines.push(`    ⚠ ${r.warning} — and it still failed`);
     const decisive = decisiveLines(r.tail);

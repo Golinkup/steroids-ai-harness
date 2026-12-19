@@ -1,7 +1,7 @@
 // Docs guard: every relative link/anchor in a published doc must resolve,
 // no stale absolute home paths, and every top-level harness command must
 // have a Reference entry (heading = command name, so anchors stay stable).
-// Published docs = root *.md + docs/*.md + agents/*.md +
+// Published docs = root *.md + docs/**.md + agents/**.md (recursive) +
 // examples/recipes/README.md. Queued-task snapshots under scripts/queue/
 // are historical records, not published docs, and are excluded.
 import { test } from 'node:test';
@@ -17,12 +17,16 @@ function publishedDocs() {
   for (const f of readdirSync(ROOT)) {
     if (f.endsWith('.md')) files.push(path.join(ROOT, f));
   }
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const abs = path.join(dir, e.name);
+      if (e.isDirectory()) walk(abs);
+      else if (e.name.endsWith('.md')) files.push(abs);
+    }
+  };
   for (const dir of ['docs', 'agents']) {
     const abs = path.join(ROOT, dir);
-    if (!existsSync(abs)) continue;
-    for (const f of readdirSync(abs)) {
-      if (f.endsWith('.md')) files.push(path.join(abs, f));
-    }
+    if (existsSync(abs)) walk(abs);
   }
   const recipes = path.join(ROOT, 'examples/recipes/README.md');
   if (existsSync(recipes)) files.push(recipes);

@@ -101,3 +101,64 @@ test('re-consolidating the same evidence does not inflate workflow counts', asyn
   const second = m.procedural.workflows.map((w) => [w.name, w.successCount]).sort();
   assert.deepEqual(second, first);
 });
+
+// M1 (ROADMAP): consolidate() merges near-duplicate entries instead of
+// appending forever. Fixtures are deterministic: Jaccard similarity on words
+// via AgentMemory.similarity (node: builtins only, no external embeddings).
+
+test('consolidate() merges near-duplicate semantic facts into one', async () => {
+  const m = new AgentMemory();
+  const t = new Date().toISOString();
+  m.semantic.facts.push(
+    { id: 'a', content: 'the deploy script uses pm2 to restart the api server after every build on the vm', source: 'manual', confidence: 0.5, tags: ['deploy'], createdAt: t, updatedAt: t },
+    { id: 'b', content: 'the deploy script uses pm2 to restart the api server after every build on the vm tonight', source: 'record', confidence: 0.9, tags: ['pm2', 'deploy'], createdAt: t, updatedAt: t },
+  );
+  await m.consolidate();
+  assert.equal(m.semantic.facts.length, 1, 'near-duplicates merge into one fact, not two');
+  assert.equal(m.semantic.facts[0].confidence, 0.9, 'merged fact keeps max confidence');
+  assert.deepEqual([...m.semantic.facts[0].tags].sort(), ['deploy', 'pm2'], 'merged fact keeps union of tags');
+  await m.consolidate();
+  assert.equal(m.semantic.facts.length, 1, 'consolidating again is idempotent');
+});
+
+test('consolidate() does not merge genuinely distinct facts', async () => {
+  const m = new AgentMemory();
+  const t = new Date().toISOString();
+  m.semantic.facts.push(
+    { id: 'a', content: 'deploy uses pm2 on the vm', source: 'manual', confidence: 1, tags: [], createdAt: t, updatedAt: t },
+    { id: 'b', content: 'deploy uses pm2 on the laptop', source: 'manual', confidence: 1, tags: [], createdAt: t, updatedAt: t },
+    { id: 'c', content: 'the nightly backup rotates database dumps at midnight', source: 'manual', confidence: 1, tags: [], createdAt: t, updatedAt: t },
+  );
+  await m.consolidate();
+  assert.equal(m.semantic.facts.length, 3, 'distinct facts survive consolidation (vm vs laptop is Jaccard 5/7)');
+});
+
+test('record() the same fact twice then consolidate() yields one retrievable fact', async () => {
+  const m = new AgentMemory();
+  await m.record({ type: 'semantic', content: 'the deploy script uses pm2 to restart the api server after every build on the vm' });
+  await m.record({ type: 'semantic', content: 'the deploy script uses pm2 to restart the api server after every build on the vm tonight' });
+  await m.processWriteQueue();
+  assert.equal(m.semantic.facts.length, 2, 'record() appends before consolidation runs');
+  await m.consolidate();
+  assert.equal(m.semantic.facts.length, 1, 'consolidation collapses the duplicate writes');
+  const hits = await m.retrieve('restart the api server');
+  assert.ok(hits.some((h) => String(h.content || '').includes('restart the api server')), 'merged fact stays retrievable');
+});
+
+test('consolidate() leaves retrieve/record/stats behavior unchanged', async () => {
+  const m = new AgentMemory();
+  await m.record({ type: 'episodic', content: 'deploy uses pm2 on the vm' });
+  await m.record({ type: 'working', content: 'user said hi' });
+  await m.processWriteQueue();
+  const before = m.getStats();
+  assert.deepEqual(before, {
+    working: { tokens: 1, max: 8000 },
+    episodic: { events: 1 },
+    semantic: { facts: 0 },
+    procedural: { workflows: 0 },
+  });
+  await m.consolidate();
+  assert.deepEqual(m.getStats(), before, 'stats shape and counts unchanged');
+  const hits = await m.retrieve('pm2');
+  assert.ok(hits.some((h) => String(h.content || '').includes('pm2')), 'episodic retrieval still works after consolidate');
+});

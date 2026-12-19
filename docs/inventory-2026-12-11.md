@@ -10,7 +10,7 @@ page is the detail home.
 
 | Surface | Value |
 | --- | --- |
-| Package | `steroids-ai-harness@0.1.3` (see `VERSION` / `package.json`) |
+| Package | `steroids-ai-harness@0.1.4` (see `VERSION` / `package.json`) |
 | Runtime | Node ≥22, standard library only, no build step |
 | Python | Only for Tier 2+ (Laya/CLM venvs) |
 

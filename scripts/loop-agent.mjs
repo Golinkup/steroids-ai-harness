@@ -13,6 +13,7 @@ import path from "node:path";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
 import { parseReply, splitWrites } from "./loop-reply.mjs";
+import { wallMs } from "./loop-wall.mjs";
 
 const MAX_PREVIOUS_FILES = 6;
 const MAX_PREVIOUS_FILE_BYTES = 8000; // a longer file is named, not quoted
@@ -55,9 +56,12 @@ const out = path.join(os.tmpdir(), `loop-agent-resp-${process.pid}.json`);
 // can be tested without a model.
 const brain = process.env.LOOP_AGENT_BRAIN;
 const args = ["chat", "-p", prompt, "-t", "-o", out];
+// The wall must cover the brain's own retry budget and agree with the runner's
+// wall around this agent: both come from scripts/loop-wall.mjs.
+const BRAIN_WALL_MS = wallMs();
 const r = brain
-  ? spawnSync(process.execPath, [brain, ...args], { encoding: "utf8", timeout: 240000 })
-  : spawnSync("z-ai", args, { encoding: "utf8", timeout: 240000 });
+  ? spawnSync(process.execPath, [brain, ...args], { encoding: "utf8", timeout: BRAIN_WALL_MS })
+  : spawnSync("z-ai", args, { encoding: "utf8", timeout: BRAIN_WALL_MS });
 if (r.status !== 0) { console.error(`loop-agent: z-ai chat failed: ${(r.stderr || r.stdout || "").slice(-400)}`); process.exit(1); }
 
 let payload;

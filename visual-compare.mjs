@@ -31,6 +31,7 @@ import { NODE } from './node-bin.mjs';
 import fs from "node:fs";
 import { realpathSync } from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -67,7 +68,7 @@ function parseSize(value) {
   return width > 0 && height > 0 ? { width, height } : null;
 }
 
-function pngSize(file) {
+export function pngSize(file) {
   let buf;
   try { buf = fs.readFileSync(file); } catch { return null; }
   if (buf.length < 24 || buf[0] !== 0x89 || buf.slice(1, 4).toString() !== "PNG" ||
@@ -236,6 +237,109 @@ export function scoreImages(target, build, opts = {}) {
   try { data = JSON.parse(String(r.stdout || "").trim()); } catch { return null; }
   if (data?.error || !Number.isFinite(data?.matchPercent)) return null;
   return Math.max(0, Math.min(100, Math.round(data.matchPercent)));
+}
+
+// ───────────────────────── node-native PNG scoring (no Pillow needed) ─────────────────────────
+//
+// The done-contract visual check (harness/done/verify.mjs) scores frames
+// in-process on every Stop hook: decoding 8-bit PNGs with node:zlib and
+// computing the SAME matchPercent as SCORE_PY above — % of pixels within
+// ±tolerance on every channel over the common (top-left shared) area. Exotic
+// PNGs (palette, 16-bit, interlaced) return null and the caller falls back to
+// the Pillow scorer. No subprocess, no new dependency, deterministic.
+
+function paeth(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+}
+
+/** Decode an 8-bit non-interlaced PNG (gray / RGB / gray+alpha / RGBA) into raw
+ *  rows. Returns { width, height, channels, data } or null when the file is
+ *  missing, not a PNG, or uses a variant this decoder does not claim. */
+export function decodePNG(file) {
+  let buf;
+  try { buf = fs.readFileSync(file); } catch { return null; }
+  if (buf.length < 8 || buf.readUInt32BE(0) !== 0x89504e47 || buf.readUInt32BE(4) !== 0x0d0a1a0a) return null;
+  let width = 0, height = 0, bitDepth = 0, colorType = 0, interlace = 0;
+  const idat = [];
+  for (let off = 8; off + 8 <= buf.length;) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString("ascii", off + 4, off + 8);
+    const start = off + 8;
+    if (start + len + 4 > buf.length) return null; // truncated chunk
+    const data = buf.subarray(start, start + len);
+    if (type === "IHDR" && len >= 13) {
+      width = data.readUInt32BE(0); height = data.readUInt32BE(4);
+      bitDepth = data[8]; colorType = data[9]; interlace = data[12];
+    } else if (type === "IDAT") idat.push(Buffer.from(data));
+    off = start + len + 4;
+    if (type === "IEND") break;
+  }
+  const channels = { 0: 1, 2: 3, 4: 2, 6: 4 }[colorType];
+  if (!width || !height || bitDepth !== 8 || interlace !== 0 || !channels || !idat.length) return null;
+  let raw;
+  try { raw = zlib.inflateSync(Buffer.concat(idat)); } catch { return null; }
+  const stride = width * channels;
+  if (raw.length < (stride + 1) * height) return null;
+  const out = Buffer.alloc(stride * height);
+  let prev = Buffer.alloc(stride); // the all-zero row above the first scanline
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * (stride + 1);
+    const filter = raw[rowStart];
+    if (filter > 4) return null;
+    const line = Buffer.from(raw.subarray(rowStart + 1, rowStart + 1 + stride));
+    for (let x = 0; x < stride; x++) {
+      const a = x >= channels ? line[x - channels] : 0;   // left (already reconstructed)
+      const b = prev[x];                                  // above
+      const c = x >= channels ? prev[x - channels] : 0;   // upper-left
+      let pred = 0;
+      if (filter === 1) pred = a;
+      else if (filter === 2) pred = b;
+      else if (filter === 3) pred = (a + b) >> 1;
+      else if (filter === 4) pred = paeth(a, b, c);
+      line[x] = (line[x] + pred) & 0xff;
+    }
+    line.copy(out, y * stride);
+    prev = line;
+  }
+  return { width, height, channels, data: out };
+}
+
+/** Normalize decoded rows to RGB (gray replicates, alpha dropped) — what
+ *  Pillow's convert("RGB") does, so both scorers judge the same pixels. */
+function toRGB(img) {
+  const { width, height, channels, data } = img;
+  if (channels === 3) return data;
+  const out = Buffer.alloc(width * height * 3);
+  for (let i = 0, p = 0; i < width * height; i++, p += channels) {
+    out[i * 3] = data[p];
+    out[i * 3 + 1] = channels >= 3 ? data[p + 1] : data[p];
+    out[i * 3 + 2] = channels >= 3 ? data[p + 2] : data[p];
+  }
+  return out;
+}
+
+/** Craft-family matchPercent (% of pixels within ±tolerance on every channel,
+ *  common top-left area) computed in pure node: integer 0-100, or null when
+ *  either file is not a decodable 8-bit PNG. Same rounding as scoreImages. */
+export function scorePairNative(aPath, bPath, opts = {}) {
+  const a = decodePNG(aPath); const b = decodePNG(bPath);
+  if (!a || !b) return null;
+  const tol = Number(opts.tolerance ?? 12);
+  const w = Math.min(a.width, b.width), h = Math.min(a.height, b.height);
+  if (w < 1 || h < 1) return null;
+  const A = toRGB(a), B = toRGB(b);
+  let changed = 0;
+  for (let y = 0; y < h; y++) {
+    const ra = y * a.width * 3, rb = y * b.width * 3;
+    for (let x = 0; x < w; x++) {
+      const ia = ra + x * 3, ib = rb + x * 3;
+      if (Math.abs(A[ia] - B[ib]) > tol || Math.abs(A[ia + 1] - B[ib + 1]) > tol ||
+          Math.abs(A[ia + 2] - B[ib + 2]) > tol) changed++;
+    }
+  }
+  return Math.max(0, Math.min(100, Math.round(100 * (1 - changed / (w * h)))));
 }
 
 /** Fail-closed fallback: byte size/shape only, capped below a normal gate. */

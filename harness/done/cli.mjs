@@ -4,7 +4,9 @@
 //   done verify [--json] [--only id]...     exit 0 DONE_PASS | 1 DONE_FAIL | 3 UNVERIFIABLE | 4 TAMPERED | 2 no contract
 //   done lock | unlock                      freeze the contract so the agent can't weaken it
 //   done install [--dry-run] [--global]     add the Stop hook to .claude/settings.json (or ~/.claude with --global)
-//   done hook                               (called by Claude Code; reads the hook JSON on stdin)
+//   done hook [--cli <claude|opencode|gemini|aider|codex>] [--payload <json|file>]
+//                                           (D10: one stop-decision path for every CLI;
+//                                            default: Claude Code's Stop-hook stdin JSON)
 //   done loop --agent "<cmd>" --prompt-file f [--max n]   for agents without hooks
 //   done status | reset
 
@@ -19,7 +21,9 @@ import { expandPreset } from "./presets.mjs";
 import {
   verifyContract, appendLedger, saveLatest, renderSummary, renderFailure, failureSignature,
 } from "./verify.mjs";
-import { decideStop, toHookOutput, clearState } from "./hook.mjs";
+import { clearState } from "./hook.mjs";
+import { runAdapterStop } from "./adapters.mjs";
+import { applyToolAllowlist, readToolCalls } from "./allowlist.mjs";
 
 const RUN_MJS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "run.mjs");
 const VERIFY_CMD = `node "${RUN_MJS}" done verify`;
@@ -138,6 +142,10 @@ async function cmdVerify(flags, root) {
   if (!loaded.ok) { console.error(`Invalid contract:\n  - ${loaded.errors.join("\n  - ")}`); return 2; }
   const only = many(flags, "only");
   const report = await verifyContract(loaded.contract, root, { only });
+  // S2: fold the contract's tool allowlist into full verifies like a failed
+  // check (the Stop hook does the same in decideStop). Partials stay pure:
+  // a --only run never overwrites latest.json, so it never carries the row.
+  if (!only.length) applyToolAllowlist(report, { allowlist: loaded.contract.tool_allowlist, calls: readToolCalls(root) });
   const tampered = lockStatus(root, loaded.fingerprint) === "tampered";
   const verdict = tampered ? "DONE_TAMPERED" : report.verdict;
   // D4: --only partials are recorded (kind "verify-partial", verdict prefixed
@@ -215,15 +223,28 @@ function cmdInstall(flags, root) {
   return 0;
 }
 
-async function cmdHook(root0) {
-  let input = {};
-  try { const raw = (await readStdin()).trim(); if (raw) input = JSON.parse(raw); } catch { /* malformed input: treat as empty */ }
-  const root = process.env.CLAUDE_PROJECT_DIR ? root0 : path.resolve(input.cwd || root0);
-  let decision;
-  try { decision = await decideStop({ root, input, verifyCmd: VERIFY_CMD }); }
-  catch (e) { decision = { action: "allow", message: `steroids: hook crashed and is NOT enforcing (${String(e.message).slice(0, 160)})` }; }
-  process.stdout.write(`${JSON.stringify(toHookOutput(decision))}\n`);
-  return 0;
+async function cmdHook(root0, { cli, payload } = {}) {
+  // D10: one stop-decision path for every CLI. The event arrives on stdin
+  // (Claude Code's Stop hook, OpenCode shims) or as --payload — Codex notify
+  // hands a JSON string, or a path to a JSON file, in the last argv.
+  let raw = {};
+  try {
+    const text = typeof payload === "string" && payload ? payload : (await readStdin()).trim();
+    const s = String(text ?? "").trim();
+    if (s) {
+      const body = !s.startsWith("{") && fs.existsSync(s) ? fs.readFileSync(s, "utf8") : s;
+      raw = JSON.parse(body);
+    }
+  } catch { /* malformed input: treat as empty */ }
+  // The event may carry the project dir (claude: cwd, opencode bus: properties.cwd).
+  const cwd = raw?.cwd || raw?.properties?.cwd;
+  const root = process.env.CLAUDE_PROJECT_DIR ? root0 : path.resolve(cwd || root0);
+  const result = await runAdapterStop({ root, raw, cli, verifyCmd: VERIFY_CMD });
+  process.stdout.write(`${JSON.stringify(result.output ?? {})}\n`);
+  // Claude Code reads the stdout JSON and ignores the exit code (always 0, as
+  // before); every other CLI's stop signal is fire-and-forget (notify /
+  // wrappers), so for those the exit code carries the verdict: 0 allow, 1 block.
+  return result.adapter && result.adapter !== "claude" && result.action === "block" ? 1 : 0;
 }
 
 /** For agents with no hook system: run the agent, verify, feed the failure back, repeat. */
@@ -235,9 +256,25 @@ async function cmdLoop(flags, root) {
   if (lockStatus(root, loaded.fingerprint) === "tampered") { console.error(`DONE_TAMPERED — ${CONTRACT_FILE} changed after it was locked. Restore it (git checkout -- ${CONTRACT_FILE}) or re-lock if YOU changed it. Loop mode will not enforce a contract the human did not approve.`); return 4; }
   const base = fs.readFileSync(path.resolve(root, pf), "utf8");
   const max = Number(one(flags, "max")) || loaded.contract.limits.max_blocks;
+  // Loop budget guard (FEATURES #9): wall-clock bound is enforced here;
+  // max_wall_s / max_cost may come from flags or contract limits. Cost is a
+  // declared-cost hook (LOOP_ATTEMPT_COST_USD per attempt, set by the agent
+  // wrapper) — shell agents report no meter, so unmetered runs count 0.
+  const maxWallS = Number(one(flags, "max-wall-s") ?? loaded.contract.limits?.max_wall_s) || 0;
+  const maxCost = Number(one(flags, "max-cost") ?? loaded.contract.limits?.max_cost) || 0;
+  const startedAt = Date.now();
+  let spentUsd = 0;
   const dir = path.join(stateDir(root), "loop"); fs.mkdirSync(dir, { recursive: true });
   let feedback = ""; let lastSig = null; let repeats = 0;
   for (let attempt = 1; attempt <= max; attempt++) {
+    if (maxWallS && Date.now() - startedAt > maxWallS * 1000) {
+      console.log(`DONE_FAIL — loop budget exhausted (wall-clock ${maxWallS}s, attempt ${attempt})`);
+      return 1;
+    }
+    if (maxCost && spentUsd >= maxCost) {
+      console.log(`DONE_FAIL — loop budget exhausted (cost $${maxCost}, spent $${spentUsd})`);
+      return 1;
+    }
     const prompt = feedback ? `${base}\n\n---\n${feedback}\n` : base;
     const promptFile = path.join(dir, `prompt-${attempt}.md`); fs.writeFileSync(promptFile, prompt);
     const usesFile = agent.includes("{prompt_file}");
@@ -246,7 +283,11 @@ async function cmdLoop(flags, root) {
       shell: true, cwd: root, stdio: [usesFile ? "inherit" : "pipe", "inherit", "inherit"], input: usesFile ? undefined : prompt,
       env: { ...process.env, STEROIDS_PROMPT_FILE: promptFile, STEROIDS_ATTEMPT: String(attempt) },
     });
+    spentUsd += Number(process.env.LOOP_ATTEMPT_COST_USD) || 0;
     const report = await verifyContract(loaded.contract, root);
+    // S2: loop-driven agents (gemini/aider/pipe-mode) get the same outcome-side
+    // allowlist enforcement the Stop hook has — violations fail the attempt.
+    applyToolAllowlist(report, { allowlist: loaded.contract.tool_allowlist, calls: readToolCalls(root) });
     saveLatest(root, report, { fingerprint: loaded.fingerprint });
     appendLedger(root, { kind: "loop", attempt, verdict: report.verdict, failing: report.results.filter((r) => r.status === "fail").map((r) => r.id) });
     console.error(renderSummary(report));
@@ -268,7 +309,7 @@ export async function main(argv) {
     case "verify": return cmdVerify(flags, root);
     case "status": return cmdStatus(root);
     case "install": return cmdInstall(flags, root);
-    case "hook": return cmdHook(root);
+    case "hook": return cmdHook(root, { cli: one(flags, "cli"), payload: one(flags, "payload") });
     case "loop": return cmdLoop(flags, root);
     case "lock": {
       const l = loadContract(root);
@@ -284,6 +325,7 @@ export async function main(argv) {
   done verify [--json] [--only id]     exit 0 PASS | 1 FAIL | 3 UNVERIFIABLE | 4 TAMPERED | 2 no contract
   done lock | unlock                   freeze / release the contract
   done install [--dry-run] [--global]  add the Stop hook to .claude/settings.json (or ~/.claude with --global)
+  done hook [--cli claude|opencode|gemini|aider|codex] [--payload <json|file>]   one stop decision for every CLI
   done loop --agent "<cmd>" --prompt-file task.md [--max n]   for agents without hooks
   done status | reset`);
       return sub ? 2 : 0;

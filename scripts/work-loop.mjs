@@ -31,6 +31,8 @@
 //        --verify-only <task> --by <who> --reason "<why>" judges the files
 //        already in the task directory without running the agent.
 // Env:   LOOP_AGENT (default <repo>/scripts/loop-agent.mjs)
+//        LOOP_AGENT_TIMEOUT_MS (wall around each agent run; default derived
+//        from BRAIN_TIMEOUT_MS, floor 660000 — see scripts/loop-wall.mjs)
 //        WORK_LOOP_MAX (max completed tasks per run, default 10)
 //        WORK_LOOP_ATTEMPTS (max verifier attempts per task, default 3)
 //        WORK_LOOP_REPO / WORK_LOOP_QUEUE (location overrides, used by the runner tests)
@@ -42,6 +44,7 @@ import { initialStatus, loadStatus, saveStatus, transition, TERMINAL, TODO, IN_P
 import { enqueueNext, listBacklog } from './queue-backlog.mjs';
 import { isSealed, sealTaskInputs, resealTaskInputs, sealedInputs, restoreSealedInputs, dropSeal, dropStaleSeals } from './queue-seal.mjs';
 import { acquire, heartbeat, release } from './runner-lock.mjs';
+import { wallMs } from './loop-wall.mjs';
 
 const HARNESS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'); // where the verifier lives
 const REPO = process.env.WORK_LOOP_REPO ? path.resolve(process.env.WORK_LOOP_REPO) : HARNESS; // where shipped files go
@@ -425,7 +428,9 @@ while (worklist.length) {
     unusedReply.delete(name);
     // The inputs the runner sealed are named, so the agent can refuse to write them.
     agentEnv.STEROIDS_TASK_INPUTS = sealedInputs(QUEUE, name).join('\n');
-    agent = spawnSync(process.execPath, [LOOP_AGENT], { cwd: taskdir, env: agentEnv, encoding: 'utf8', timeout: 240000 });
+    // Same derived wall loop-agent gives its brain (scripts/loop-wall.mjs):
+    // the old hardcoded 240000 truncated brain runs the agent's wall allows.
+    agent = spawnSync(process.execPath, [LOOP_AGENT], { cwd: taskdir, env: agentEnv, encoding: 'utf8', timeout: wallMs() });
     const lastLine = (text) => String(text || '').trim().split('\n').filter(Boolean).pop() ?? '';
     agentError = agent.status === 0 ? undefined : (lastLine(agent.stderr) || lastLine(agent.stdout)).slice(-200);
     if (agent.status !== 0 && agentError) unusedReply.set(name, agentError);

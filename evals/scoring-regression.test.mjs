@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parseProof, proofOf, taskFingerprint } from './harness-score.mjs';
 import { readGateCache, describeGate, localGateOpen, localVerdict, vmVerdict } from '../harness/gate-cache.mjs';
 import { buildLessons, mineGateFails, recordGateFail, readJsonl } from '../harness/lessons.mjs';
+import { loadScoreFixtures, checkScoreFixtures, bumpScoreFixtures, validateFixture, FIXTURE_FILE } from './score-fixtures.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const tempDir = (t) => {
@@ -186,4 +187,91 @@ test('taskFingerprint makes workdir + policy + checks part of the approval ident
 
 test('taskFingerprint trims the goal whitespace', () => {
   assert.equal(taskFingerprint(' do it ', [], ''), taskFingerprint('do it', [], ''));
+});
+
+// ===== V2: score regression fixtures (ROADMAP) =====
+// The snapshot is the contract: recorded (input -> score) pairs in
+// evals/score-fixtures.json. Live scoring that drifts more than the fixture
+// tolerance fails here, so a scoring change cannot slip through CI unnoticed.
+
+test('score fixtures: recorded scores match live scoring within tolerance', () => {
+  const { fixture, errors } = loadScoreFixtures(FIXTURE_FILE);
+  assert.deepEqual(errors, []);
+  const report = checkScoreFixtures(fixture);
+  assert.deepEqual(report.errors, []);
+  assert.deepEqual(report.drift, [], `scoring drifted from the snapshot: ${JSON.stringify(report.drift, null, 2)}`);
+  assert.ok(report.checked >= 10, `expected a meaningful fixture set, got ${report.checked} cases`);
+});
+
+test('score fixtures: a drifted score fails the gate without a bumped snapshot', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'score-fixtures.json');
+  const { fixture } = loadScoreFixtures(FIXTURE_FILE);
+  // What an unannounced scoring change looks like: the snapshot now expects a
+  // different number than live scoring produces. The gate must reject it.
+  const drifted = structuredClone(fixture);
+  drifted.cases[0].score += 5;
+  fs.writeFileSync(file, JSON.stringify(drifted, null, 2));
+  const report = checkScoreFixtures(loadScoreFixtures(file).fixture);
+  assert.equal(report.ok, false);
+  assert.equal(report.drift.length, 1);
+  assert.equal(report.drift[0].id, drifted.cases[0].id);
+  assert.equal(report.drift[0].delta, -5);
+});
+
+test('score fixtures: drift tolerance is exactly ">1 point" — 1 passes, 2 fails', () => {
+  const { fixture } = loadScoreFixtures(FIXTURE_FILE);
+  assert.equal(fixture.tolerance, 1, 'the drift rule is >1 point, so the snapshot tolerance is 1');
+  const atLimit = structuredClone(fixture);
+  atLimit.cases[0].score += fixture.tolerance; // |delta| == tolerance still passes
+  assert.deepEqual(checkScoreFixtures(atLimit).drift, []);
+  const overLimit = structuredClone(fixture);
+  overLimit.cases[0].score += fixture.tolerance + 1; // > tolerance fails
+  assert.equal(checkScoreFixtures(overLimit).drift.length, 1);
+});
+
+test('score fixtures: unknown scorer or missing score is an error, not a silent pass', () => {
+  const { fixture } = loadScoreFixtures(FIXTURE_FILE);
+  const bad = structuredClone(fixture);
+  bad.cases[0].fn = 'scoreNope';
+  assert.match(validateFixture(bad).join('; '), /unknown fn/);
+  const missing = structuredClone(fixture);
+  delete missing.cases[1].score;
+  assert.match(validateFixture(missing).join('; '), /score must be a number/);
+});
+
+test('score fixtures: bump re-records the snapshot deliberately and requires a reason', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'score-fixtures.json');
+  fs.copyFileSync(FIXTURE_FILE, file);
+  assert.throws(() => bumpScoreFixtures(file, '   '), /reason/);
+  const next = bumpScoreFixtures(file, 'deliberate re-record for the test');
+  assert.equal(next.version, 2);
+  assert.equal(next.bumpReason, 'deliberate re-record for the test');
+  assert.ok(Number.isFinite(Date.parse(next.bumpedAt)));
+  assert.deepEqual(checkScoreFixtures(next).drift, []);
+  assert.deepEqual(loadScoreFixtures(file).errors, [], 'the bumped snapshot must load cleanly');
+  // A version > 1 without a reason is rejected: bumps must be deliberate.
+  const noReason = structuredClone(loadScoreFixtures(file).fixture);
+  delete noReason.bumpReason;
+  fs.writeFileSync(file, JSON.stringify(noReason, null, 2));
+  assert.match(loadScoreFixtures(file).errors.join('; '), /bumpReason/);
+});
+
+test('score fixtures: the CLI check mode exits 1 on a drifted file', (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, 'score-fixtures.json');
+  const { fixture } = loadScoreFixtures(FIXTURE_FILE);
+  const drifted = structuredClone(fixture);
+  drifted.cases[0].score += 5;
+  fs.writeFileSync(file, JSON.stringify(drifted, null, 2));
+  const runner = path.join(ROOT, 'evals', 'score-fixtures.mjs');
+  const result = spawnSync(process.execPath, [runner, '--file', file], {
+    cwd: ROOT, encoding: 'utf8', timeout: 10000,
+  });
+  assert.equal(result.status, 1, `expected the drift gate to fail: ${result.stdout}${result.stderr}`);
+  assert.match(result.stderr, /DRIFT: .*delta -5/);
+  const clean = spawnSync(process.execPath, [runner], { cwd: ROOT, encoding: 'utf8', timeout: 10000 });
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.ok(clean.stdout.includes(`${fixture.cases.length} case(s) within tolerance`), clean.stdout);
 });

@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadContract, lockStatus, lockInfo, stateDir } from "./contract.mjs";
 import { verifyContract, appendLedger, saveLatest, failureSignature, renderFailure, renderSummary } from "./verify.mjs";
+import { applyToolAllowlist, readToolCalls } from "./allowlist.mjs";
 
 const safe = (s) => String(s || "default").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
 const stateFile = (root, session) => path.join(stateDir(root), "state", `hook-${safe(session)}.json`);
@@ -116,6 +117,11 @@ export async function decideStop({ root, input = {}, verifyCmd }) {
   // 2. Run the real checks. Capture the previous report first so the
   // failure message can say what changed since the last attempt.
   const report = await verifyContract(loaded.contract, root);
+  // S2: outcome-side tool allowlist. Recorded tool calls outside the
+  // contract's tool_allowlist fold into the report like a failed check, so a
+  // dropped live hook block (subagent/MCP) cannot hide them. No allowlist =
+  // no-op: the report and verdict are untouched.
+  applyToolAllowlist(report, { allowlist: loaded.contract.tool_allowlist, calls: readToolCalls(root) });
   let prev = null;
   try {
     const old = JSON.parse(fs.readFileSync(path.join(stateDir(root), "evidence", "latest.json"), "utf8"));

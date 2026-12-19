@@ -15,6 +15,9 @@ done init [--goal t] [--check cmd]... [--preset node|nextjs|python-uv|rust]
           [--web url [--start cmd] [--text s]] [--file p] [--lock]
 done verify [--json] [--only id]    exit 0 DONE_PASS | 1 DONE_FAIL |
                                     3 DONE_UNVERIFIABLE | 4 DONE_TAMPERED | 2 no contract
+watch --once                        run done verify once, exit 0 on DONE_PASS |
+                                    1 on DONE_FAIL. No long-running watcher is
+                                    started, so it is safe in scripts and CI.
 done lock | unlock                  freeze / release the contract
 done install [--dry-run]            add the agent Stop hook
 done loop --agent "<cmd>" --prompt-file task.md [--max n]
@@ -56,7 +59,9 @@ evidence [--shot <real.png>] [--url <url>] [--label <name>]
 without it, the harness captures one itself (screen capture needs the
 platform's screen-recording permission — bare `evidence` uses macOS
 `screencapture` where available). Invalid evidence exits 1, never a
-silent pass. Concept: [Evidence](learn.md#evidence).
+silent pass. `evidence pack --json` emits a read-only manifest (path, bytes,
+sha256) of all captured evidence records and their screenshots for re-verify.
+Concept: [Evidence](learn.md#evidence).
 
 ## check
 
@@ -265,7 +270,7 @@ compare --target <url> --build <url> [--sizes WxH,WxH]
 
 ## skill
 
-Record a skill load (feeds `laya-rate` honestly):
+Record a skill load (feeds the gate ledger honestly; decision authority is `vega`-gated executed checks):
 
 ```
 skill <name> [--session <id>]

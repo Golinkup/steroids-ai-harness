@@ -1,0 +1,68 @@
+{
+  "rows": {
+    "rows": 54,
+    "labels": {
+      "A": 18,
+      "B": 18,
+      "C": 18
+    },
+    "rows_file": "/home/twigrapper/Projects/steroids-ai-harness/evals/orchestrator-rows.jsonl",
+    "out": "/home/twigrapper/Projects/steroids-ai-harness/evals/fitted-orchestrator"
+  },
+  "min_rows": 30,
+  "fit_report": {
+    "heads": {
+      "orchestrator_next": {
+        "fitted": true,
+        "examples": 40,
+        "cv_accuracy": 1.0,
+        "engine_accuracy": 0.125,
+        "chance": 0.25,
+        "at_or_below_chance": false,
+        "used_by_auto": true
+      }
+    },
+    "n_rows": 54,
+    "n_fit": 40,
+    "n_calibrate": 14,
+    "serving": [
+      "orchestrator_next"
+    ],
+    "kept": [
+      "orchestrator_next"
+    ],
+    "calibration": {
+      "questions": {
+        "orchestrator_next": {
+          "temperature": 0.05,
+          "qhat": 0.0,
+          "ece_before": 0.0342,
+          "ece_after": 0.0,
+          "examples": 14
+        }
+      },
+      "target_precision": 0.95,
+      "alpha": 0.1,
+      "n_rows": 14,
+      "band": {
+        "orchestrator_next": null
+      },
+      "band_unreachable": [
+        "orchestrator_next"
+      ]
+    }
+  },
+  "questions": {
+    "orchestrator_next": {
+      "type": "choice",
+      "instructions": "Choose the next action from numbers and check names only. Cannot-judge is correct when the evidence is insufficient.",
+      "criteria": {
+        "A": "Keep fixing the same root cause; rerun the failing checks",
+        "B": "Same checks keep failing; switch approach, re-read the first failing output in full",
+        "C": "Escalate to a human: prose checks, missing evidence, or budget exhausted",
+        "D": "Cannot judge from this evidence packet"
+      }
+    }
+  },
+  "laya": "0.6.0"
+}

@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.4 — 2026-12-16
+
+- feat(worker): 24h unattended autonomous worker staged (`bin/steroids-worker.mjs`,
+  `infra/unattended/`), resident claim→resume→execute loop with 24h budget,
+  disk checkpoints, single-instance lock; enabled only on owner word.
+- feat(brain): `scripts/brain.mjs` LOOP_AGENT_BRAIN adapter — one-shot claude/opencode
+  with 429 backoff, fail-closed envelope (replaces missing z-ai brain).
+- docs: cloned `letta-ai/letta-code` (Apache-2.0) as always-on agent reference;
+  its `src/cron` scheduler is the GPT-style wake-up design (headless needs Letta backend).
+- hardening: v0.1.3 baseline verified green (`done verify` DONE_PASS, `test:eval` 75/75);
+  version bumped 0.1.3→0.1.4 with contract re-locked.
+
 ## Unreleased
 
 - feat(eval) (2026-12-14): measured dumb-executor pilot — `eval run --suite pilot`

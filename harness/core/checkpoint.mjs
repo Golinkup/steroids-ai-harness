@@ -4,7 +4,7 @@
  * No external dependencies - uses stdlib only
  */
 import { randomUUID as uuidv4 } from 'node:crypto';
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { HOME } from '../paths.mjs';
 
@@ -13,6 +13,10 @@ import { HOME } from '../paths.mjs';
 // joined into a filesystem path below.
 const CHECKPOINT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEFAULT_GRAPH_DIR = process.env.HARNESS_GRAPH_DIR || join(HOME, '.local/state/steroids-graph');
+
+// G5 compaction: gate verdicts that count as PASSING. Everything else
+// (blocked, closed, unknown, or no verdict yet) is prunable.
+const PASSING_VERDICTS = new Set(['vm_pass', 'local_pass']);
 
 export class CheckpointStore {
   constructor(dbPath = join(DEFAULT_GRAPH_DIR, 'checkpoints.db'), jsonlPath = null) {
@@ -182,6 +186,56 @@ export class CheckpointStore {
     }
     index.checkpoints = index.checkpoints.filter(c => !(c.sessionId === sessionId && toDelete.includes(c)));
     writeFileSync(this.dbPath, JSON.stringify(index, null, 2));
+    return toDelete.length;
+  }
+
+  // Parsed state for a checkpoint id, or null when the file is missing/corrupt.
+  readStateFile(id) {
+    const stateFile = join(this.checkpointsDir, `${id}.json`);
+    if (!existsSync(stateFile)) return null;
+    try {
+      return JSON.parse(readFileSync(stateFile, 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  // G5: checkpoint compaction. Per session, keep the last `keep` checkpoints
+  // plus the most recent PASSING checkpoint (gate.verdict vm_pass/local_pass)
+  // no matter how old it is, and prune the rest from the index AND disk. The
+  // newest checkpoint is always inside the last-N window, so getLatest() and
+  // resume() keep working; a pruned id is deliberately no longer resumable.
+  // The append-only JSONL debug log is untouched.
+  async compact(sessionId, keep = 20) {
+    await this.initialize();
+    const index = JSON.parse(readFileSync(this.dbPath, 'utf8'));
+    const n = Math.max(0, Math.floor(Number(keep) || 0));
+    // Chronological order using getLatest's own step-then-createdAt ordering,
+    // reversed: the tail of this list is the newest checkpoint.
+    const sessionCheckpoints = index.checkpoints
+      .filter(c => c.sessionId === sessionId)
+      .sort((a, b) => (a.step - b.step) || String(a.createdAt).localeCompare(String(b.createdAt)));
+    const keepIds = new Set(n > 0 ? sessionCheckpoints.slice(-n).map(c => c.id) : []);
+    // Pin the most recent PASSING checkpoint, however old: scan backwards and
+    // stop at the first passing state found. Missing/corrupt files never pass.
+    for (let i = sessionCheckpoints.length - 1; i >= 0; i -= 1) {
+      const state = this.readStateFile(sessionCheckpoints[i].id);
+      if (state && PASSING_VERDICTS.has(state.gate?.verdict)) {
+        keepIds.add(sessionCheckpoints[i].id);
+        break;
+      }
+    }
+    const toDelete = sessionCheckpoints.filter(c => !keepIds.has(c.id));
+    index.checkpoints = index.checkpoints.filter(c => !(c.sessionId === sessionId && !keepIds.has(c.id)));
+    // Atomic index write, same as save(): readers never see a half-written file.
+    const tmp = `${this.dbPath}.tmp`;
+    writeFileSync(tmp, JSON.stringify(index, null, 2));
+    renameSync(tmp, this.dbPath);
+    // Reclaim disk for the pruned state files; survivors stay readable.
+    for (const cp of toDelete) {
+      const stateFile = join(this.checkpointsDir, `${cp.id}.json`);
+      if (existsSync(stateFile)) rmSync(stateFile);
+    }
     return toDelete.length;
   }
 
