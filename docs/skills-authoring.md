@@ -44,17 +44,38 @@ awk '/^---$/{c++} c==1{next} {n+=length($0)+1} END{print n}' \
 If a skill approaches the cap, split it into two skills rather than trimming
 the body below usefulness.
 
+## Where skills are discovered
+
+Project roots, highest precedence first:
+
+1. `.steroids/skills/`
+2. `.agents/skills/`
+
+Global roots (only with `--all` / `--global`, or when no project skill
+matches a load):
+
+1. `~/.steroids/skills/`
+2. `~/.agents/skills/`
+3. `~/.config/opencode/skills/`
+4. `~/.claude/skills/`
+
+A project skill overrides a global skill with the same slug.
+
 ## How to invoke
 
 From the repo root:
 
 ```bash
-node harness/run.mjs skill <name>
+node harness/run.mjs skill list            # project skills
+node harness/run.mjs skill list --all      # + global roots
+node harness/run.mjs skill show <name>     # metadata + body
+node harness/run.mjs skill <name>          # load (records the trace)
 ```
 
 The harness records the load so the gate ledger can attribute decisions to the skill (decision authority: `vega`-gated executed checks).
 Only skills whose `SKILL.md` exists on disk count — a made-up name is a typo,
-not evidence.
+not evidence. The same discovery is exposed over MCP by
+`harness/mcp-server.mjs` as `skills_list`, `skill_show` and `skill_load`.
 
 ## How it feeds context
 

@@ -61,6 +61,17 @@
 
 ## Unreleased
 
+- feat(skills) (2026-12-21): real skill discovery (`harness/core/skills.mjs`) over project
+  `.steroids/skills` / `.agents/skills` and global `~/.steroids/skills`,
+  `~/.agents/skills`, `~/.config/opencode/skills`, `~/.claude/skills`;
+  `skill list [--json] [--all]` and `skill show <name>` alongside the
+  trace-recording load; YAML folded/literal `description` blocks parsed
+  (`evals/skill-discovery.test.mjs` now tests the real module, not a copy).
+- feat(mcp) (2026-12-21): `harness/mcp-server.mjs` ships the MCP stdio server
+  `run.mjs` already registered (JSON-RPC 2.0 over stdio, tools/list,
+  tools/call, ping, resources/prompts probes), exposing the harness commands
+  plus `skills_list` / `skill_show` / `skill_load`; EPIPE-safe
+  (`evals/mcp-server.test.mjs`).
 - feat(eval) (2026-12-14): measured dumb-executor pilot — `eval run --suite pilot`
   (scripted weak executor alone 0/6 false-done 6 → Steroids `done loop` 6/6,
   0 false-done; pre-registered thresholds, executed-check judge, Vega votes

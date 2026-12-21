@@ -305,11 +305,22 @@ compare --target <url> --build <url> [--sizes WxH,WxH]
 
 ## skill
 
-Record a skill load (feeds the gate ledger honestly; decision authority is `vega`-gated executed checks):
+Discover skills and record a real skill load (feeds the gate ledger
+honestly; decision authority is `vega`-gated executed checks):
 
 ```
-skill <name> [--session <id>]
+skill <name> [--session <id>]      load: record only if SKILL.md exists
+skill list [--json] [--all]        project roots; --all adds global roots
+skill show <name> [--json]         metadata + SKILL.md body
 ```
+
+Roots: project `.steroids/skills` then `.agents/skills`; global (with
+`--all`) `~/.steroids/skills`, `~/.agents/skills`,
+`~/.config/opencode/skills`, `~/.claude/skills`. A project skill
+overrides a global skill with the same slug. The harness MCP server
+(`harness/mcp-server.mjs`) exposes the same discovery as
+`skills_list` / `skill_show` / `skill_load` tools. Authoring guide:
+[skills-authoring.md](skills-authoring.md).
 
 ## doctor
 

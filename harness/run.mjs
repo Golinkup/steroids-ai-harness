@@ -31,6 +31,7 @@ import { importLib } from "./paths.mjs";
 import { buildLessons, renderLessons, readJsonl, GATE_FAIL_FILE, recordGateFail } from "./lessons.mjs";
 import { probePair, recordProbe, describeProbe, PROBE_FILE } from "./probe.mjs";
 import { rulesSnippet } from "./core/rules-core.mjs";
+import { discoverSkills, findSkill, recordSkillLoad } from "./core/skills.mjs";
 import { AgentMemory } from "./core/memory.mjs";
 import { createConsolidation } from "./core/consolidation.mjs";
 import { evidencePathFor, readEvidence, evidenceStatus, comparePathFor, parityStatus, imageProofOf, sha256Of } from "./evidence.mjs";
@@ -859,7 +860,7 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
   Quality & craft:
     craft           characterize → improve → verify, in one command
     compare         two runs, identical conditions — what actually changed
-    skill           record a skill load (feeds laya-rate honestly)
+    skill           list / show / load skills from .steroids/skills + .agents/skills (+ global roots)
     doctor          environment + integration health; exit code is CI-safe
     steroids bridge [--json]   same LLM as Steroids: provider env + MCP connect plan (read-only)
     audit           self-audit battery: chain + docs + pool + worker + ledger
@@ -946,31 +947,62 @@ switch (command) {
   }
 
   case "skill": {
+    // Skills live in the project (`.steroids/skills`, `.agents/skills`) and in
+    // the deployed global roots (`~/.agents/skills`, `~/.config/opencode/skills`,
+    // `~/.claude/skills`). Listing/showing is read-only; loading appends to the
+    // trace, which is the only skill evidence laya-rate accepts.
+    const sub = process.argv[3];
+    if (!sub || sub.startsWith("--")) {
+      console.error("usage: run.mjs skill <name> [--session <id>] | skill list [--json] [--all|--global] | skill show <name> [--json]");
+      process.exit(64);
+    }
+    if (sub === "list") {
+      const scope = rest.includes("--all") ? "all" : rest.includes("--global") ? "global" : "project";
+      const skills = discoverSkills(root, { home: HOME, scope });
+      if (rest.includes("--json")) {
+        console.log(JSON.stringify(skills.map((s) => ({
+          slug: s.slug,
+          name: s.name,
+          description: s.description,
+          allowedTools: s.allowedTools,
+          scope: s.scope,
+          path: s.path,
+        })), null, 2));
+      } else if (!skills.length) {
+        console.log(scope === "project"
+          ? "no skills found under .steroids/skills or .agents/skills (use --all for global roots)"
+          : "no skills found");
+      } else {
+        for (const s of skills) console.log(`${s.slug}\t${s.scope}\t${s.description ?? ""}`);
+      }
+      break;
+    }
+    if (sub === "show") {
+      const name = process.argv[4];
+      if (!name || name.startsWith("--")) {
+        console.error("usage: run.mjs skill show <name> [--json]");
+        process.exit(64);
+      }
+      const skill = findSkill(name, root, { home: HOME });
+      if (!skill) {
+        console.error(`no SKILL.md for "${name}" under project (.steroids/skills, .agents/skills) or global (~/.agents/skills, ~/.config/opencode/skills, ~/.claude/skills) roots`);
+        process.exit(2);
+      }
+      if (rest.includes("--json")) console.log(JSON.stringify(skill, null, 2));
+      else console.log(skill.body);
+      break;
+    }
     // Record a real skill load. laya-rate only counts a skill when this trace
     // names it inside the window, so `--skills foo` without loading foo scores
     // as no skill evidence instead of free points.
-    const name = process.argv[3];
-    if (!name || name.startsWith("--")) {
-      console.error("usage: run.mjs skill <name> [--session <id>]");
-      process.exit(64);
-    }
+    const name = sub;
     // Only real skills count: a name with no SKILL.md on disk is a typo or an
     // invented label, and recording it would launder a claim into evidence.
-    const roots = [
-      path.join(HOME, ".agents/skills"),
-      path.join(HOME, ".config/opencode/skills"),
-      path.join(HOME, ".claude/skills"),
-    ];
-    if (!roots.some((r) => existsSync(path.join(r, name, "SKILL.md")))) {
-      console.error(`no SKILL.md for "${name}" under ${roots.join(", ")}`);
+    if (!findSkill(name, root, { home: HOME })) {
+      console.error(`no SKILL.md for "${name}" under project (.steroids/skills, .agents/skills) or global (~/.agents/skills, ~/.config/opencode/skills, ~/.claude/skills) roots`);
       process.exit(2);
     }
-    mkdirSync(path.dirname(SKILL_TRACE), { recursive: true });
-    appendFileSync(SKILL_TRACE, `${JSON.stringify({
-      ts: new Date().toISOString(),
-      name,
-      session: flag("session") || "",
-    })}\n`);
+    recordSkillLoad(name, { session: flag("session") || "", tracePath: SKILL_TRACE });
     console.log(`recorded skill load: ${name}`);
     break;
   }
