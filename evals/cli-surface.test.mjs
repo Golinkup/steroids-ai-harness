@@ -67,3 +67,19 @@ test('graph session roundtrip works with a ses_ id', () => {
   assert.equal(done.status, 0, done.stderr);
   assert.match(done.stdout, /Graph run completed/);
 });
+
+test('watch --help documents loop flags and --plain/--json status stay clean', () => {
+  const help = run(['watch', '--help']);
+  assert.equal(help.status, 0, help.stderr);
+  for (const flag of ['--once', '--debounce', '--interval', '--max-runs', '--json', '--plain']) {
+    assert.ok(help.stdout.includes(flag), `watch --help missing ${flag}: ${help.stdout}`);
+  }
+
+  const plain = run(['status', '--plain'], { FORCE_COLOR: '1' });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.ok(!plain.stdout.includes('\u001b['), '--plain status must not contain ANSI escapes');
+
+  const json = run(['status', '--json']);
+  assert.equal(json.status, 0, json.stderr);
+  assert.equal(typeof JSON.parse(json.stdout).verdict, 'string');
+});

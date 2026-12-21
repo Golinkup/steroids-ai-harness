@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readGateCache, describeGate } from "./gate-cache.mjs";
 import { probeLayaAb } from "./core/laya-ab.mjs";
+import { clmAvailability } from "./core/after-gate.mjs";
 
 // doctor.mjs — one diagnosis command for the loop: can this machine run the
 // harness at all (node/files/MCP), and what is blocking a claim (gate cache,
@@ -44,10 +45,22 @@ export function buildDoctorReport({
   laya = { ok: false },
   layaAb = null, // LA4: real-vs-stand-in A/B result from probeLayaAb(), or null
   rea = { ok: false },
+  clm = { available: false, backend: "unavailable", reason: "not probed" },
   mode = "vm",
 } = {}) {
   const present = CORE_FILES.filter((f) => files[f]);
   const missing = CORE_FILES.filter((f) => !files[f]);
+  const clmInfo = clm && typeof clm === "object"
+    ? clm
+    : { available: false, backend: "unavailable", reason: "not probed" };
+  const clmField = {
+    available: clmInfo.available === true,
+    backend: clmInfo.backend ?? "unavailable",
+    reason: clmInfo.reason ?? null,
+    gguf: clmInfo.gguf ?? null,
+    ckpt: clmInfo.ckpt ?? null,
+    python: clmInfo.python ?? null,
+  };
   const toolNames = Array.isArray(mcp.tools) ? mcp.tools : [];
   const mcpOk = mcp.ok === true
     && toolNames.includes("steroids_memory_propose")
@@ -92,6 +105,13 @@ export function buildDoctorReport({
       status: rea.ok ? "pass" : "warn",
       detail: rea.ok ? "present (craft only, not a gate)" : "missing — craft only, not a gate",
     },
+    {
+      name: "clm",
+      status: clmField.available ? "pass" : "warn",
+      detail: clmField.available
+        ? `CLM available (${clmField.backend}; advisory After-gate only — never the done gate)`
+        : `CLM unavailable — ${clmField.reason || "files missing"} (advisory only; done-contract is the gate)`,
+    },
   ];
   const ready = checks.slice(0, 3).every((c) => c.status === "pass");
   const closed = gateClosed(gate, mode);
@@ -131,6 +151,9 @@ export function buildDoctorReport({
           note: layaAb.note ?? null,
         }
       : { probed: false, note: "not probed — pass layaAb or run probeLayaAb()" },
+    // CLM After-gate verifier availability: pure file/venv checks, never
+    // loads the model. Advisory only — never gates or approves.
+    clm: clmField,
     checks,
   };
 }
@@ -255,6 +278,7 @@ export async function runDoctor({ json = false, home = process.env.HOME || "/hom
       ? { probed: false, note: "A/B probe disabled (HARNESS_NO_LAYA_AB=1)" }
       : await probeLayaAb({ timeoutMs: 3000, deadlineMs: 12000 })),
     rea: overrides.rea ?? { ok: fs.existsSync(path.join(home, ".local/bin/rea")) },
+    clm: overrides.clm ?? clmAvailability({ env: overrides.env ?? process.env, home }),
     mode: mode ?? (process.env.HARNESS_LOCAL_GATE === "1" ? "local" : "vm"),
   });
   console.log(json ? JSON.stringify(report, null, 2) : formatDoctorText(report));

@@ -42,6 +42,7 @@ test("tools expose harness commands plus native skill tools", () => {
     "skills_list",
     "skill_show",
     "skill_load",
+    "basic_memory",
   ]) {
     assert.ok(names.includes(expected), `missing tool ${expected}`);
   }
@@ -59,6 +60,7 @@ test("tools expose harness commands plus native skill tools", () => {
   assert.equal(byName.probe.annotations.readOnlyHint, false);
   assert.equal(byName.skills_list.annotations.readOnlyHint, true);
   assert.equal(byName.skill_load.annotations.readOnlyHint, false);
+  assert.equal(byName.basic_memory.annotations.readOnlyHint, false);
 });
 
 // --- skill tools -----------------------------------------------------------

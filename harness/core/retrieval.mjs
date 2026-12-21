@@ -4,6 +4,7 @@
  * No external dependencies - uses stdlib only
  */
 import { randomUUID as uuidv4 } from 'node:crypto';
+import { scoreMemoryImportance } from './consolidation.mjs';
 
 export class MemoryRetrieval {
   constructor(memory, options = {}) {
@@ -120,8 +121,11 @@ export class MemoryRetrieval {
         if (tagsLower.some(t => t.includes(kw))) score += 3;
       }
 
-      // Boost by confidence
-      score *= (fact.confidence || 0.5);
+      // Boost by confidence and stored/computed importance (A04)
+      const importance = Number.isFinite(Number(fact.importance))
+        ? Math.max(0, Math.min(1, Number(fact.importance)))
+        : scoreMemoryImportance(fact);
+      score *= (fact.confidence || 0.5) * (0.6 + importance * 0.8);
 
       // Recency boost
       const age = Date.now() - new Date(fact.updatedAt || fact.createdAt).getTime();
@@ -129,7 +133,7 @@ export class MemoryRetrieval {
       if (days < 1) score *= 1.2;
       else if (days < 7) score *= 1.1;
 
-      return { ...fact, layer: 'semantic', score };
+      return { ...fact, layer: 'semantic', importance, score };
     });
 
     return scored
@@ -418,7 +422,7 @@ export async function scoreRetrievalGold(retrieval, gold = [], options = {}) {
     const topK = Math.max(1, Number(entry?.topK) || defaultTopK);
     const retrieveOptions = {
       minScore: 0,
-      ...(entry?.options || {}),
+      ...entry?.options,
       limit: Math.max(topK * 2, Number(entry?.options?.limit) || 0),
       useCache: false,
     };

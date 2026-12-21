@@ -23,7 +23,12 @@ screenshots/
 .harness/
 
 # done-contract runtime state (ledger, screenshots, block counters)
-.steroids/
+# ignore .steroids state at any depth; root skills are checked in
+**/.steroids/
+!/.steroids/
+.steroids/*
+!/.steroids/skills/
+!/.steroids/skills/**
 
 # bytecode written by a Python contract check inside a task directory
 __pycache__/

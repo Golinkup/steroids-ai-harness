@@ -77,6 +77,64 @@ Only skills whose `SKILL.md` exists on disk count — a made-up name is a typo,
 not evidence. The same discovery is exposed over MCP by
 `harness/mcp-server.mjs` as `skills_list`, `skill_show` and `skill_load`.
 
+## Import and export
+
+`harness/core/skills.mjs` exposes a portable bundle format so a skill can move
+between `.steroids/skills`, `.agents/skills`, and a plugin directory without
+hand-copying frontmatter:
+
+```json
+{
+  "format": "steroids-skill-v1",
+  "skill": {
+    "slug": "review-pr",
+    "name": "review-pr",
+    "description": "Review a pull request for correctness bugs before it lands.",
+    "frontmatter": {
+      "name": "review-pr",
+      "description": "Review a pull request for correctness bugs before it lands."
+    },
+    "body": "..."
+  }
+}
+```
+
+- `exportSkill(name, { root, home, out })` resolves project roots before
+  global roots and returns the bundle; `out` also writes it as JSON.
+- `importSkills(bundleOrPath, { root, target, overwrite, dryRun })` accepts a
+  bundle object, a bundle JSON file, or a plugin directory containing
+  `skills/<slug>/SKILL.md`. It re-renders and re-parses the frontmatter, then
+  writes `<root>/<target>/<slug>/SKILL.md` (default target
+  `.steroids/skills`). Existing files are conflicts unless `overwrite`;
+  `dryRun` writes nothing.
+- Both are fail-closed: unknown skills, unsafe slugs such as `../x`, invalid
+  bundles, symlinked destinations, and targets outside the project root are
+  errors.
+
+The `run.mjs skill` CLI does not expose these helpers yet; call the module
+directly until the CLI wiring lands. A typical roundtrip:
+
+```js
+import { exportSkill, importSkills } from "./harness/core/skills.mjs";
+const bundle = exportSkill("review-pr", { root: process.cwd() });
+importSkills(bundle, { root: "/tmp/other-project", target: ".steroids/skills" });
+```
+
+## Shortlist
+
+The harness ships five adapted skills under `.steroids/skills/`:
+
+- `eval-harness` — capability and regression evals, pass@k vs pass^k.
+- `agent-eval` — pinned-task comparison with pass rate, cost, and time.
+- `unified-memory` — durable recall and handoffs across sessions.
+- `verification-loop` — the full verification sequence before a done claim.
+- `skill-scout` — search and vet sources before writing a new skill.
+
+Provenance, licenses, and what changed are in
+[skills-shortlist.md](skills-shortlist.md). `discoverSkills()` from the repo
+root must keep finding all five; `evals/skill-import-export.test.mjs` guards
+that.
+
 ## How it feeds context
 
 When a skill is loaded, its `SKILL.md` body is injected into the agent's

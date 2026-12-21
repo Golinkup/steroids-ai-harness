@@ -16,7 +16,7 @@ _steroids() {
     sub="${COMP_WORDS[1]}"
 
     if [[ "$COMP_CWORD" -eq 1 ]]; then
-        local commands="done gate status evidence check lessons memory context probe eval sessions pin graph resume server tools browser craft compare skill doctor mcp:capabilities mcp:inspect help"
+        local commands="done init-all gate status evidence check lessons memory context probe eval sessions replay pin graph resume server tools browser craft compare skill doctor audit after watch steroids mcp:capabilities mcp:inspect mcp:join help"
         COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
         return 0
     fi
@@ -30,6 +30,7 @@ _steroids() {
             memory) words="retrieve record consolidate stats" ;;
             eval)   words="run abc code llm-judge agent-judge" ;;
             server) words="list connect disconnect auto" ;;
+            'mcp:join') words="status capabilities tools resources prompts templates call read snapshot" ;;
         esac
         if [[ -n "$words" ]]; then
             COMPREPLY=( $(compgen -W "$words" -- "$cur") )

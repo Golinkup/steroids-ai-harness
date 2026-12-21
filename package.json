@@ -47,6 +47,7 @@
     "eval:code": "node harness/run.mjs eval code",
     "eval:llm-judge": "node harness/run.mjs eval llm-judge",
     "eval:agent-judge": "node harness/run.mjs eval agent-judge",
+    "compare:harnesses": "node evals/compare-harnesses.mjs",
     "server:list": "node harness/run.mjs server list",
     "server:connect": "node harness/run.mjs server connect",
     "server:disconnect": "node harness/run.mjs server disconnect",
@@ -62,7 +63,8 @@
     "test:tools": "node --test evals/mcp-core.test.mjs",
     "test:cli": "node --test evals/cli-surface.test.mjs",
     "test:laya": "node --test evals/laya-gateway.test.mjs",
-    "test:clm": "node --test evals/clm-trajectory.test.mjs",
+    "test:clm": "node --test evals/clm-trajectory.test.mjs evals/clm-after.test.mjs",
+    "test:compare": "node --test evals/compare-harnesses.test.mjs",
     "test:mcp": "node --test evals/mcp-core.test.mjs",
     "test:queue": "node --test evals/queue-state.test.mjs evals/queue-backlog.test.mjs evals/queue-seal.test.mjs evals/queue-runner.test.mjs evals/loop-reply.test.mjs evals/loop-agent.test.mjs evals/wall-invariant.test.mjs evals/queue-repin.test.mjs evals/queue-autoapprove.test.mjs",
     "test:deps": "node --test evals/deps.test.mjs"

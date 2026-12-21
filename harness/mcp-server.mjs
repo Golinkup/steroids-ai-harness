@@ -19,6 +19,14 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { NODE } from "../node-bin.mjs";
 import { discoverSkills, findSkill, recordSkillLoad } from "./core/skills.mjs";
+import { ServerRegistry } from "./core/server-registry.mjs";
+import {
+  basicMemoryConfig,
+  basicMemoryStatus,
+  callMcpTool,
+  listMcpItems,
+  readMcpResource,
+} from "./core/mcp-client.mjs";
 
 const RUN = fileURLToPath(new URL("./run.mjs", import.meta.url));
 const VERSION = (() => {
@@ -161,7 +169,85 @@ const skillTools = [
   },
 ];
 
-export const tools = [...commandTools, ...skillTools];
+const joinTools = [
+  {
+    name: "basic_memory",
+    description:
+      "Join Basic Memory over MCP stdio (protocol only; no AGPL code copied). Actions: status (is it installed?), capabilities (tools/resources/prompts), tools/resources/prompts (list), call (invoke a tool), read (read a resource), snapshot (write an evidence JSON with sha256 manifest). Fails closed when the binary is absent or the handshake fails.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: [
+            "status",
+            "capabilities",
+            "tools",
+            "resources",
+            "prompts",
+            "call",
+            "read",
+            "snapshot",
+          ],
+          description: "Operation to perform",
+        },
+        tool: { type: "string", description: "Tool name for action=call" },
+        arguments: {
+          type: "object",
+          description: "Arguments object for action=call",
+        },
+        uri: { type: "string", description: "Resource URI for action=read" },
+        outFile: {
+          type: "string",
+          description: "Explicit snapshot path for action=snapshot",
+        },
+        evidenceDir: {
+          type: "string",
+          description: "Snapshot directory for action=snapshot",
+        },
+        command: {
+          type: "string",
+          description:
+            "Override basic-memory command (default: env/PATH/venv/uv lookup)",
+        },
+        args: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Full argv after the command (default [mcp]; use [fixture.mjs] for a test server)",
+        },
+        env: {
+          type: "object",
+          description: "Extra child environment variables (override process.env)",
+        },
+        project: {
+          type: "string",
+          description: "Pass --project <name> to `basic-memory mcp`",
+        },
+        strictProject: {
+          type: "boolean",
+          description: "Pass --strict-project (requires project)",
+        },
+        projectDir: {
+          type: "string",
+          description: "Local basic-memory checkout for venv/uv lookup",
+        },
+        cwd: { type: "string", description: "Working directory for the server" },
+        timeoutMs: { type: "number", description: "Request timeout in ms" },
+        maxItems: { type: "number", description: "List/snapshot item cap" },
+        maxResourceBytes: {
+          type: "number",
+          description: "Snapshot resource content cap in bytes",
+        },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+];
+
+export const tools = [...commandTools, ...skillTools, ...joinTools];
 
 function harnessCommandNames() {
   return new Set(HARNESS_COMMANDS.map(([name]) => name));
@@ -294,6 +380,221 @@ function callSkillLoad(args = {}, ctx = {}) {
   };
 }
 
+function boundedJson(value, maxBytes = 64 * 1024) {
+  const text = JSON.stringify(value, null, 2);
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return { text, truncated: false };
+  const buf = Buffer.from(text, "utf8").subarray(0, maxBytes);
+  return { text: `${buf.toString("utf8")}\n… truncated`, truncated: true };
+}
+
+function basicMemoryOpts(args = {}, ctx = {}) {
+  const base = ctx.basicMemory || {};
+  const env = { ...base.env };
+  if (args.env && typeof args.env === "object" && !Array.isArray(args.env)) {
+    for (const [k, v] of Object.entries(args.env)) env[k] = String(v);
+  }
+  const opts = {
+    command: typeof args.command === "string" ? args.command : base.command,
+    args: Array.isArray(args.args) ? args.args : base.args,
+    env,
+    cwd: typeof args.cwd === "string" ? args.cwd : base.cwd,
+    project: typeof args.project === "string" ? args.project : base.project,
+    strictProject: args.strictProject === true || base.strictProject === true,
+    projectDir:
+      typeof args.projectDir === "string" ? args.projectDir : base.projectDir,
+    useUv: args.useUv === false || base.useUv === false ? false : base.useUv,
+    timeoutMs: Number.isFinite(Number(args.timeoutMs))
+      ? Number(args.timeoutMs)
+      : base.timeoutMs,
+    home: base.home,
+  };
+  if (base.lookupEnv) opts.lookupEnv = base.lookupEnv;
+  return opts;
+}
+
+async function callBasicMemory(args = {}, ctx = {}) {
+  const action =
+    typeof args.action === "string" && args.action ? args.action : "status";
+  const opts = basicMemoryOpts(args, ctx);
+  if (action === "status") {
+    const status = basicMemoryStatus(opts);
+    return { ok: status.available, text: JSON.stringify(status, null, 2) };
+  }
+  let config;
+  try {
+    config = basicMemoryConfig(opts);
+  } catch (error) {
+    return { ok: false, text: error?.message ?? String(error) };
+  }
+  const registry = new ServerRegistry();
+  registry.register(config);
+  try {
+    await registry.connect(config.name);
+    const server = registry.get(config.name);
+    const client = server.client;
+    if (action === "capabilities") {
+      return {
+        ok: true,
+        text: JSON.stringify(
+          {
+            server: {
+              name: config.name,
+              source: config.source ?? null,
+              serverInfo: server.serverInfo ?? null,
+              protocolVersion: server.protocolVersion ?? null,
+              capabilities: server.capabilities ?? null,
+            },
+            tools: server.tools,
+            resources: server.resources,
+            resourceTemplates: server.resourceTemplates ?? [],
+            prompts: server.prompts,
+            counts: {
+              tools: server.tools.length,
+              resources: server.resources.length,
+              prompts: server.prompts.length,
+            },
+          },
+          null,
+          2,
+        ),
+      };
+    }
+    if (action === "tools") {
+      const list = await listMcpItems(client, "tools/list", "tools", {
+        maxItems: args.maxItems,
+      });
+      if (!list.supported) return { ok: false, text: "tools/list not supported" };
+      const items = list.items.map((t) => ({
+        name: t.name,
+        description: t.description ?? null,
+      }));
+      return {
+        ok: true,
+        text: JSON.stringify(
+          { server: config.name, tools: items, truncated: list.truncated },
+          null,
+          2,
+        ),
+      };
+    }
+    if (action === "resources") {
+      const list = await listMcpItems(client, "resources/list", "resources", {
+        maxItems: args.maxItems,
+      });
+      if (!list.supported) {
+        return { ok: false, text: "resources/list not supported" };
+      }
+      const templates = await listMcpItems(
+        client,
+        "resources/templates/list",
+        "resourceTemplates",
+        { maxItems: args.maxItems },
+      );
+      const items = list.items.map((r) => ({
+        uri: r.uri,
+        name: r.name ?? null,
+        description: r.description ?? null,
+        mimeType: r.mimeType ?? null,
+      }));
+      return {
+        ok: true,
+        text: JSON.stringify(
+          {
+            server: config.name,
+            resources: items,
+            templates: templates.items,
+            truncated: list.truncated || templates.truncated,
+          },
+          null,
+          2,
+        ),
+      };
+    }
+    if (action === "prompts") {
+      const list = await listMcpItems(client, "prompts/list", "prompts", {
+        maxItems: args.maxItems,
+      });
+      if (!list.supported) {
+        return { ok: false, text: "prompts/list not supported" };
+      }
+      const items = list.items.map((p) => ({
+        name: p.name,
+        description: p.description ?? null,
+        arguments: Array.isArray(p.arguments) ? p.arguments : [],
+      }));
+      return {
+        ok: true,
+        text: JSON.stringify(
+          { server: config.name, prompts: items, truncated: list.truncated },
+          null,
+          2,
+        ),
+      };
+    }
+    if (action === "call") {
+      if (typeof args.tool !== "string" || !args.tool) {
+        return { ok: false, text: "basic_memory call requires tool" };
+      }
+      const toolArgs =
+        args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
+          ? args.arguments
+          : {};
+      const result = await callMcpTool(client, args.tool, toolArgs);
+      const out = boundedJson(result);
+      return {
+        ok: result?.isError !== true,
+        text: out.text,
+      };
+    }
+    if (action === "read") {
+      if (typeof args.uri !== "string" || !args.uri) {
+        return { ok: false, text: "basic_memory read requires uri" };
+      }
+      const contents = await readMcpResource(client, args.uri);
+      const out = boundedJson({ server: config.name, uri: args.uri, contents });
+      return { ok: true, text: out.text };
+    }
+    if (action === "snapshot") {
+      const { snapshotMcpServer } = await import("./evidence.mjs");
+      const res = await snapshotMcpServer(registry, {
+        serverName: config.name,
+        outFile: typeof args.outFile === "string" ? args.outFile : undefined,
+        evidenceDir:
+          typeof args.evidenceDir === "string" ? args.evidenceDir : undefined,
+        maxItems: args.maxItems,
+        maxResourceBytes: args.maxResourceBytes,
+        now: ctx.now,
+      });
+      if (!res.ok) return { ok: false, text: `snapshot failed: ${res.reason}` };
+      return {
+        ok: true,
+        text: JSON.stringify(
+          {
+            file: res.file,
+            manifestSha256: res.manifestSha256,
+            ts: res.snapshot.ts,
+            server: res.snapshot.server.name,
+            resources: res.snapshot.resources.length,
+            prompts: res.snapshot.prompts.length,
+            complete: res.snapshot.complete,
+          },
+          null,
+          2,
+        ),
+      };
+    }
+    return { ok: false, text: `unknown basic_memory action ${action}` };
+  } catch (error) {
+    return { ok: false, text: `basic_memory ${action} failed: ${error?.message ?? error}` };
+  } finally {
+    try {
+      await registry.shutdown();
+    } catch {
+      /* best-effort cleanup */
+    }
+  }
+}
+
 // Run one MCP tool. ctx is used by tests (root/home/tracePath/cwd); stdio
 // callers rely on process.cwd() and HOME.
 export async function callTool(name, args = {}, ctx = {}) {
@@ -305,6 +606,7 @@ export async function callTool(name, args = {}, ctx = {}) {
   if (name === "skills_list") return callSkillsList(args, ctx);
   if (name === "skill_show") return callSkillShow(args, ctx);
   if (name === "skill_load") return callSkillLoad(args, ctx);
+  if (name === "basic_memory") return callBasicMemory(args, ctx);
   if (harnessCommandNames().has(name))
     return runHarnessCommand(name, args, ctx);
   return { ok: false, text: `unknown tool ${name}` };

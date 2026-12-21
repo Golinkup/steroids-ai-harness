@@ -154,6 +154,7 @@ function parseArgv(argv) {
     record: value('--record'),
     type: value('--type'),
     confidence: value('--confidence'),
+    importance: value('--importance'),
     goldFile: value('--gold'),
   };
 }
@@ -250,6 +251,9 @@ export async function main(argv = process.argv.slice(2)) {
       ...(opts.project ? { project: opts.project } : {}),
       ...(opts.confidence !== undefined && Number.isFinite(Number(opts.confidence))
         ? { confidence: Number(opts.confidence) }
+        : {}),
+      ...(opts.importance !== undefined && Number.isFinite(Number(opts.importance))
+        ? { importance: Number(opts.importance) }
         : {}),
     };
     const row = appendGlobalMemory(entry);

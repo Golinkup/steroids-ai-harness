@@ -1,0 +1,16 @@
+node_modules
+.git
+.github
+.steroids
+.steroids/evidence
+*.bak-*
+*.bak2-*
+__pycache__
+*.pyc
+coverage
+.harness
+shots
+screenshots
+*.log
+.env
+.env.*

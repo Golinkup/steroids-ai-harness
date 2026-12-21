@@ -25,14 +25,18 @@ import {
   createMemoryGraphEntities,
   createMemoryGraphRelations,
   addMemoryGraphObservations,
+  decideMemoryUpdate,
   defaultProject,
   globalMemoryPath,
+  invalidateMemoryGraphRelation,
   memoryGraphPath,
   memoryStatePath,
+  MemoryBlocks,
   normalizeTags,
   openMemoryGraph,
   readGlobalMemoryRows,
   readMemoryGraph,
+  relationHistory,
   searchMemoryGraph,
 } from './harness/core/memory.mjs';
 import { MemoryRetrieval } from './harness/core/retrieval.mjs';
@@ -139,6 +143,7 @@ export const tools = [
       type: { type: 'string', enum: ['semantic', 'episodic', 'working', 'procedural'], description: 'Memory layer (default semantic)' },
       tags: { ...strArray('Tags'), },
       confidence: num('Confidence 0..1 (semantic)'),
+      importance: num('Explicit importance 0..1 (semantic; default computed from recency/access/tags)'),
       project: str('Project namespace (defaults to STEROIDS_PROJECT or cwd basename)'),
       name: str('Workflow name (procedural only)'),
       steps: strArray('Workflow steps (procedural only)'),
@@ -161,6 +166,7 @@ export const tools = [
       tags: strArray('Entry tags'),
       project: str('Project namespace (defaults to STEROIDS_PROJECT or cwd basename)'),
       confidence: num('Optional confidence 0..1'),
+      importance: num('Optional explicit importance 0..1'),
     }, ['content']),
   },
   {
@@ -219,7 +225,7 @@ export const tools = [
   },
   {
     name: 'steroids_memory_graph_create_relations',
-    description: 'Create directed relations between graph entities; duplicates are skipped.',
+    description: 'Create directed relations between graph entities; timeline-aware duplicates are skipped and validAt/invalidAt are preserved.',
     inputSchema: obj({
       relations: {
         type: 'array',
@@ -227,6 +233,8 @@ export const tools = [
           from: str('Source entity name'),
           to: str('Target entity name'),
           relationType: str('Relation type'),
+          validAt: str('ISO timestamp when the edge becomes valid (aliases: valid_at; default now)'),
+          invalidAt: str('ISO timestamp when the edge stops being valid (alias: invalid_at; default null)'),
         }, ['from', 'to', 'relationType']),
       },
       project: str('Project namespace'),
@@ -234,19 +242,21 @@ export const tools = [
   },
   {
     name: 'steroids_memory_graph_search',
-    description: 'Search graph entities by name/type/observation and include relations touching matches.',
+    description: 'Search graph entities by name/type/observation and include relations valid at asOf (default now).',
     inputSchema: obj({
       query: str('Search text'),
       limit: num('Max entities (default 20)'),
       project: str('Project namespace filter'),
+      asOf: str('ISO timestamp to evaluate relation validity at (default now)'),
     }, ['query']),
   },
   {
     name: 'steroids_memory_graph_open',
-    description: 'Open named graph entities and the relations touching them.',
+    description: 'Open named graph entities and the relations touching them valid at asOf (default now).',
     inputSchema: obj({
       names: strArray('Entity names'),
       project: str('Project namespace filter'),
+      asOf: str('ISO timestamp to evaluate relation validity at (default now)'),
     }, ['names']),
   },
   {
@@ -254,7 +264,84 @@ export const tools = [
     description: 'Read the whole graph (optionally filtered by project) with unreadable-line count.',
     inputSchema: obj({
       project: str('Project namespace filter'),
+      asOf: str('ISO timestamp to evaluate relation validity at (default now)'),
+      includeInvalidated: { type: 'boolean', description: 'Include expired/invalidated relations' },
     }),
+  },
+  {
+    name: 'steroids_memory_graph_invalidate_relation',
+    description: 'Close one relation validity window (sets invalidAt) without deleting its history.',
+    inputSchema: obj({
+      from: str('Source entity name'),
+      to: str('Target entity name'),
+      relationType: str('Relation type'),
+      at: str('ISO timestamp for invalidAt (default now)'),
+      reason: str('Optional invalidation reason'),
+      project: str('Project namespace filter'),
+    }, ['from', 'to', 'relationType']),
+  },
+  {
+    name: 'steroids_memory_graph_relation_history',
+    description: 'List relation history including invalidated edges, optionally filtered by asOf/project/endpoints.',
+    inputSchema: obj({
+      project: str('Project namespace filter'),
+      from: str('Source entity filter'),
+      to: str('Target entity filter'),
+      relationType: str('Relation type filter'),
+      asOf: str('Only relations valid at this ISO timestamp'),
+    }),
+  },
+
+  // ---- Letta-style memory blocks + visible MemFS layout ----
+  {
+    name: 'steroids_memory_blocks_create',
+    description: 'Create a named memory block (blocks/<label>.md + JSON metadata, mirrored to memfs/<label>.md).',
+    inputSchema: obj({
+      label: str('Block label (alphanumeric, dots, dashes, underscores)'),
+      value: str('Block text value'),
+      description: str('Block description'),
+      limit: num('Max characters (default 2000)'),
+      read_only: { type: 'boolean', description: 'Refuse append/rewrite when true' },
+    }, ['label']),
+  },
+  {
+    name: 'steroids_memory_blocks_read',
+    description: 'Read a memory block (reconciles external edits to blocks/ or memfs/ files).',
+    inputSchema: obj({ label: str('Block label') }, ['label']),
+  },
+  {
+    name: 'steroids_memory_blocks_append',
+    description: 'Append text to a writable memory block; refuses over-limit writes.',
+    inputSchema: obj({
+      label: str('Block label'),
+      text: str('Text to append'),
+    }, ['label', 'text']),
+  },
+  {
+    name: 'steroids_memory_blocks_rewrite',
+    description: 'Replace a writable memory block value; refuses over-limit writes.',
+    inputSchema: obj({
+      label: str('Block label'),
+      value: str('Replacement text'),
+    }, ['label', 'value']),
+  },
+  {
+    name: 'steroids_memory_blocks_list',
+    description: 'List all memory blocks and their visible memfs paths.',
+    inputSchema: obj(),
+  },
+
+  // ---- mem0/LangMem-style update decision ----
+  {
+    name: 'steroids_memory_decide_update',
+    description: 'Decide ADD/UPDATE/DELETE/NOOP for new content against existing memories (or state semantic facts).',
+    inputSchema: obj({
+      content: str('New memory content'),
+      existing: {
+        type: 'array',
+        description: 'Optional existing memories (strings or objects with id/content)',
+      },
+    }, ['content']),
   },
 ];
 
@@ -308,6 +395,7 @@ async function handleMemoryStore(a) {
   if (type === 'semantic') {
     payload.tags = tags;
     if (a.confidence !== undefined && Number.isFinite(Number(a.confidence))) payload.confidence = Number(a.confidence);
+    if (a.importance !== undefined && Number.isFinite(Number(a.importance))) payload.importance = Number(a.importance);
   } else if (type === 'episodic') {
     payload.metadata = { project, ...(tags.length ? { tags } : {}) };
   } else if (type === 'procedural') {
@@ -325,6 +413,7 @@ async function handleMemoryStore(a) {
     project,
     source: 'mcp-store',
     ...(a.confidence !== undefined && Number.isFinite(Number(a.confidence)) ? { confidence: Number(a.confidence) } : {}),
+    ...(a.importance !== undefined && Number.isFinite(Number(a.importance)) ? { importance: Number(a.importance) } : {}),
   });
   return {
     ok: true,
@@ -459,6 +548,7 @@ export async function callTool(name, a = {}) {
           ...(a.tags !== undefined ? { tags: a.tags } : {}),
           ...(a.project ? { project: String(a.project) } : {}),
           ...(a.confidence !== undefined ? { confidence: a.confidence } : {}),
+          ...(a.importance !== undefined ? { importance: a.importance } : {}),
           source: 'mcp',
         });
         return { ok: true, text: JSON.stringify(row, null, 2) };
@@ -509,6 +599,7 @@ export async function callTool(name, a = {}) {
         const result = searchMemoryGraph(String(a.query ?? ''), {
           ...(a.limit !== undefined ? { limit: Number(a.limit) } : {}),
           ...(a.project ? { project: String(a.project) } : {}),
+          ...(a.asOf !== undefined ? { asOf: String(a.asOf) } : {}),
         });
         return { ok: true, text: JSON.stringify(result, null, 2) };
       } catch (error) {
@@ -516,18 +607,117 @@ export async function callTool(name, a = {}) {
       }
     case 'steroids_memory_graph_open':
       try {
-        const result = openMemoryGraph(Array.isArray(a.names) ? a.names : [], a.project ? { project: String(a.project) } : {});
+        const result = openMemoryGraph(Array.isArray(a.names) ? a.names : [], {
+          ...(a.project ? { project: String(a.project) } : {}),
+          ...(a.asOf !== undefined ? { asOf: String(a.asOf) } : {}),
+        });
         return { ok: true, text: JSON.stringify(result, null, 2) };
       } catch (error) {
         return { ok: false, text: `graph open failed: ${error instanceof Error ? error.message : String(error)}` };
       }
     case 'steroids_memory_graph_read':
       try {
-        const result = readMemoryGraph(a.project ? { project: String(a.project) } : {});
+        const result = readMemoryGraph({
+          ...(a.project ? { project: String(a.project) } : {}),
+          ...(a.asOf !== undefined ? { asOf: String(a.asOf) } : {}),
+          ...(a.includeInvalidated === true ? { includeInvalidated: true } : {}),
+        });
         return { ok: true, text: JSON.stringify(result, null, 2) };
       } catch (error) {
         return { ok: false, text: `graph read failed: ${error instanceof Error ? error.message : String(error)}` };
       }
+    case 'steroids_memory_graph_invalidate_relation':
+      try {
+        const result = invalidateMemoryGraphRelation({
+          from: String(a.from ?? ''),
+          to: String(a.to ?? ''),
+          relationType: String(a.relationType ?? ''),
+          ...(a.at !== undefined ? { at: String(a.at) } : {}),
+          ...(a.reason !== undefined ? { reason: String(a.reason) } : {}),
+        }, a.project ? { project: String(a.project) } : {});
+        return { ok: true, text: JSON.stringify(result, null, 2) };
+      } catch (error) {
+        return { ok: false, text: `graph invalidate failed: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    case 'steroids_memory_graph_relation_history':
+      try {
+        const result = relationHistory({
+          ...(a.project ? { project: String(a.project) } : {}),
+          ...(a.from !== undefined ? { from: String(a.from) } : {}),
+          ...(a.to !== undefined ? { to: String(a.to) } : {}),
+          ...(a.relationType !== undefined ? { relationType: String(a.relationType) } : {}),
+          ...(a.asOf !== undefined ? { asOf: String(a.asOf) } : {}),
+        });
+        return { ok: true, text: JSON.stringify({ relations: result, file: result.file, exists: result.exists }, null, 2) };
+      } catch (error) {
+        return { ok: false, text: `graph history failed: ${error instanceof Error ? error.message : String(error)}` };
+      }
+
+    // Memory block tools.
+    case 'steroids_memory_blocks_create': {
+      try {
+        const blocks = new MemoryBlocks();
+        const block = blocks.create({
+          label: a.label,
+          ...(a.value !== undefined ? { value: String(a.value) } : {}),
+          ...(a.description !== undefined ? { description: String(a.description) } : {}),
+          ...(a.limit !== undefined ? { limit: a.limit } : {}),
+          ...(a.read_only !== undefined ? { read_only: a.read_only } : {}),
+        });
+        return { ok: true, text: JSON.stringify({ block, paths: blocks.paths(block.label) }, null, 2) };
+      } catch (error) {
+        return { ok: false, text: `blocks create failed: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    }
+    case 'steroids_memory_blocks_read': {
+      try {
+        const blocks = new MemoryBlocks();
+        const block = blocks.read(String(a.label ?? ''));
+        return { ok: true, text: JSON.stringify({ block, paths: blocks.paths(block.label) }, null, 2) };
+      } catch (error) {
+        return { ok: false, text: `blocks read failed: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    }
+    case 'steroids_memory_blocks_append': {
+      try {
+        const blocks = new MemoryBlocks();
+        const block = blocks.append(String(a.label ?? ''), String(a.text ?? ''));
+        return { ok: true, text: JSON.stringify({ block, paths: blocks.paths(block.label) }, null, 2) };
+      } catch (error) {
+        return { ok: false, text: `blocks append failed: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    }
+    case 'steroids_memory_blocks_rewrite': {
+      try {
+        const blocks = new MemoryBlocks();
+        const block = blocks.rewrite(String(a.label ?? ''), String(a.value ?? ''));
+        return { ok: true, text: JSON.stringify({ block, paths: blocks.paths(block.label) }, null, 2) };
+      } catch (error) {
+        return { ok: false, text: `blocks rewrite failed: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    }
+    case 'steroids_memory_blocks_list': {
+      try {
+        const blocks = new MemoryBlocks();
+        return { ok: true, text: JSON.stringify(blocks.list(), null, 2) };
+      } catch (error) {
+        return { ok: false, text: `blocks list failed: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    }
+
+    case 'steroids_memory_decide_update': {
+      try {
+        let existing = a.existing;
+        if (!Array.isArray(existing)) {
+          const { memory } = loadStateMemory();
+          existing = memory.semantic.facts.map((fact) => ({ id: fact.id, content: fact.content }));
+        }
+        const decision = decideMemoryUpdate(String(a.content ?? ''), existing);
+        return { ok: true, text: JSON.stringify(decision, null, 2) };
+      } catch (error) {
+        return { ok: false, text: `decide update failed: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    }
 
     default:
       return { ok: false, text: `unknown tool ${name}` };

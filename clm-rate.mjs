@@ -4,6 +4,8 @@
 //   node clm-rate.mjs --state "fix the failing tests" --candidates traj.json
 //   node clm-rate.mjs --state "..." --candidate "actually fixed" --candidate "claimed done"
 //   node clm-rate.mjs --backend vega ...     # force the already-installed Vega server
+//   node clm-rate.mjs --status               # JSON availability, no model load (0/3)
+//   node clm-rate.mjs --after verify.json --state "..." --candidate "..."  # advisory
 //
 // Backends (owner architecture 2026-12-11: Vega = Before/During router,
 // CLM-8B = After verifier — measured 2026-12-11 on the live server: Vega put
@@ -19,12 +21,13 @@
 //
 // Advisory only: the done-contract stays the stop/continue ground truth.
 // Exit 0 = ranked · exit 3 = unverifiable (no backend usable — never a
-// fake ranking).
+// fake ranking). See docs/after-gate.md.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { CLM_GGUF_EXPECT, afterGate, clmAvailability } from './harness/core/after-gate.mjs';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const PYTHON = process.env.CLM_PYTHON || path.join(os.homedir(), 'laya', '.venv', 'bin', 'python');
@@ -52,6 +55,21 @@ function loadCandidates() {
     list.push(...rows.map(String));
   }
   return list;
+}
+
+// --status: report honest availability as JSON without loading the model.
+// Exit 0 = available, exit 3 = missing pieces (same unverifiable code as the
+// ranking path). CLI path overrides are mapped onto CLM_* env vars so this
+// uses the same rules as clmAvailability() and the ranking flow.
+if (process.argv.includes('--status')) {
+  const env = { ...process.env };
+  if (arg('--encoder-gguf')) env.CLM_ENCODER_GGUF = arg('--encoder-gguf');
+  if (arg('--encoder-dir')) env.CLM_ENCODER_DIR = arg('--encoder-dir');
+  if (arg('--ckpt')) env.CLM_CKPT = arg('--ckpt');
+  if (arg('--python')) env.CLM_PYTHON = arg('--python');
+  const status = clmAvailability({ env, home: process.env.HOME || os.homedir() });
+  console.log(JSON.stringify(status));
+  process.exit(status.available ? 0 : 3);
 }
 
 const state = arg('--state') || (arg('--state-file') ? fs.readFileSync(arg('--state-file'), 'utf8') : '');
@@ -149,13 +167,45 @@ const timeoutMs = Number(arg('--timeout', process.env.CLM_TIMEOUT_S ? Number(pro
 // Qwen3-8B-Q8_0.gguf is 8709518112 bytes. A partial file must count as
 // MISSING: llama.cpp fails on a truncated GGUF, and the auto backend should
 // fall back to Vega (labelled) rather than exit 3 mid-download.
-const GGUF_EXPECT = 8709518112;
+const GGUF_EXPECT = CLM_GGUF_EXPECT;
 function clmEncoderPresent() {
-  const gguf = arg('--encoder-gguf') || path.join(os.homedir(), 'clm', 'qwen3-8b-gguf', 'Qwen3-8B-Q8_0.gguf');
+  const gguf = arg('--encoder-gguf') || process.env.CLM_ENCODER_GGUF || path.join(os.homedir(), 'clm', 'qwen3-8b-gguf', 'Qwen3-8B-Q8_0.gguf');
   if (fs.existsSync(gguf)) {
     try { return fs.statSync(gguf).size >= GGUF_EXPECT; } catch { return false; }
   }
-  return fs.existsSync(arg('--encoder-dir') || '');
+  const dir = arg('--encoder-dir') || process.env.CLM_ENCODER_DIR || path.join(os.homedir(), 'clm', 'qwen3-8b');
+  return fs.existsSync(dir);
+}
+
+// --after <verify.json>: advisory ranking attached to an executed contract
+// verdict (e.g. `steroids done verify --json`). Prints JSON labelled
+// advisory:true with the contract verdict left untouched — CLM can never
+// flip DONE_FAIL to done. Exit 0 = ranking produced, 3 = unverifiable.
+const afterFile = arg('--after');
+if (afterFile) {
+  let contractResult;
+  try {
+    contractResult = JSON.parse(fs.readFileSync(afterFile, 'utf8'));
+  } catch (e) {
+    console.log(JSON.stringify({ advisory: true, unverifiable: { error: 'unverifiable', reason: `could not read --after verdict file ${afterFile}: ${e?.message ?? e}` } }));
+    process.exit(3);
+  }
+  const env = { ...process.env };
+  if (arg('--encoder-gguf')) env.CLM_ENCODER_GGUF = arg('--encoder-gguf');
+  if (arg('--encoder-dir')) env.CLM_ENCODER_DIR = arg('--encoder-dir');
+  if (arg('--ckpt')) env.CLM_CKPT = arg('--ckpt');
+  if (arg('--python')) env.CLM_PYTHON = arg('--python');
+  const result = afterGate({
+    state,
+    candidates,
+    contractResult,
+    backend: backend === 'auto' && process.argv.includes('--fake-embedder') ? 'clm' : backend,
+    env,
+    timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 300000,
+    fakeEmbedder: process.argv.includes('--fake-embedder'),
+  });
+  console.log(JSON.stringify(result));
+  process.exit(result.ranking ? 0 : 3);
 }
 
 let out = null;

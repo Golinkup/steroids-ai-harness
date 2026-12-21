@@ -31,10 +31,10 @@ import { importLib } from "./paths.mjs";
 import { buildLessons, renderLessons, readJsonl, GATE_FAIL_FILE, recordGateFail } from "./lessons.mjs";
 import { probePair, recordProbe, describeProbe, PROBE_FILE } from "./probe.mjs";
 import { rulesSnippet } from "./core/rules-core.mjs";
-import { discoverSkills, findSkill, recordSkillLoad } from "./core/skills.mjs";
+import { discoverSkills, findSkill, recordSkillLoad, exportSkill, importSkills } from "./core/skills.mjs";
 import { AgentMemory } from "./core/memory.mjs";
 import { createConsolidation } from "./core/consolidation.mjs";
-import { evidencePathFor, readEvidence, evidenceStatus, comparePathFor, parityStatus, imageProofOf, sha256Of } from "./evidence.mjs";
+import { evidencePathFor, readEvidence, evidenceStatus, comparePathFor, parityStatus, imageProofOf, sha256Of, snapshotMcpServer } from "./evidence.mjs";
 import { spawnSync } from "node:child_process";
 import { checkSpec, pinStatus } from "./auto-rate.mjs";
 import path from "node:path";
@@ -42,6 +42,9 @@ import { CONTRACT_FILE, loadContract, lockStatus, projectRoot } from "./done/con
 import { verifyContract, renderSummary } from "./done/verify.mjs";
 import { createCtx, contextEvent, promptEvent, runHooks } from "./ctx-shim.mjs";
 import { randomUUID as uuidv4 } from 'node:crypto';
+import { createColors, paintVerdict } from "./cli-color.mjs";
+import { parseWatchArgs, watchLoop, watchUsage, watchJsonResult, formatWatchLine } from "./watch.mjs";
+import { clmAvailability, afterGate, rankTrajectories } from "./core/after-gate.mjs";
 
 // ../.. consumer: evals/ lives beside the harness on a host, beside harness/ here.
 const { activeState, verify, taskPolicy, taskFileFor, writeTask, taskFingerprint, LEDGER_FILE } =
@@ -72,7 +75,11 @@ const PLUGIN_DIR = path.join(HERE, "plugins");
 // OpenCode may be holding.
 process.env.LAYA_REASON_PORT ||= "18767";
 
-const argv = process.argv.slice(2);
+const rawArgv = process.argv.slice(2);
+// --plain is a global output flag: strip it before command dispatch so
+// `steroids --plain status` and `steroids status --plain` both work.
+const argv = rawArgv.filter((a) => a !== "--plain");
+const colors = createColors({ argv: rawArgv, env: process.env });
 // Local-first by default: the remote VM gate is opt-in (set VM_HOST=user@host to enable it).
 if (!process.env.VM_HOST && process.env.HARNESS_LOCAL_GATE === undefined) process.env.HARNESS_LOCAL_GATE = "1";
 const command = argv[0] ?? "status";
@@ -690,6 +697,20 @@ async function runEvalCommand(subcommand) {
         console.log(rest.includes('--json') ? JSON.stringify(pilot, null, 2) : renderPilotTable(pilot));
         process.exit(pilot.criteria.passed ? 0 : 1);
       }
+      if (evalFlag('suite') === 'compare') {
+        // Cross-harness comparison runner (bare vs steroids, scripted offline):
+        // the judge is always the fixture's executed check. Exit 0 on a
+        // completed run; config errors exit 2 with the reason on stderr.
+        try {
+          const { runComparison } = await import(path.join(HERE, '..', 'evals', 'compare-harnesses.mjs'));
+          const report = await runComparison();
+          console.log(rest.includes('--json') ? JSON.stringify(report, null, 2) : report.markdown);
+          process.exit(0);
+        } catch (e) {
+          console.error(`eval run --suite compare: ${e?.message ?? e}`);
+          process.exit(2);
+        }
+      }
       // Generic baseline-vs-candidate LLM evals stay honestly unverifiable:
       // no calibrated executor/judge is configured for arbitrary commands.
       // EvaluationHarness.executeAgent is real (spawns caseDef.agentCommand)
@@ -709,10 +730,13 @@ async function runEvalCommand(subcommand) {
         profileNote = `profile: ${absProfile}`;
       } catch { /* missing profile = no evidence, checks fail honestly */ }
       const report = ABCChecklist.runFullChecklist(benchmark);
-      console.log(profileNote);
-      console.log(`ABC checklist: ${report.passedChecks}/${report.totalChecks} passed — verdict ${report.verdict}`);
-      console.log(`  outcome validity ${report.outcomeValidity.passed}/${report.outcomeValidity.total} · task validity ${report.taskValidity.passed}/${report.taskValidity.total} · reporting ${report.reporting.passed}/${report.reporting.total}`);
-      if (rest.includes('--json')) console.log(JSON.stringify(report, null, 2));
+      if (rest.includes('--json')) {
+        console.log(JSON.stringify(report, null, 2));
+      } else {
+        console.log(profileNote);
+        console.log(`ABC checklist: ${report.passedChecks}/${report.totalChecks} passed — verdict ${report.verdict}`);
+        console.log(`  outcome validity ${report.outcomeValidity.passed}/${report.outcomeValidity.total} · task validity ${report.taskValidity.passed}/${report.taskValidity.total} · reporting ${report.reporting.passed}/${report.reporting.total}`);
+      }
       process.exit(report.verdict === 'PASS' ? 0 : 1);
       break;
     }
@@ -738,14 +762,27 @@ async function runEvalCommand(subcommand) {
       }
       for (const c of checks) console.log(`${c.passed ? '✓' : '✗'} ${c.name} — ${c.detail}`);
       const passed = checks.every((c) => c.passed);
+      if (rest.includes('--explain')) {
+        // Deterministic score breakdown of this exact checks array; the total
+        // is reconciled to the same 1/n arithmetic as the verdict above.
+        const { runCodeExplainCli } = await import(path.join(HERE, '..', 'evals', 'score-explain.mjs'));
+        const out = runCodeExplainCli({ contract: parsed, verifyReport: { checks }, json: rest.includes('--json') });
+        if (out.stdout) console.log(out.stdout);
+        if (out.stderr) console.error(out.stderr);
+        process.exit(out.exitCode);
+      }
       console.log(`eval code: ${passed ? 'PASS' : 'FAIL'} (${checks.filter((c) => c.passed).length}/${checks.length})`);
       process.exit(passed ? 0 : 1);
       break;
     }
     case 'llm-judge': {
-      console.error('eval llm-judge: unverifiable — no calibrated judge configured (see evals/llm-judge.mjs). Exit 3, not a pass.');
-      process.exit(3);
-      break;
+      // Vega-routed rubric judge: exits 3 with an honest reason whenever the
+      // judge cannot be produced (missing flags, bad rubric, gateway down).
+      const { runLLMJudgeCli } = await import(path.join(HERE, '..', 'evals', 'llm-judge.mjs'));
+      const out = await runLLMJudgeCli(rest);
+      if (out.stdout) console.log(out.stdout);
+      if (out.stderr) console.error(out.stderr);
+      process.exit(out.exitCode);
     }
     case 'agent-judge': {
       const resultsPath = evalFlag('results');
@@ -777,7 +814,7 @@ async function runEvalCommand(subcommand) {
       break;
     }
     default:
-      console.error('Usage: run.mjs eval <run|abc|code|llm-judge|agent-judge>\n  eval run --suite pilot [--json] [--no-vega]     measured weak-executor pilot (alone vs done-loop), exit 0 iff pre-registered criteria pass\n  eval agent-judge --results <pilot.json> [--json]  executed-evidence judge over pilot results\n  eval abc [--benchmark <profile.json>] [--json]   exit 0 only if every ABC check passes\n  eval code                                       validate the project contract deterministically');
+      console.error('Usage: run.mjs eval <run|abc|code|llm-judge|agent-judge>\n  eval run --suite pilot [--json] [--no-vega]     measured weak-executor pilot (alone vs done-loop), exit 0 iff pre-registered criteria pass\n  eval run --suite compare [--json]                cross-harness comparison (bare vs steroids, scripted), exit 0 on a completed run\n  eval agent-judge --results <pilot.json> [--json]  executed-evidence judge over pilot results\n  eval abc [--benchmark <profile.json>] [--json]   exit 0 only if every ABC check passes\n  eval code [--json] [--explain]                    validate the project contract deterministically\n  eval llm-judge --rubric <file> --task <text> --output <text> [--json] [--explain]   Vega-routed rubric judge (exit 3 unverifiable)');
       process.exit(64);
   }
 }
@@ -835,6 +872,7 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
 
   Enforcement (the core):
     done            contracts: init --preset, verify, lock, install, hook, loop, status
+    watch           debounced verify-on-change dev loop (--once = run once, CI-safe)
     init-all        monorepo: per-package contracts + one root contract of contracts
     gate | status   the local gate: cached verdict, stale after 15 min, fails closed
     evidence        what the harness captured itself — screenshots + sha256, readable
@@ -845,7 +883,7 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
     memory          memory stats / record / recall across projects
     context         pack rules + lessons + gate state into a prompt-ready block
     probe           TAP probes: score a session's claims against executed evidence
-    eval            judge & score sessions (code evaluators, LLM judge, checklists)
+    eval            judge & score sessions (code evaluators, LLM/agent judges, compare, checklists)
 
   Sessions & orchestration:
     sessions        sessions seen by the harness        pin   pin a session for follow-up
@@ -860,10 +898,14 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
   Quality & craft:
     craft           characterize → improve → verify, in one command
     compare         two runs, identical conditions — what actually changed
-    skill           list / show / load skills from .steroids/skills + .agents/skills (+ global roots)
+    skill           list / show / load / import / export skills from .steroids/skills + .agents/skills (+ global roots)
     doctor          environment + integration health; exit code is CI-safe
     steroids bridge [--json]   same LLM as Steroids: provider env + MCP connect plan (read-only)
     audit           self-audit battery: chain + docs + pool + worker + ledger
+    after           advisory CLM After-gate (advisory ranking; never flips the contract verdict)
+
+  MCP:
+    mcp:join        basic-memory join over MCP: status, capabilities, tools, resources, prompts, templates, call, read, snapshot
 
   Start here:
     steroids done init --preset node      # write a contract for this project
@@ -953,8 +995,57 @@ switch (command) {
     // trace, which is the only skill evidence laya-rate accepts.
     const sub = process.argv[3];
     if (!sub || sub.startsWith("--")) {
-      console.error("usage: run.mjs skill <name> [--session <id>] | skill list [--json] [--all|--global] | skill show <name> [--json]");
+      console.error("usage: run.mjs skill <name> [--session <id>] | skill list [--json] [--all|--global] | skill show <name> [--json] | skill import <bundle.json|plugin-dir> [--target <dir>] [--overwrite] [--dry-run] [--json] | skill export <name> [--out <file>] [--json]");
       process.exit(64);
+    }
+    if (sub === "import") {
+      // Fail-closed import: the bundle (or plugin dir) is validated and
+      // re-rendered before anything is written. Conflicts exit 2; a total
+      // failure exits 2 as well with the reason on stderr.
+      const input = rest[1];
+      if (!input || input.startsWith("--")) {
+        console.error("usage: run.mjs skill import <bundle.json|plugin-dir> [--target <dir>] [--overwrite] [--dry-run] [--json]");
+        process.exit(64);
+      }
+      const target = flag("target") || ".steroids/skills";
+      const overwrite = rest.includes("--overwrite");
+      const dryRun = rest.includes("--dry-run");
+      let result;
+      try {
+        result = importSkills(input, { root, home: HOME, target, overwrite, dryRun });
+      } catch (e) {
+        console.error(`skill import: ${e?.message ?? e}`);
+        process.exit(2);
+      }
+      if (rest.includes("--json")) {
+        console.log(JSON.stringify({ dryRun, imported: result.imported, skipped: result.skipped, conflicts: result.conflicts }, null, 2));
+      } else {
+        for (const item of result.imported) console.log(`imported: ${item.slug} -> ${item.path}`);
+        for (const item of result.skipped) console.log(`skipped: ${item.slug ?? "(unknown)"} - ${item.reason}`);
+        for (const item of result.conflicts) console.error(`conflict: ${item.slug} - ${item.reason} (${item.path})`);
+      }
+      if (result.conflicts.length) process.exit(2);
+      if (result.skipped.length) process.exit(1);
+      break;
+    }
+    if (sub === "export") {
+      const name = rest[1];
+      if (!name || name.startsWith("--")) {
+        console.error("usage: run.mjs skill export <name> [--out <file>] [--json]");
+        process.exit(64);
+      }
+      const out = flag("out");
+      let bundle;
+      try {
+        bundle = exportSkill(name, { root, home: HOME, out });
+      } catch (e) {
+        console.error(`skill export: ${e?.message ?? e}`);
+        process.exit(2);
+      }
+      // The bundle IS the export: stdout always carries it, --json is accepted
+      // for explicitness and --out also writes it to the named file.
+      console.log(JSON.stringify(bundle, null, 2));
+      break;
     }
     if (sub === "list") {
       const scope = rest.includes("--all") ? "all" : rest.includes("--global") ? "global" : "project";
@@ -1088,7 +1179,8 @@ switch (command) {
         try { const buf = readFileSync(p); files.push({ path: p, bytes: buf.length, sha256: sha256Of(buf) }); } catch { /* skip unreadable */ }
       };
       for (const n of readdirSync(TASK_DIR)) if (n.endsWith(".evidence.json")) add(path.join(TASK_DIR, n));
-      for (const e of [...seen]) {
+      const seenSnapshot = Array.from(seen);
+      for (const e of seenSnapshot) {
         try { for (const s of (JSON.parse(readFileSync(e, "utf8"))?.screenshots || [])) if (s?.path) add(s.path); } catch { /* not json */ }
       }
       console.log(JSON.stringify({ files, count: files.length }, null, 2));
@@ -1427,10 +1519,10 @@ switch (command) {
       if (event.effect === "deny") denied = event.message ?? `denied: ${targets[0]}`;
     }
     if (denied) {
-      console.error(`BLOCKED ${denied}`);
+      console.error(`${colors.red("BLOCKED")} ${denied}`);
       process.exit(2);
     }
-    console.log(`ALLOW ${action} ${targets.join(" ")}`);
+    console.log(`${colors.green("ALLOW")} ${action} ${targets.join(" ")}`);
     break;
   }
 
@@ -1496,14 +1588,58 @@ switch (command) {
     ].filter(Boolean).join(" | ");
 
     const localV = localVerdict({ task, policy, pin: pinCheck, below, proseOpen, pendingHuman, evidence, parity });
+    const jsonMode = rest.includes("--json");
+    const required = flag('require-task');
+    const requiredFailed = Boolean(required && (!task.active || task.task.id !== required || !pinCheck.pinned));
 
     if (command === "status") {
-      console.log(`${localV.label}${localV.reason ? ` (${localV.reason})` : ""} | ${local}${evidenceLine ? ` | ${evidenceLine}` : ""} | ${simSummary()}`);
+      if (jsonMode) {
+        console.log(JSON.stringify({
+          verdict: localV.label,
+          open: localV.open === true,
+          reason: localV.reason ?? null,
+          task: task.active ? {
+            id: task.task.id, score: task.score, threshold: policy.threshold,
+            pinned: Boolean(pinCheck.pinned), pinOk: pinCheck.ok === true,
+          } : null,
+          evidence: evidence ? { ok: evidence.ok === true, reason: evidence.reason ?? null } : null,
+          parity: parity ? { ok: parity.ok === true, reason: parity.reason ?? null } : null,
+          humanPending: pendingHuman,
+          sim: simSummary(),
+        }, null, 2));
+        break;
+      }
+      console.log(`${paintVerdict(colors, localV.label)}${localV.reason ? ` (${localV.reason})` : ""} | ${local}${evidenceLine ? ` | ${evidenceLine}` : ""} | ${simSummary()}`);
+      break;
+    }
+
+    if (jsonMode) {
+      const verdict = localGateOpen({ task, policy, pin: pinCheck, below, proseOpen, pendingHuman, evidence, parity });
+      const open = !requiredFailed && verdict.open === true;
+      if (localV.label === "LOCAL_FAIL") {
+        try { recordGateFail({ reason: localV.reason, taskId: task.task?.id ?? null, score: task.score ?? null, threshold: policy.threshold }); } catch { /* ledger is best-effort */ }
+      }
+      console.log(JSON.stringify({
+        verdict: localV.label,
+        open,
+        reason: requiredFailed
+          ? `required task ${required}: no active approved task with that id`
+          : (localV.reason ?? verdict.reason ?? null),
+        taskId: task.active ? task.task.id : null,
+        score: task.active ? task.score : null,
+        threshold: policy.threshold ?? null,
+        pinned: Boolean(pinCheck.pinned),
+        evidence: evidence ? { ok: evidence.ok === true, reason: evidence.reason ?? null } : null,
+        parity: parity ? { ok: parity.ok === true, reason: parity.reason ?? null } : null,
+        humanPending: pendingHuman,
+        requiredTask: required ?? null,
+      }, null, 2));
+      if (!open) process.exit(1);
       break;
     }
 
     console.log(`LOCAL: ${local}`);
-    console.log(`LOCAL_VERDICT: ${localV.label}${localV.reason ? ` — ${localV.reason}` : localV.taskId ? ` — task ${localV.taskId} ${localV.score}/${localV.threshold}` : ""}`);
+    console.log(`LOCAL_VERDICT: ${paintVerdict(colors, localV.label)}${localV.reason ? ` — ${localV.reason}` : localV.taskId ? ` — task ${localV.taskId} ${localV.score}/${localV.threshold}` : ""}`);
     // Reflexion: a LOCAL_FAIL is written down once, here, so the next context
     // injects the reason instead of the agent rediscovering it. Recording
     // never changes the verdict and never throws into the gate.
@@ -1512,9 +1648,10 @@ switch (command) {
     }
     // `tick` uses this: an inactive or unapproved task must not let the
     // queue finish an item. The gate is local-only now (no VM verdict).
-    const required = flag('require-task');
-    if (required && (!task.active || task.task.id !== required || !pinCheck.pinned)) {
-      console.log(`GATE CLOSED (required task ${required}): no active approved task with that id`);
+    if (requiredFailed) {
+      console.log(colors.enabled
+        ? `${paintVerdict(colors, "GATE CLOSED")} (required task ${required}): no active approved task with that id`
+        : `GATE CLOSED (required task ${required}): no active approved task with that id`);
       process.exit(1);
     }
     // Local-only verdict (VM removed 2026-12-14): approved pin + score at
@@ -1522,14 +1659,14 @@ switch (command) {
     // only gate path now; HARNESS_LOCAL_GATE is accepted but no longer needed.
     const verdict = localGateOpen({ task, policy, pin: pinCheck, below, proseOpen, pendingHuman, evidence, parity });
     if (!verdict.open) {
-      console.log(`GATE CLOSED (local verdict): ${verdict.reason}`);
+      console.log(`${paintVerdict(colors, "GATE CLOSED")} (local verdict): ${verdict.reason}`);
       if (evidence && !evidence.ok) console.log(`RUN: node "$HOME/.steroids/harness/run.mjs" evidence${pinned.sessionID ? ` --session ${pinned.sessionID}` : ""}`);
       if (parity && !parity.ok) console.log(`RUN: node "$HOME/.steroids/harness/run.mjs" compare --target <url> --build <url>${pinned.sessionID ? ` --session ${pinned.sessionID}` : ""}`);
       if (proseOpen) console.log(`RUN: node ~/bin/steroids-queue.mjs ack <task-id>${pinned.sessionID ? `   # session ${pinned.sessionID}` : ""}`);
       if (pinCheck.pinned && !pinCheck.ok) console.log(`RUN: node "$HOME/bin/steroids-queue.mjs" approve <id>  # re-approve the changed task`);
       process.exit(1);
     }
-    console.log(`GATE OPEN (local verdict): task ${verdict.taskId} ${verdict.score}/${verdict.threshold}${evidence ? " + evidence" : ""}${parity ? " + parity" : ""}`);
+    console.log(`${paintVerdict(colors, "GATE OPEN")} (local verdict): task ${verdict.taskId} ${verdict.score}/${verdict.threshold}${evidence ? " + evidence" : ""}${parity ? " + parity" : ""}`);
     break;
   }
 
@@ -1640,22 +1777,292 @@ switch (command) {
   }
 
   case "watch": {
-    const once = rest.includes("--once");
-    if (!once) {
-      console.error("usage: run.mjs watch --once   # run done verify once, exit 0 on DONE_PASS, 1 on DONE_FAIL");
+    const opts = parseWatchArgs(rest, process.env);
+    if (opts.help) {
+      console.log(watchUsage());
+      break;
+    }
+    if (opts.error) {
+      console.error(`watch: ${opts.error}`);
+      console.error(watchUsage());
       process.exit(64);
     }
-    // --once runs done verify exactly once and exits. No long-running watcher
-    // is started, so this is safe to use in scripts and CI.
-    const loaded = loadContract(root);
-    if (!loaded.exists) { console.error(`No ${CONTRACT_FILE} here. Create one: done init`); process.exit(2); }
-    if (!loaded.ok) { console.error(`Invalid contract:\n  - ${loaded.errors.join("\n  - ")}`); process.exit(2); }
-    const report = await verifyContract(loaded.contract, root);
-    const tampered = lockStatus(root, loaded.fingerprint) === "tampered";
-    const verdict = tampered ? "DONE_TAMPERED" : report.verdict;
-    console.log(renderSummary(report));
-    console.log(`\n${verdict}`);
-    process.exit(tampered ? 4 : { DONE_PASS: 0, DONE_FAIL: 1 }[verdict] ?? 1);
+    const exitFor = (verdict, tampered) =>
+      tampered ? 4 : ({ DONE_PASS: 0, DONE_FAIL: 1 }[verdict] ?? 1);
+    const verifyOnce = async () => {
+      const loaded = loadContract(root);
+      if (!loaded.exists) {
+        console.error(`No ${CONTRACT_FILE} here. Create one: done init`);
+        return { verdict: "NO_CONTRACT", tampered: false, exitCode: 2, report: null, goal: null, fatal: true };
+      }
+      if (!loaded.ok) {
+        console.error(`Invalid contract:\n  - ${loaded.errors.join("\n  - ")}`);
+        return { verdict: "INVALID_CONTRACT", tampered: false, exitCode: 2, report: null, goal: null, fatal: true };
+      }
+      const report = await verifyContract(loaded.contract, root);
+      const tampered = lockStatus(root, loaded.fingerprint) === "tampered";
+      const verdict = tampered ? "DONE_TAMPERED" : report.verdict;
+      return {
+        verdict, tampered, exitCode: exitFor(verdict, tampered), report,
+        goal: loaded.contract.goal ?? null,
+      };
+    };
+
+    if (opts.once) {
+      // --once keeps the original byte-compatible output: summary + verdict.
+      // No long-running watcher is started, so this is safe in scripts and CI.
+      const loaded = loadContract(root);
+      if (!loaded.exists) { console.error(`No ${CONTRACT_FILE} here. Create one: done init`); process.exit(2); }
+      if (!loaded.ok) { console.error(`Invalid contract:\n  - ${loaded.errors.join("\n  - ")}`); process.exit(2); }
+      const report = await verifyContract(loaded.contract, root);
+      const tampered = lockStatus(root, loaded.fingerprint) === "tampered";
+      const verdict = tampered ? "DONE_TAMPERED" : report.verdict;
+      const exitCode = exitFor(verdict, tampered);
+      if (opts.json) {
+        console.log(JSON.stringify(watchJsonResult({
+          run: 1,
+          result: { verdict, tampered, exitCode, report, goal: loaded.contract.goal ?? null },
+        }), null, 2));
+      } else {
+        console.log(renderSummary(report));
+        console.log(`\n${verdict}`);
+      }
+      process.exit(exitCode);
+      break;
+    }
+
+    // Preflight the contract so a missing/invalid one exits 2 immediately,
+    // matching --once. Then watch files and re-verify after each quiet window.
+    const preflight = loadContract(root);
+    if (!preflight.exists) { console.error(`No ${CONTRACT_FILE} here. Create one: done init`); process.exit(2); }
+    if (!preflight.ok) { console.error(`Invalid contract:\n  - ${preflight.errors.join("\n  - ")}`); process.exit(2); }
+
+    const reportResult = (res, { run } = {}) => {
+      if (opts.json) {
+        console.log(JSON.stringify(watchJsonResult({ run: run ?? 1, result: res })));
+        return;
+      }
+      if (res.report) {
+        console.log(formatWatchLine({ result: res, colors }));
+      } else if (res.error) {
+        console.error(`watch: ${res.error}`);
+      } else if (res.verdict === "NO_CONTRACT") {
+        console.error(`watch: no ${CONTRACT_FILE} — run done init`);
+      } else if (res.verdict === "INVALID_CONTRACT") {
+        console.error("watch: invalid contract");
+      }
+    };
+
+    let results;
+    try {
+      results = await watchLoop({
+        root,
+        debounceMs: opts.debounceMs,
+        maxRuns: opts.maxRuns,
+        runOnce: () => verifyOnce(),
+        onResult: reportResult,
+      });
+    } catch (error) {
+      console.error(`watch: cannot watch ${root}: ${error?.message ?? error}`);
+      process.exit(2);
+    }
+    const last = results.at(-1);
+    process.exit(last?.exitCode ?? 1);
+    break;
+  }
+
+  case "after": {
+    // Advisory CLM After-gate (docs/after-gate.md): the executed done-contract
+    // stays the only source of truth; CLM output is advisory and never flips
+    // its verdict. No model load unless a ranking is requested.
+    const afterUsage = () => {
+      console.error("usage: run.mjs after --status | after --state <text>|--state-file <path> --candidate <text>... [--backend auto|clm|vega] [--after <verify.json>] [--json]");
+      console.error("       --after <verify.json> attaches the advisory ranking to an executed contract result file ({verdict:...}). The contract verdict is echoed, never flipped.");
+      process.exit(64);
+    };
+    const statusMode = rest.includes("--status");
+    if (statusMode) {
+      // Availability only: pure file/venv checks, no model load, exit 0/3.
+      const availability = clmAvailability({ env: process.env, home: HOME });
+      console.log(JSON.stringify(availability, null, 2));
+      process.exit(availability.available ? 0 : 3);
+    }
+    const backend = flag("backend") || "auto";
+    if (!["auto", "clm", "vega"].includes(backend)) {
+      console.error(`after: unknown backend "${backend}" (expected auto|clm|vega)`);
+      process.exit(64);
+    }
+    const candidates = [];
+    for (let i = 0; i < rest.length; i += 1) {
+      if (rest[i] === "--candidate") {
+        if (i + 1 >= rest.length) {
+          afterUsage();
+        }
+        candidates.push(rest[i + 1]);
+        i += 1;
+      } else if (rest[i].startsWith("--candidate=")) {
+        candidates.push(rest[i].slice("--candidate=".length));
+      }
+    }
+    const afterPath = flag("after");
+    let state;
+    const stateFile = flag("state-file");
+    if (stateFile) {
+      try {
+        state = readFileSync(path.resolve(stateFile), "utf8").trim();
+      } catch (e) {
+        console.error(`after: cannot read state file: ${e?.message ?? e}`);
+        process.exit(64);
+      }
+    } else {
+      state = flag("state");
+    }
+    if (!String(state ?? "").trim()) afterUsage();
+    if (!candidates.length) afterUsage();
+    if (afterPath) {
+      // Attach the advisory ranking to the executed contract result; the
+      // verdict is echoed, never flipped, by afterGate().
+      let contractResult;
+      try {
+        contractResult = JSON.parse(readFileSync(path.resolve(afterPath), "utf8"));
+      } catch (e) {
+        console.error(`after: cannot parse contract result: ${e?.message ?? e}`);
+        process.exit(64);
+      }
+      const out = await afterGate({ state, candidates, contractResult, backend, timeoutMs: 300000, env: process.env });
+      console.log(JSON.stringify(out, null, 2));
+      process.exit(out.ranking ? 0 : 3);
+    }
+    const out = rankTrajectories({ state, candidates, backend, env: process.env });
+    console.log(JSON.stringify(out, null, 2));
+    process.exit(out.ranked ? 0 : 3);
+    break;
+  }
+
+  case "mcp:join": {
+    // Join Basic Memory over MCP stdio (AGPL-3.0 server, protocol only — no
+    // Basic Memory code is copied into this repo). Every subcommand is
+    // fail-closed: on any error the command prints a clear reason to stderr
+    // and exits 3 (never prints fake content); unavailable joins report a
+    // clear 'basic-memory unavailable' reason instead of crashing.
+    const { ServerRegistry } = await import("./core/server-registry.mjs");
+    const { basicMemoryStatus, basicMemoryConfig, connectBasicMemory, listMcpItems, callMcpTool, readMcpResource } = await import("./core/mcp-client.mjs");
+    const { snapshotMcpServer } = await import("./evidence.mjs");
+    const sub = rest[0] || "status";
+    const usage = () => {
+      console.error("usage: run.mjs mcp:join <status|capabilities|tools|resources|prompts|templates|call|read|snapshot>");
+      console.error("       call --tool <name> [--args <json>] · read --uri <uri> · snapshot [--out <file>] [--json]");
+      process.exit(64);
+    };
+    if (sub === "status") {
+      const status = basicMemoryStatus({ env: process.env, home: HOME });
+      console.log(JSON.stringify(status, null, 2));
+      process.exit(status.available ? 0 : 3);
+    }
+    if (!["capabilities", "tools", "resources", "prompts", "templates", "call", "read", "snapshot"].includes(sub)) {
+      usage();
+    }
+    const registry = new ServerRegistry();
+    const shutdown = async () => { try { await registry.shutdown(); } catch { /* best-effort cleanup */ } };
+    try {
+      let exitCode = 3;
+      let payload = null;
+      let reason = null;
+      const warn = (e) => { reason = e?.message ?? String(e); };
+      const joined = await connectBasicMemory(registry, { env: process.env, home: HOME });
+      if (!joined.ok || !joined.connected) {
+        reason = joined.reason || "basic-memory unavailable";
+      } else {
+        try {
+          const server = joined.server;
+          const client = server.client;
+          if (sub === "capabilities") {
+            payload = {
+              server: {
+                name: server.config?.name ?? "basic-memory",
+                source: server.config?.source ?? null,
+                serverInfo: server.serverInfo ?? null,
+                protocolVersion: server.protocolVersion ?? null,
+                capabilities: server.capabilities ?? null,
+              },
+              tools: (server.tools || []).slice(),
+              resources: (server.resources || []).slice(),
+              resourceTemplates: (server.resourceTemplates || []).slice(),
+              prompts: (server.prompts || []).slice(),
+              counts: {
+                tools: (server.tools || []).length,
+                resources: (server.resources || []).length,
+                resourceTemplates: (server.resourceTemplates || []).length,
+                prompts: (server.prompts || []).length,
+              },
+            };
+            exitCode = 0;
+          } else if (sub === "tools" || sub === "resources" || sub === "prompts" || sub === "templates") {
+            const bySub = {
+              tools: { method: "tools/list", key: "tools", itemKey: "tools" },
+              resources: { method: "resources/list", key: "resources", itemKey: "resources" },
+              prompts: { method: "prompts/list", key: "prompts", itemKey: "prompts" },
+              templates: { method: "resources/templates/list", key: "resourceTemplates", itemKey: "resourceTemplates" },
+            };
+            const { method, key, itemKey } = bySub[sub];
+            const list = await listMcpItems(client, method, key, {});
+            if (!list.supported) {
+              reason = `${method} not supported by the server`;
+            } else {
+              payload = { server: "basic-memory", [itemKey]: list.items, count: list.items.length, truncated: list.truncated };
+              exitCode = 0;
+            }
+          } else if (sub === "call") {
+            const tool = flag("tool");
+            if (!tool || tool.startsWith("--")) {
+              console.error("usage: run.mjs mcp:join call --tool <name> [--args <json>]");
+              await shutdown();
+              process.exit(64);
+            }
+            const argsRaw = flag("args");
+            let args = {};
+            if (argsRaw) {
+              try { args = JSON.parse(argsRaw); } catch (e) {
+                console.error(`mcp:join call: --args is not valid JSON: ${e?.message ?? e}`);
+                await shutdown();
+                process.exit(64);
+              }
+            }
+            const result = await callMcpTool(client, tool, args);
+            payload = result;
+            exitCode = result?.isError ? 3 : 0;
+          } else if (sub === "read") {
+            const uri = flag("uri");
+            if (!uri || uri.startsWith("--")) {
+              console.error("usage: run.mjs mcp:join read --uri <uri>");
+              await shutdown();
+              process.exit(64);
+            }
+            const contents = await readMcpResource(client, uri);
+            payload = { uri, contents, count: contents.length };
+            exitCode = 0;
+          } else if (sub === "snapshot") {
+            const outFile = flag("out");
+            const res = await snapshotMcpServer(registry, { serverName: "basic-memory", home: HOME, ...(outFile ? { outFile } : {}) });
+            payload = res.ok
+              ? { ok: true, file: res.file, manifestSha256: res.manifestSha256 }
+              : { ok: false, reason: res.reason };
+            if (!res.ok) reason = res.reason;
+            exitCode = res.ok ? 0 : 3;
+          }
+        } catch (e) {
+          warn(e);
+        }
+      }
+      if (payload !== null) console.log(JSON.stringify(payload, null, 2));
+      if (reason) console.error(`mcp:join ${sub}: ${reason}`);
+      await shutdown();
+      process.exit(exitCode);
+    } catch (e) {
+      await shutdown();
+      console.error(`mcp:join ${sub}: ${e?.message ?? e}`);
+      process.exit(3);
+    }
     break;
   }
 

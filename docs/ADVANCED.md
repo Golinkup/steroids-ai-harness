@@ -182,6 +182,32 @@ node harness/run.mjs mcp:capabilities                            # Tools + Resou
 node harness/run.mjs mcp:inspect                                 # Full MCP surface
 ```
 
+### Join Basic Memory over MCP (no code copied)
+Basic Memory is AGPL-3.0; the harness stays MIT and **joins it over MCP stdio**
+instead of copying or vendoring its Python code. `harness/core/mcp-client.mjs`
+resolves an installed `basic-memory` binary (explicit `command`, env override,
+PATH, local `.venv`, or `uv run --offline`), builds a `ServerRegistry` stdio
+config with `env` overrides, and fails closed when nothing is installed.
+
+- MCP tool: `basic_memory` in `harness/mcp-server.mjs` — actions `status`,
+  `capabilities`, `tools`, `resources`, `prompts`, `call`, `read`, `snapshot`.
+- Module: `basicMemoryConfig({ command, args, env, ... })`,
+  `registerBasicMemory(registry, opts)`, `connectBasicMemory(registry, opts)`.
+- Evidence: `snapshotMcpServer(source, { serverName, outFile, now })` in
+  `harness/evidence.mjs` captures resources, templates and prompts with a
+  sha256 manifest; a dead or broken server returns `{ ok: false, reason }` and
+  writes nothing. `verifyMcpSnapshot(snapshot)` re-checks the manifest.
+- `BASIC_MEMORY_AUTO_UPDATE` is pinned to `false` by default so a join never
+  checks for updates over the network; pass `env.BASIC_MEMORY_AUTO_UPDATE` to
+  override. `ServerRegistry` merges `config.env` over `process.env`.
+- Limitations: Basic Memory is not bundled (Python 3.12+ and its own config are
+  required); only stdio is joined; snapshots store metadata plus bounded text
+  (default 4096 bytes per resource, hash over the full response), not blobs or
+  prompt bodies.
+
+Full details, tool/action examples, snapshot shape and proposed CLI wiring:
+[docs/mcp-join.md](mcp-join.md).
+
 ### Server Registry
 ```bash
 node harness/run.mjs server list                                 # All registered servers

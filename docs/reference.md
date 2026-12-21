@@ -143,12 +143,22 @@ probe --a "<cmd>" --b "<cmd>" [--name <id>] [--cwd <dir>] [--timeout <ms>]
 
 ```
 eval abc [--benchmark <profile.json>] [--json]   # exit 0 only if every ABC check passes
-eval code                                        # validate steroids.contract.json deterministically
+eval code [--json] [--explain]                    # validate steroids.contract.json deterministically; --explain prints a per-check score breakdown
 eval run --suite pilot [--json] [--no-vega]      # measured weak-executor pilot: alone vs done-loop, executed judge; exit 0 iff pre-registered criteria pass (docs/pilot-results-2026-12-14.md)
+eval run --suite compare [--json]                # cross-harness comparison (bare vs steroids, scripted offline); prints the markdown leaderboard (or --json report); exit 0 on a completed run, non-zero on config error
 eval agent-judge --results <pilot.json> [--json] # executed-evidence judge over pilot results (loop arms must all agree)
 eval run                                         # exit 3: generic LLM-vs-LLM not configured — never a fake pass
-eval llm-judge                                   # exit 3: unverifiable until a calibrated judge is configured
+eval llm-judge --rubric <file> --task <text> --output <text> [--json] [--explain]
+                                                  # Vega-routed rubric judge; exit 0 on a validated verdict, 3 unverifiable
 ```
+
+`eval llm-judge` routes all judging through the local Vega gateway
+(`LOCAL_JEV_PORT`, default `8766`) and fails closed — missing flags, an
+invalid rubric, an unreachable gateway or a withheld verdict all exit 3
+with an honest "unverifiable" diagnostic, never a fake score. `eval run --suite compare`
+runs the fixtures in `evals/compare-harnesses.mjs` (bare vs steroids, offline
+by default, `COMPARE_LIVE=1` + `STEROIDS_EVAL_MODEL=<model>` for the live
+arm) and prints the leaderboard as markdown by default.
 
 `eval code` reads `steroids.contract.json` from the current directory
 (no harness-repo fallback), exits 0/1 on parse+normalize results, and 3
@@ -248,6 +258,31 @@ support flags). No arguments.
 Identify the MCP server: name, version, protocol version, and
 capabilities, as JSON. No arguments.
 
+## mcp:join
+
+Join Basic Memory over MCP stdio (AGPL-3.0 server, protocol only — no Basic
+Memory code is copied into this repo). Basic Memory is not bundled; the join
+resolves a local executable or project checkout, exactly like the MCP tool
+in [mcp-join.md](mcp-join.md). Every subcommand is fail-closed: on any error the
+command prints a clear reason to stderr and exits 3 (never prints fake
+content), and an unavailable join reports a clear `basic-memory unavailable`
+reason.
+
+```
+mcp:join status                     # availability only, no spawn (exit 0 available / 3 otherwise)
+mcp:join capabilities               # connect, print server info + tool/resource/prompt names
+mcp:join tools                      # tools/list items as JSON
+mcp:join resources                  # resources/list items as JSON
+mcp:join prompts                    # prompts/list items as JSON
+mcp:join templates                  # resources/templates/list items as JSON
+mcp:join call --tool <name> [--args <json>]
+mcp:join read --uri <uri>
+mcp:join snapshot [--out <file>] [--json]
+```
+
+Exit 0 on a completed join, 3 on any unavailable/unreachable/failed step, 64
+on usage errors.
+
 ## tools
 
 Progressive discovery — search → schema → call — against token bloat:
@@ -312,7 +347,15 @@ honestly; decision authority is `vega`-gated executed checks):
 skill <name> [--session <id>]      load: record only if SKILL.md exists
 skill list [--json] [--all]        project roots; --all adds global roots
 skill show <name> [--json]         metadata + SKILL.md body
+skill export <name> [--out <file>] [--json]   portable steroids-skill-v1 bundle (stdout JSON; --out writes it too)
+skill import <bundle.json|plugin-dir> [--target <dir>] [--overwrite] [--dry-run] [--json]
 ```
+
+`skill import` validates and re-renders the bundle before writing
+`<target>/<slug>/SKILL.md` (default target `.steroids/skills`). Conflicts
+print to stderr and exit 2; skipped items exit 1; a failed import exits 2.
+`skill export` writes the bundle JSON (and `--out <file>`) and exits 2 for
+unknown skills, path-like names and unsupported formats.
 
 Roots: project `.steroids/skills` then `.agents/skills`; global (with
 `--all`) `~/.steroids/skills`, `~/.agents/skills`,
@@ -340,14 +383,44 @@ audit [--since <epoch-ms|ISO-date>]
 
 ## watch
 
-One-shot verify for scripts and CI — runs `done verify` once and exits
-without starting a long-running file watcher:
+Debounced verify-on-change dev loop — and a one-shot mode for scripts and CI.
 
 ```
-watch --once     # exit 0 on DONE_PASS, 1 on DONE_FAIL, 4 tampered, 2 no/invalid contract
+watch                     # loop: re-verify after edits stop landing (.git, .steroids, node_modules, .harness, coverage ignored)
+watch --once              # one-shot: exit 0 on DONE_PASS, 1 on DONE_FAIL, 4 tampered, 2 no/invalid contract
 ```
 
+Flags:
+
+| Flag | Meaning |
+| --- | --- |
+| `--once` | one run, then exit (CI-safe) |
+| `--debounce <ms>` | quiet window before re-verifying (default 250) |
+| `--interval <ms>` | alias for `--debounce` |
+| `--max-runs <n>` | stop after n verification runs; exits with the last verdict code |
+| `--json` | machine-readable one-line JSON result (`event: watch-result`) |
+| `--plain` / `NO_COLOR` | disable ANSI colour |
+
+Loop defaults can also be set with `STEROIDS_WATCH_DEBOUNCE_MS` and
+`STEROIDS_WATCH_MAX_RUNS`. `--once` keeps the original human output (summary + verdict).
 See [watch-mode.md](watch-mode.md).
+
+## after
+
+Advisory CLM After-gate (see [after-gate.md](after-gate.md)):
+
+```
+after --status                                        availability only (no model load), exit 0 available / 3 otherwise
+after --state <text>|--state-file <path> --candidate <text>... [--backend auto|clm|vega] [--json]
+after --after <verify.json> --state <text> --candidate <text>... [--backend ...]
+```
+
+Prints a JSON report (or availability with `--status`) and exits 0 on a ranking
+or available backend, 3 otherwise. `--after <verify.json>` parses the executed
+contract result (`{verdict:...}`) and echoes the contract verdict through the
+advisory ranking — CLM is advisory only and never flips, weakens or overrides
+the executed done-contract verdict, which stays the single source of truth.
+Usage errors exit 64.
 
 ## steroids
 
