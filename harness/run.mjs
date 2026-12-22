@@ -82,7 +82,10 @@ const argv = rawArgv.filter((a) => a !== "--plain");
 const colors = createColors({ argv: rawArgv, env: process.env });
 // Local-first by default: the remote VM gate is opt-in (set VM_HOST=user@host to enable it).
 if (!process.env.VM_HOST && process.env.HARNESS_LOCAL_GATE === undefined) process.env.HARNESS_LOCAL_GATE = "1";
-const command = argv[0] ?? "status";
+// Short aliases for common names: `skills` -> `skill`, `after-gate` -> `after`.
+// Everything else falls through unchanged so the real commands own the text.
+const ALIASES = { skills: "skill", "after-gate": "after" };
+const command = (argv[0] && ALIASES[argv[0]]) || argv[0] || "status";
 const rest = argv.slice(1);
 const flag = (name) => {
   const i = rest.indexOf(`--${name}`);
@@ -606,6 +609,7 @@ async function runMemoryCommand(subcommand) {
   const state = await ensureGraphState(resolveGraphSessionId());
   if (!state) {
     console.error('No active task. Run "graph init" first.');
+    console.error('The MCP memory tools work standalone (no graph task or session needed): steroids_memory_recall, steroids_memory_search, steroids_memory_store, steroids_memory_stats, steroids_memory_graph_*, steroids_memory_blocks_* (29 tools) — see docs/memory-tools.md.');
     process.exit(1);
   }
 
@@ -898,11 +902,11 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
   Quality & craft:
     craft           characterize → improve → verify, in one command
     compare         two runs, identical conditions — what actually changed
-    skill           list / show / load / import / export skills from .steroids/skills + .agents/skills (+ global roots)
+    skill           list / show / load / import / export skills from .steroids/skills + .agents/skills (+ global roots) (alias: skills)
     doctor          environment + integration health; exit code is CI-safe
     steroids bridge [--json]   same LLM as Steroids: provider env + MCP connect plan (read-only)
     audit           self-audit battery: chain + docs + pool + worker + ledger
-    after           advisory CLM After-gate (advisory ranking; never flips the contract verdict)
+    after           advisory CLM After-gate (advisory ranking; never flips the contract verdict) (alias: after-gate)
 
   MCP:
     mcp:join        basic-memory join over MCP: status, capabilities, tools, resources, prompts, templates, call, read, snapshot

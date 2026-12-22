@@ -83,3 +83,26 @@ test('watch --help documents loop flags and --plain/--json status stay clean', (
   assert.equal(json.status, 0, json.stderr);
   assert.equal(typeof JSON.parse(json.stdout).verdict, 'string');
 });
+
+test('skills and after-gate aliases resolve to the real commands', () => {
+  const skills = run(['skills']);
+  assert.equal(skills.status, 64);
+  assert.match(skills.stderr, /run\.mjs skill/);
+
+  const afterGate = run(['after-gate']);
+  assert.equal(afterGate.status, 64);
+  assert.match(afterGate.stderr, /run\.mjs after/);
+
+  // The alias must carry its arguments through to the real command.
+  const skillsList = run(['skills', 'list']);
+  assert.equal(skillsList.status, 0, skillsList.stderr);
+  assert.ok(skillsList.stdout.trim().length > 0);
+});
+
+test('memory inert path points at the standalone MCP memory tools', () => {
+  const env = { HARNESS_GRAPH_DIR: mkdtempSync(join(tmpdir(), 'graph-cli-inert-')) };
+  const r = run(['memory', 'stats'], env);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /No active task/);
+  assert.match(r.stderr, /steroids_memory_recall/);
+});
