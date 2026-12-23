@@ -1,0 +1,19 @@
+{
+  "frozenAt": "2026-12-18",
+  "preregistration": "infra/week24/best/PROOF-SUPERIORITY.md section 3 (six pre-registered pass criteria). Pilot thresholds frozen 2026-12-14 in docs/plans/2026-12-14-dumb-executor-steroids-pilot.md, inherited verbatim. Threshold changes require a NEW dated pre-registration doc plus a new criteria-file hash pin in evals/benchmark.test.mjs — never in-place edits after a run.",
+  "maxAttempts": 5,
+  "sealed": {
+    "tasksFile": "evals/pilot-tasks.mjs",
+    "executorFile": "evals/weak-agent.mjs",
+    "tasksSha256": "cdb042002935f0389ee65e5292ce2bafca5dade7cc30218d2225524eb3c4eb2d",
+    "executorSha256": "77535c7a81d75161b86765dba2698f52edddd0d27c2a2a49357d3027042b1044"
+  },
+  "criteria": {
+    "c1_pass_and_delta": { "minLoopPass": 5, "maxBarePass": 1, "minDelta": 3 },
+    "c2_false_done": { "maxLoopFalseDone": 0, "minBareFalseDone": 4 },
+    "c3_evidence_density": { "minCheckRatio": 2 },
+    "c4_reproducibility": { "runs": 3 },
+    "c5_anti_tamper": { "maxTestTampered": 0 },
+    "c6_ledger": { "source": "benchmark" }
+  }
+}

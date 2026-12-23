@@ -55,6 +55,15 @@ const inferType = (c) => c.type || (c.run ? (c.expect?.path ? "json" : "command"
 // status/body/header check says `type: "http"` explicitly, and a `run` whose
 // `expect.path` is set infers "json".
 
+/** True when every dot segment of p is something jsonGet can walk: a name
+ *  ("summary"), an index chain ("results[0][1]"), or a leading index ("[0]").
+ *  jsonGet silently skips anything else, so a malformed path would assert
+ *  against the wrong node — contracts must not contain one. */
+export const jsonPathOk = (p) => String(p ?? "").split(".").every((s) => {
+  const m = s.match(/^([^[\]]*)((?:\[\d+\])*)$/);
+  return !!m && (m[1] !== "" || m[2] !== "");
+});
+
 /** Validate + normalise. Never throws: returns { ok, errors, contract }. */
 export function normalize(raw) {
   const errors = [];
@@ -82,7 +91,9 @@ export function normalize(raw) {
     else if (type === "json") {
       if (!(typeof c.run === "string" && c.run.trim())) errors.push(`check "${id}": \`run\` must be a non-empty string`);
       else if (!(c.expect && typeof c.expect.path === "string" && c.expect.path)) errors.push(`check "${id}": \`expect.path\` is required (dot path into the JSON output, e.g. "summary.passed" or "results[0].id")`);
+      else if (!jsonPathOk(c.expect.path)) errors.push(`check "${id}": \`expect.path\` "${c.expect.path}" is malformed — each segment must be a name or name[0] (e.g. "results[0].id")`);
       else if (!["equals", "exists", "contains", "gt", "gte", "lt", "lte"].some((k) => k in c.expect)) errors.push(`check "${id}": \`expect\` needs one of equals/exists/contains/gt/gte/lt/lte`);
+      else if ("exists" in c.expect && typeof c.expect.exists !== "boolean") errors.push(`check "${id}": \`expect.exists\` must be a boolean (exists: "false" would read as true)`);
     }
     else if (!["command", "web", "file", "http", "json"].includes(type)) errors.push(`check "${id}": unknown type (use run, url, path, or type "http"/"json")`);
     if (c.retry !== undefined && (!Number.isInteger(c.retry) || c.retry < 0 || c.retry > 5)) errors.push(`check "${id}": \`retry\` must be an integer 0-5`);

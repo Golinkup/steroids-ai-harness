@@ -1,0 +1,674 @@
+{
+  "schema": "steroids.repo-wiring.v1",
+  "generatedAt": "2026-12-23T07:57:58.611Z",
+  "summary": {
+    "total": 66,
+    "REFERENCE-ONLY": 58,
+    "WIRED-JOIN": 2,
+    "BLOCKED-KEY": 1,
+    "OWNER": 3,
+    "LOCAL": 2
+  },
+  "repos": [
+    {
+      "name": "accelerate",
+      "path": "~/Projects/accelerate",
+      "origin": "https://github.com/huggingface/accelerate.git",
+      "license": "Apache-2.0",
+      "purpose": "Accelerate \u2014 HuggingFace distributed/mixed-precision PyTorch training.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/accelerate"
+    },
+    {
+      "name": "agent-framework",
+      "path": "~/Projects/agent-framework",
+      "origin": "https://github.com/microsoft/agent-framework.git",
+      "license": "MIT",
+      "purpose": "Microsoft Agent Framework \u2014 agent runtime with tools/skills.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/agent-framework"
+    },
+    {
+      "name": "agentscope",
+      "path": "~/Projects/agentscope",
+      "origin": "https://github.com/alibaba/agentscope.git",
+      "license": "Apache-2.0",
+      "purpose": "AgentScope \u2014 Alibaba multi-agent orchestration framework.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/agentscope"
+    },
+    {
+      "name": "aider",
+      "path": "~/Projects/scout/aider",
+      "origin": "https://github.com/Aider-AI/aider",
+      "license": "Apache-2.0",
+      "purpose": "Aider \u2014 terminal AI coding assistant with repo map (scout clone).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/scout/aider"
+    },
+    {
+      "name": "anthropic-sdk-python",
+      "path": "~/Projects/anthropic-sdk-python",
+      "origin": "https://github.com/anthropics/anthropic-sdk-python.git",
+      "license": "Apache-2.0",
+      "purpose": "Anthropic Python SDK \u2014 client for the Claude Messages API.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/anthropic-sdk-python"
+    },
+    {
+      "name": "autogen",
+      "path": "~/Projects/autogen",
+      "origin": "https://github.com/microsoft/autogen.git",
+      "license": "MIT (code) / CC-BY-4.0 (docs)",
+      "purpose": "Microsoft AutoGen \u2014 multi-agent conversation framework (archived).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/autogen"
+    },
+    {
+      "name": "basic-memory",
+      "path": "~/Projects/basic-memory",
+      "origin": "https://github.com/basicmachines-co/basic-memory.git",
+      "license": "AGPL-3.0-or-later",
+      "purpose": "Local-first Markdown knowledge tool with an MCP server (bm_* tools).",
+      "class": "WIRED-JOIN",
+      "reason": "AGPL-3.0 join-only: connect over MCP, never copy code.",
+      "evidence": "harness/core/mcp-client.mjs resolved /home/twigrapper/Projects/basic-memory/.venv/bin/basic-memory (source: venv, status ok:true); docs/mcp-join.md + evals/mcp-join.test.mjs (A03 join)"
+    },
+    {
+      "name": "brave-search-mcp-server",
+      "path": "~/Projects/brave-search-mcp-server",
+      "origin": "https://github.com/brave/brave-search-mcp-server.git",
+      "license": "MIT",
+      "purpose": "MCP server exposing the Brave Search API (STDIO default).",
+      "class": "BLOCKED-KEY",
+      "reason": "Join blocked: requires BRAVE_API_KEY; not set in this environment.",
+      "evidence": "src/config.ts + README require BRAVE_API_KEY; process.env.BRAVE_API_KEY unset at test time"
+    },
+    {
+      "name": "chroma",
+      "path": "~/Projects/chroma",
+      "origin": "https://github.com/chroma-core/chroma.git",
+      "license": "Apache-2.0",
+      "purpose": "Chroma \u2014 open-source vector database for AI applications.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/chroma"
+    },
+    {
+      "name": "claude-code",
+      "path": "~/Projects/claude-code",
+      "origin": "https://github.com/anthropics/claude-code.git",
+      "license": "NOASSERTION",
+      "purpose": "Anthropic Claude Code \u2014 CLI coding agent (proprietary, no license grant).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "no LICENSE file (\u00a9 Anthropic PBC, all rights reserved); docs/clone-policy.md A18 + zero-dep guard (evals/deps.test.mjs)"
+    },
+    {
+      "name": "cline",
+      "path": "~/Projects/cline",
+      "origin": "https://github.com/cline/cline.git",
+      "license": "Apache-2.0",
+      "purpose": "Cline \u2014 VS Code autonomous AI coding agent.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/cline"
+    },
+    {
+      "name": "cline",
+      "path": "~/Projects/scout/cline",
+      "origin": "https://github.com/cline/cline",
+      "license": "Apache-2.0",
+      "purpose": "Cline \u2014 VS Code autonomous AI coding agent (scout clone).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/scout/cline"
+    },
+    {
+      "name": "crewAI",
+      "path": "~/Projects/crewAI",
+      "origin": "https://github.com/crewAIInc/crewAI.git",
+      "license": "MIT",
+      "purpose": "CrewAI \u2014 multi-agent crew orchestration for Python.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/crewAI"
+    },
+    {
+      "name": "deepeval",
+      "path": "~/Projects/deepeval",
+      "origin": "https://github.com/confident-ai/deepeval.git",
+      "license": "Apache-2.0",
+      "purpose": "DeepEval \u2014 LLM evaluation framework (unit tests for LLMs).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/deepeval"
+    },
+    {
+      "name": "deepseek-coder",
+      "path": "~/Projects/deepseek-coder",
+      "origin": "https://github.com/deepseek-ai/DeepSeek-Coder.git",
+      "license": "MIT",
+      "purpose": "DeepSeek Coder \u2014 code-specialized LLM series.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/deepseek-coder"
+    },
+    {
+      "name": "deepseek-coder-v2",
+      "path": "~/Projects/deepseek-coder-v2",
+      "origin": "https://github.com/deepseek-ai/DeepSeek-Coder-V2.git",
+      "license": "MIT",
+      "purpose": "DeepSeek Coder V2 \u2014 code-specialized MoE model.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/deepseek-coder-v2"
+    },
+    {
+      "name": "DeepSeek-V2",
+      "path": "~/Projects/DeepSeek-V2",
+      "origin": "https://github.com/deepseek-ai/DeepSeek-V2.git",
+      "license": "MIT",
+      "purpose": "DeepSeek-V2 \u2014 sparse Mixture-of-Experts language model.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/DeepSeek-V2"
+    },
+    {
+      "name": "dify",
+      "path": "~/Projects/dify",
+      "origin": "https://github.com/langgenius/dify.git",
+      "license": "Apache-2.0",
+      "purpose": "Dify \u2014 open-source LLM app building platform.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/dify"
+    },
+    {
+      "name": "dspy",
+      "path": "~/Projects/dspy",
+      "origin": "https://github.com/stanfordnlp/dspy.git",
+      "license": "MIT",
+      "purpose": "DSPy \u2014 Stanford NLP framework for programming language models.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/dspy"
+    },
+    {
+      "name": "evaluate",
+      "path": "~/Projects/evaluate",
+      "origin": "https://github.com/huggingface/evaluate.git",
+      "license": "Apache-2.0",
+      "purpose": "HuggingFace Evaluate \u2014 metric library for ML/LLM evaluation.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/evaluate"
+    },
+    {
+      "name": "goose",
+      "path": "~/Projects/scout/goose",
+      "origin": "https://github.com/aaif-goose/goose.git",
+      "license": "UNKNOWN",
+      "purpose": "Goose \u2014 agent framework (recipes/MCP/ACP); empty, broken clone.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "empty broken clone (.git only, no commits); remote https://github.com/aaif-goose/goose.git; docs/clone-policy.md A18 + zero-dep guard (evals/deps.test.mjs)"
+    },
+    {
+      "name": "graphiti-ref",
+      "path": "~/Projects/graphiti-ref",
+      "origin": "https://github.com/getzep/graphiti.git",
+      "license": "Apache-2.0",
+      "purpose": "Graphiti \u2014 temporal knowledge graph (edges/nodes/search).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/graphiti-ref"
+    },
+    {
+      "name": "haystack",
+      "path": "~/Projects/haystack",
+      "origin": "https://github.com/deepset-ai/haystack.git",
+      "license": "Apache-2.0",
+      "purpose": "Haystack \u2014 deepset-ai LLM application framework.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/haystack"
+    },
+    {
+      "name": "huggingface_hub",
+      "path": "~/Projects/huggingface_hub",
+      "origin": "https://github.com/huggingface/huggingface_hub.git",
+      "license": "Apache-2.0",
+      "purpose": "HuggingFace Hub \u2014 Python client for models/datasets/spaces.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/huggingface_hub"
+    },
+    {
+      "name": "langchain",
+      "path": "~/Projects/langchain",
+      "origin": "https://github.com/langchain-ai/langchain.git",
+      "license": "MIT",
+      "purpose": "LangChain \u2014 LLM application framework.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/langchain"
+    },
+    {
+      "name": "langflow",
+      "path": "~/Projects/langflow",
+      "origin": "https://github.com/langflow-ai/langflow.git",
+      "license": "MIT",
+      "purpose": "Langflow \u2014 visual LLM flow builder.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/langflow"
+    },
+    {
+      "name": "langfuse",
+      "path": "~/Projects/langfuse",
+      "origin": "https://github.com/langfuse/langfuse.git",
+      "license": "MIT",
+      "purpose": "Langfuse \u2014 LLM/agent observability platform.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/langfuse"
+    },
+    {
+      "name": "langgraph",
+      "path": "~/Projects/langgraph",
+      "origin": "https://github.com/langchain-ai/langgraph.git",
+      "license": "MIT",
+      "purpose": "LangGraph \u2014 stateful multi-agent graph framework.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/langgraph"
+    },
+    {
+      "name": "langgraph",
+      "path": "~/Projects/scout/langgraph",
+      "origin": "https://github.com/langchain-ai/langgraph",
+      "license": "MIT",
+      "purpose": "LangGraph \u2014 stateful multi-agent graph framework (scout clone).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/scout/langgraph"
+    },
+    {
+      "name": "letta",
+      "path": "~/Projects/scout/letta",
+      "origin": "https://github.com/letta-ai/letta",
+      "license": "Apache-2.0",
+      "purpose": "Letta \u2014 memory-server agent framework (scout clone).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/scout/letta"
+    },
+    {
+      "name": "letta-ai",
+      "path": "~/Projects/letta-ai",
+      "origin": "https://github.com/letta-ai/letta.git",
+      "license": "Apache-2.0",
+      "purpose": "Letta \u2014 memory-server agent framework (MemGPT lineage).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/letta-ai"
+    },
+    {
+      "name": "letta-code",
+      "path": "~/Projects/letta-code",
+      "origin": "https://github.com/letta-ai/letta-code.git",
+      "license": "Apache-2.0",
+      "purpose": "Letta Code \u2014 memory blocks/MemFS/skills CLI agent.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/letta-code"
+    },
+    {
+      "name": "litellm",
+      "path": "~/Projects/litellm",
+      "origin": "https://github.com/BerriAI/litellm.git",
+      "license": "MIT",
+      "purpose": "LiteLLM \u2014 unified SDK/gateway for many LLM providers.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/litellm"
+    },
+    {
+      "name": "llama_index",
+      "path": "~/Projects/llama_index",
+      "origin": "https://github.com/run-llama/llama_index.git",
+      "license": "MIT",
+      "purpose": "LlamaIndex \u2014 data framework for LLM apps (RAG).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/llama_index"
+    },
+    {
+      "name": "llama.cpp",
+      "path": "~/Projects/llama.cpp",
+      "origin": "https://github.com/ggerganov/llama.cpp.git",
+      "license": "MIT",
+      "purpose": "llama.cpp \u2014 C/C++ LLM inference runtime (GGUF).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/llama.cpp"
+    },
+    {
+      "name": "lm-evaluation-harness",
+      "path": "~/Projects/lm-evaluation-harness",
+      "origin": "https://github.com/EleutherAI/lm-evaluation-harness.git",
+      "license": "MIT",
+      "purpose": "lm-evaluation-harness \u2014 EleutherAI LLM evaluation harness.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/lm-evaluation-harness"
+    },
+    {
+      "name": "mcp-inspector",
+      "path": "~/Projects/mcp-inspector",
+      "origin": "https://github.com/modelcontextprotocol/inspector.git",
+      "license": "MIT",
+      "purpose": "MCP Inspector \u2014 official Model Context Protocol debugger.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/mcp-inspector"
+    },
+    {
+      "name": "mcp-python-sdk",
+      "path": "~/Projects/mcp-python-sdk",
+      "origin": "https://github.com/modelcontextprotocol/python-sdk.git",
+      "license": "MIT",
+      "purpose": "MCP Python SDK \u2014 official Python client/server for MCP.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/mcp-python-sdk"
+    },
+    {
+      "name": "mcp-servers",
+      "path": "~/Projects/mcp-servers",
+      "origin": "https://github.com/modelcontextprotocol/servers.git",
+      "license": "MIT",
+      "purpose": "Official MCP reference server implementations.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/mcp-servers"
+    },
+    {
+      "name": "mcp-servers-official",
+      "path": "~/Projects/mcp-servers-official",
+      "origin": "https://github.com/modelcontextprotocol/servers.git",
+      "license": "MIT",
+      "purpose": "Official MCP reference server implementations (second clone of same upstream).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "duplicate clone of modelcontextprotocol/servers (same upstream as mcp-servers); docs/clone-policy.md A18 + zero-dep guard (evals/deps.test.mjs)"
+    },
+    {
+      "name": "mcp-servers-ref",
+      "path": "~/Projects/mcp-servers-ref",
+      "origin": "https://github.com/modelcontextprotocol/servers.git",
+      "license": "MIT",
+      "purpose": "Reference MCP server implementations (third clone of same upstream).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "duplicate clone of modelcontextprotocol/servers (same upstream as mcp-servers); docs/clone-policy.md A18 + zero-dep guard (evals/deps.test.mjs)"
+    },
+    {
+      "name": "mcp-typescript-sdk",
+      "path": "~/Projects/mcp-typescript-sdk",
+      "origin": "https://github.com/modelcontextprotocol/typescript-sdk.git",
+      "license": "MIT",
+      "purpose": "MCP TypeScript SDK \u2014 official reference SDK.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/mcp-typescript-sdk"
+    },
+    {
+      "name": "mem0-ref",
+      "path": "~/Projects/mem0-ref",
+      "origin": "https://github.com/mem0ai/mem0.git",
+      "license": "Apache-2.0",
+      "purpose": "Mem0 \u2014 LLM memory extraction/update (add/search/update).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/mem0-ref"
+    },
+    {
+      "name": "ollama",
+      "path": "~/Projects/ollama",
+      "origin": "https://github.com/ollama/ollama.git",
+      "license": "MIT",
+      "purpose": "Ollama \u2014 local LLM runner and API server.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/ollama"
+    },
+    {
+      "name": "openai-agents-python",
+      "path": "~/Projects/openai-agents-python",
+      "origin": "https://github.com/openai/openai-agents-python.git",
+      "license": "MIT",
+      "purpose": "OpenAI Agents Python SDK \u2014 agent loop, handoffs, guardrails.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/openai-agents-python"
+    },
+    {
+      "name": "openai-evals",
+      "path": "~/Projects/openai-evals",
+      "origin": "https://github.com/openai/evals.git",
+      "license": "MIT",
+      "purpose": "OpenAI Evals \u2014 structured evaluation/grading for models.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/openai-evals"
+    },
+    {
+      "name": "openai-python",
+      "path": "~/Projects/openai-python",
+      "origin": "https://github.com/openai/openai-python.git",
+      "license": "Apache-2.0",
+      "purpose": "OpenAI Python SDK \u2014 client for the OpenAI API.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/openai-python"
+    },
+    {
+      "name": "opencode",
+      "path": "~/Projects/opencode",
+      "origin": "https://github.com/anomalyco/opencode.git",
+      "license": "MIT",
+      "purpose": "OpenCode \u2014 open-source terminal coding agent (anomalyco).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/opencode"
+    },
+    {
+      "name": "opencode",
+      "path": "~/Projects/scout/opencode",
+      "origin": "https://github.com/sst/opencode",
+      "license": "MIT",
+      "purpose": "OpenCode \u2014 sst terminal coding agent (scout clone).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/scout/opencode"
+    },
+    {
+      "name": "optimum",
+      "path": "~/Projects/optimum",
+      "origin": "https://github.com/huggingface/optimum.git",
+      "license": "Apache-2.0",
+      "purpose": "Optimum \u2014 HuggingFace export/inference pipeline.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/optimum"
+    },
+    {
+      "name": "orca",
+      "path": "~/Projects/orca",
+      "origin": "https://github.com/microsoft/orca.git",
+      "license": "Apache-2.0",
+      "purpose": "Microsoft Orca \u2014 reasoning dataset/model.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/orca"
+    },
+    {
+      "name": "peft",
+      "path": "~/Projects/peft",
+      "origin": "https://github.com/huggingface/peft.git",
+      "license": "Apache-2.0",
+      "purpose": "PEFT \u2014 HuggingFace parameter-efficient fine-tuning.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/peft"
+    },
+    {
+      "name": "playwright-mcp",
+      "path": "~/Projects/playwright-mcp",
+      "origin": "https://github.com/microsoft/playwright-mcp.git",
+      "license": "Apache-2.0",
+      "purpose": "Official Playwright MCP server \u2014 browser automation over MCP.",
+      "class": "WIRED-JOIN",
+      "reason": "Permissive (Apache-2.0) MCP server; join over npx, not vendored.",
+      "evidence": "~/Projects/playwright-mcp/README.md 'Getting started': npx @playwright/mcp@latest; clone at ~/Projects/playwright-mcp (microsoft/playwright-mcp, Apache-2.0)"
+    },
+    {
+      "name": "qdrant",
+      "path": "~/Projects/qdrant",
+      "origin": "https://github.com/qdrant/qdrant.git",
+      "license": "Apache-2.0",
+      "purpose": "Qdrant \u2014 vector database for AI applications.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/qdrant"
+    },
+    {
+      "name": "safetensors",
+      "path": "~/Projects/safetensors",
+      "origin": "https://github.com/huggingface/safetensors.git",
+      "license": "Apache-2.0",
+      "purpose": "Safetensors \u2014 safe tensor storage format for model weights.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/safetensors"
+    },
+    {
+      "name": "semantic-kernel",
+      "path": "~/Projects/semantic-kernel",
+      "origin": "https://github.com/microsoft/semantic-kernel.git",
+      "license": "MIT",
+      "purpose": "Microsoft Semantic Kernel \u2014 agent orchestration SDK.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/semantic-kernel"
+    },
+    {
+      "name": "smolagents",
+      "path": "~/Projects/smolagents",
+      "origin": "https://github.com/huggingface/smolagents.git",
+      "license": "Apache-2.0",
+      "purpose": "SmolAgents \u2014 HuggingFace minimal CodeAgent loop.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/smolagents"
+    },
+    {
+      "name": "steroids",
+      "path": "~/Projects/steroids",
+      "origin": "https://github.com/Golinkup/steroids.git",
+      "license": "Apache-2.0",
+      "purpose": "Steroids \u2014 owner's product monorepo (apps, packages, lanes).",
+      "class": "OWNER",
+      "reason": "Owner-operated product repo; reference source for the harness bridge spec.",
+      "evidence": "package.json (private, Apache-2.0); LICENSE Apache-2.0; monorepo docs/, apps/, lanes/"
+    },
+    {
+      "name": "steroids-ai-harness",
+      "path": "~/Projects/steroids-ai-harness",
+      "origin": "https://github.com/Golinkup/steroids-ai-harness",
+      "license": "MIT",
+      "purpose": "Steroids AI Harness \u2014 the live harness repo this wiring describes.",
+      "class": "OWNER",
+      "reason": "Owner-operated harness repo (this repo); not an external clone.",
+      "evidence": "package.json name steroids-ai-harness, license MIT; LICENSE file present"
+    },
+    {
+      "name": "steroids-claude-live-test",
+      "path": "~/Projects/steroids-claude-live-test",
+      "origin": "local/none",
+      "license": "NOASSERTION",
+      "purpose": "Tiny live contract fixture for adapter tests (no git).",
+      "class": "LOCAL",
+      "reason": "No-git local fixture; never vendored into the harness.",
+      "evidence": "no .git; files: app.js, test.js, package.json, claude-allow.log, claude-fix.log, claude-fix2.log, steroids.contract.json"
+    },
+    {
+      "name": "steroids-zai-chat-clone",
+      "path": "~/Projects/steroids-zai-chat-clone",
+      "origin": "local/none",
+      "license": "UNKNOWN",
+      "purpose": "Z.ai transcript fixture of the original clone prompt (no git).",
+      "class": "LOCAL",
+      "reason": "No-git local fixture; never vendored into the harness.",
+      "evidence": "no .git; files: README.md, body.txt, zai_chat.json, zai_visible.txt"
+    },
+    {
+      "name": "swikhulu-holdings",
+      "path": "~/Projects/swikhulu-holdings",
+      "origin": "https://github.com/Golinkup/swikhulu-holdings.git",
+      "license": "NOASSERTION",
+      "purpose": "Swikhulu Holdings \u2014 owner web product (Vite/React/three.js).",
+      "class": "OWNER",
+      "reason": "Owner-operated web product repo; no license grant (private).",
+      "evidence": "package.json private:true, no license field; LICENSE absent (NOASSERTION)"
+    },
+    {
+      "name": "tokenizers",
+      "path": "~/Projects/tokenizers",
+      "origin": "https://github.com/huggingface/tokenizers.git",
+      "license": "Apache-2.0",
+      "purpose": "Tokenizers \u2014 HuggingFace fast tokenizer library (Rust/Python).",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/tokenizers"
+    },
+    {
+      "name": "trl",
+      "path": "~/Projects/trl",
+      "origin": "https://github.com/huggingface/trl.git",
+      "license": "Apache-2.0",
+      "purpose": "TRL \u2014 HuggingFace RLHF/training library.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/trl"
+    },
+    {
+      "name": "weaviate",
+      "path": "~/Projects/weaviate",
+      "origin": "https://github.com/weaviate/weaviate.git",
+      "license": "BSD-3-Clause",
+      "purpose": "Weaviate \u2014 vector database for AI applications.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/weaviate"
+    },
+    {
+      "name": "whisper",
+      "path": "~/Projects/whisper",
+      "origin": "https://github.com/openai/whisper.git",
+      "license": "MIT",
+      "purpose": "Whisper \u2014 OpenAI speech recognition model.",
+      "class": "REFERENCE-ONLY",
+      "reason": "Concepts may inform clean-room work; do not vendor Python/external repos into the Node harness.",
+      "evidence": "docs/clone-policy.md A18 (\"Stop cloning. Start wiring.\") + zero-dep guard (evals/deps.test.mjs); clone not vendored: ~/Projects/whisper"
+    }
+  ]
+}

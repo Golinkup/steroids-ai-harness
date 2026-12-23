@@ -11,7 +11,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,16 +21,14 @@ const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(REPO, 'bin', 'steroids-queue.mjs');
 const OLD_APPROVED = '2026-01-01T00:00:00.000Z';
 
-// ---- hermiticity guard: the real queue file is read before and after ----
-const REAL_QUEUE = path.join(process.env.HOME || '/home/TWIG', '.local/state/steroids-247/queue.json');
-function realQueueSnapshot() {
-  try {
-    return { content: readFileSync(REAL_QUEUE, 'utf8'), mtimeMs: statSync(REAL_QUEUE).mtimeMs };
-  } catch {
-    return null;
-  }
-}
-const realBefore = realQueueSnapshot();
+// ---- hermiticity guard ----
+// wave-46 (class C, eval hygiene): this file used to snapshot the LIVE
+// ~/.local/state/steroids-247/queue.json at import time and compare it in the
+// guard test below. The resident worker legitimately rewrites that file on
+// state transitions, so the comparison raced a live service (red-team
+// wave-46). The guard is now structural + fixture-backed (see the guard
+// test): the live file is never read, so the suite is hermetic with or
+// without a worker running.
 
 function scratch(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'qrepin-'));
@@ -270,12 +268,39 @@ test('repin never writes a task file or a pin sidecar (no HARNESS-TASKS, no .pin
   assert.equal(existsSync(path.join(dir, '.local/state/steroids-247/queue.lock')), false);
 });
 
-test('the real ~/.local/state/steroids-247/queue.json is not touched by any of the spawns', () => {
-  const after = realQueueSnapshot();
-  if (realBefore === null) {
-    assert.equal(after, null, 'the real queue file must not have been created by the tests');
-  } else {
-    assert.deepEqual(after.content, realBefore.content, 'the real queue file must be unchanged');
-    assert.equal(after.mtimeMs, realBefore.mtimeMs, 'the real queue file mtime must be unchanged');
+// wave-46 guard (replaces the racy import-time live-file snapshot; same
+// property, fixture-backed + structural, both race-free). [1] the queue CLI
+// derives all state paths from $HOME and carries no fixed home path, so no
+// spawn can write a fixed-path queue file; [2] a repin spawn writes queue
+// state under its HOME fixture only — the real-shaped
+// <HOME>/.local/state/steroids-247/queue.json is written, and no queue-shaped
+// file appears anywhere else in the fixture tree. The live file is never read.
+test('the real queue is reachable only through $HOME: CLI path derivation + fixture-backed write guard', () => {
+  const src = readFileSync(CLI, 'utf8');
+  assert.match(src, /const STATE = path\.join\(HOME, "\.local\/state\/steroids-247"\)/,
+    'queue state must stay derived from HOME');
+  assert.ok(!src.split('"/home/TWIG"').join('').includes('/home/'),
+    'no fixed home path in the queue CLI (the unset-HOME /home/TWIG fallback excepted)');
+  const dir = mkdtempSync(path.join(tmpdir(), 'qrepin-guard-'));
+  try {
+    seed(dir, [structuredClone(PENDING_ITEM)]);
+    const stateDir = path.join(dir, '.local/state/steroids-247');
+    const shaped = path.join(stateDir, 'queue.json');
+    const before = readFileSync(shaped, 'utf8');
+    const r = spawn(dir, ['repin', 'queue-1', '--goal', 'wave-46 guard probe']);
+    assert.equal(r.status, 0, r.out);
+    assert.notEqual(readFileSync(shaped, 'utf8'), before, 'repin wrote the queue under its HOME');
+    const strays = [];
+    const walk = (d) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (/^queue.*\.(json|jsonl)$/.test(e.name) && !p.startsWith(stateDir + path.sep)) strays.push(p);
+      }
+    };
+    walk(dir);
+    assert.deepEqual(strays, [], 'no queue-shaped file outside the fixture STATE dir');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

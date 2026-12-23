@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,12 +22,14 @@ const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(REPO, 'bin', 'steroids-queue.mjs');
 const OLD = '2026-01-01T00:00:00.000Z';
 
-const REAL_QUEUE = path.join(process.env.HOME || '/home/TWIG', '.local/state/steroids-247/queue.json');
-function realQueueSnapshot() {
-  try { return { content: readFileSync(REAL_QUEUE, 'utf8'), mtimeMs: statSync(REAL_QUEUE).mtimeMs }; }
-  catch { return null; }
-}
-const realBefore = realQueueSnapshot();
+// wave-46 (class C, eval hygiene): this file used to snapshot the LIVE
+// ~/.local/state/steroids-247/queue.json at import time and compare it in the
+// guard test below. The resident worker legitimately rewrites that file on
+// state transitions, so the comparison raced a live service (red-team
+// wave-46): a green suite proved nothing about the tests, and a live queue
+// mutation during the run failed it spuriously. The guard is now
+// structural + fixture-backed (see the guard test): the live file is never
+// read, so the suite is hermetic with or without a worker running.
 
 function scratch(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'qauto-'));
@@ -204,21 +206,50 @@ test('pin never overwrites an existing contract; STEROIDS_QUEUE_DONE_INIT=0 writ
   assert.equal(existsSync(path.join(work2, 'steroids.contract.json')), false);
 });
 
-test('tick --id claims a named pending item and reports busy while another is active', (t) => {
+test('tick --id claims a named pending item; busy-on-foreign-active is single-slot only (K-slot claims it when a slot is free)', (t) => {
+  // Single-slot (FREEQUEUE_MAX_ACTIVE=1): today's exact behavior — a second
+  // claim-by-id reports busy and steals nothing.
   const dir = scratch(t);
   const b = { ...structuredClone(PROPOSED), id: 'queue-2', goal: 'Second job' };
   seed(dir, [structuredClone(PROPOSED), b]);
-  const r1 = spawn(dir, ['tick', '--id', 'queue-2']);
+  const r1 = spawn(dir, ['tick', '--id', 'queue-2'], { FREEQUEUE_MAX_ACTIVE: '1' });
   assert.equal(r1.status, 0, r1.out);
   assert.match(r1.out, /"claimed"/);
   assert.match(r1.out, /queue-2/);
   assert.equal(item(dir, 'queue-2').status, 'active');
   assert.equal(item(dir, 'queue-1').status, 'pending', 'head auto-approved but not claimed');
-  const r2 = spawn(dir, ['tick', '--id', 'queue-1']);
+  const r2 = spawn(dir, ['tick', '--id', 'queue-1'], { FREEQUEUE_MAX_ACTIVE: '1' });
   assert.equal(r2.status, 0, r2.out);
   assert.match(r2.out, /"busy"/);
   assert.match(r2.out, /queue-2/);
   assert.equal(item(dir, 'queue-1').status, 'pending', 'busy claim stole nothing');
+
+  // K-slot (default 3, PERF-SCALE §2a): with a slot free, claim-by-id claims
+  // the named item instead of reporting busy.
+  const dirK = scratch(t);
+  seed(dirK, [structuredClone(PROPOSED), structuredClone(b)]);
+  const k1 = spawn(dirK, ['tick', '--id', 'queue-2']);
+  assert.equal(k1.status, 0, k1.out);
+  assert.match(k1.out, /"claimed"/);
+  const k2 = spawn(dirK, ['tick', '--id', 'queue-1']);
+  assert.equal(k2.status, 0, k2.out);
+  assert.match(k2.out, /"claimed"/);
+  assert.equal(item(dirK, 'queue-1').status, 'active', 'K-slot: second claim fills a free slot');
+  assert.equal(item(dirK, 'queue-2').status, 'active');
+
+  // At the K cap, claim-by-id reports busy again.
+  const dirC = scratch(t);
+  seed(dirC, [structuredClone(PROPOSED), structuredClone(b),
+    { ...structuredClone(PROPOSED), id: 'queue-3', goal: 'Third job' }]);
+  const c1 = spawn(dirC, ['tick', '--id', 'queue-1'], { FREEQUEUE_MAX_ACTIVE: '2' });
+  assert.match(c1.out, /"claimed"/);
+  const c2 = spawn(dirC, ['tick', '--id', 'queue-2'], { FREEQUEUE_MAX_ACTIVE: '2' });
+  assert.match(c2.out, /"claimed"/);
+  const c3 = spawn(dirC, ['tick', '--id', 'queue-3'], { FREEQUEUE_MAX_ACTIVE: '2' });
+  assert.equal(c3.status, 0, c3.out);
+  assert.match(c3.out, /"busy"/);
+  assert.match(c3.out, /queue-1/);
+  assert.equal(item(dirC, 'queue-3').status, 'pending', 'cap held: nothing stolen');
 });
 
 test('tick --id for a missing item returns not-pending and claims nothing', (t) => {
@@ -285,12 +316,47 @@ test('relative-path checks with no workdir park as waiting-human; same checks wi
   assert.equal(item(dir3, 'queue-1').status, 'waiting');
 });
 
-test('the real ~/.local/state/steroids-247/queue.json is not touched by any spawn', () => {
-  const after = realQueueSnapshot();
-  if (realBefore === null) {
-    assert.equal(after, null, 'the real queue file must not have been created by the tests');
-  } else {
-    assert.deepEqual(after.content, realBefore.content, 'the real queue file must be unchanged');
-    assert.equal(after.mtimeMs, realBefore.mtimeMs, 'the real queue file mtime must be unchanged');
+// wave-46 guard (replaces the racy import-time live-file snapshot; same
+// property, fixture-backed + structural, both race-free):
+//   [1] structural: the queue CLI derives ALL its state paths from $HOME and
+//       carries no fixed home path, so no spawn can write a fixed-path queue
+//       file (a dual-write regression would need a literal home path in src);
+//   [2] fixture: a tick writes queue state under its HOME fixture — the
+//       real-shaped path <HOME>/.local/state/steroids-247/queue.json is the
+//       only queue state written, and no queue-shaped file appears anywhere
+//       else in the fixture tree.
+// The live queue file is never read: the assertion shape is preserved
+// (queue state resolves under HOME, never a fixed path) without racing the
+// resident worker that owns the live file.
+test('the real queue is reachable only through $HOME: CLI path derivation + fixture-backed write guard', () => {
+  // [1] structural (lazy read of the CLI source; steroids-queue.mjs:35,50-52)
+  const src = readFileSync(CLI, 'utf8');
+  assert.match(src, /const STATE = path\.join\(HOME, "\.local\/state\/steroids-247"\)/,
+    'queue state must stay derived from HOME');
+  assert.ok(!src.split('"/home/TWIG"').join('').includes('/home/'),
+    'no fixed home path in the queue CLI (the unset-HOME /home/TWIG fallback excepted)');
+  // [2] fixture-backed write guard
+  const dir = mkdtempSync(path.join(tmpdir(), 'qauto-guard-'));
+  try {
+    seed(dir, [structuredClone(PROPOSED)]);
+    const stateDir = path.join(dir, '.local/state/steroids-247');
+    const shaped = path.join(stateDir, 'queue.json');
+    const before = readFileSync(shaped, 'utf8');
+    const r = spawn(dir, ['tick']);
+    assert.equal(r.status, 0, r.out);
+    assert.notEqual(readFileSync(shaped, 'utf8'), before, 'tick wrote the queue under its HOME');
+    assert.equal(item(dir, 'queue-1').status, 'active');
+    const strays = [];
+    const walk = (d) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (/^queue.*\.(json|jsonl)$/.test(e.name) && !p.startsWith(stateDir + path.sep)) strays.push(p);
+      }
+    };
+    walk(dir);
+    assert.deepEqual(strays, [], 'no queue-shaped file outside the fixture STATE dir');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

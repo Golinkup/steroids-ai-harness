@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
 const HOME = process.env.HOME || '/home/TWIG';
 const OLLAMA = process.env.LAYA_OLLAMA_URL || 'http://127.0.0.1:11434';
@@ -15,17 +16,30 @@ const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 
-function cacheKey(file, stat) {
-  const h = `${path.basename(file)}:${stat.size}:${stat.mtimeMs}`.replace(/[^a-z0-9.:_-]/gi, '_');
-  return path.join(CACHE_DIR, `${h}.txt`);
+/**
+ * Content-addressed cache key (ROADMAP LA7): sha256 of the file's bytes.
+ * The old key was basename:size:mtime — wrong in both directions: a touched
+ * or re-checked-out image missed the cache (re-caption = provider cost +
+ * latency on the context path), and different content under the same
+ * name+size+mtime (tar/rsync restore, a rebuilt screenshot) served a stale
+ * caption as fresh evidence. Content hash: identical bytes always hit,
+ * changed bytes always miss, and CI reruns of the same image stop
+ * re-captioning. Old mtime-keyed entries are simply never hit again — the
+ * cache is best effort, so the only cost of the switch is one re-caption.
+ */
+export function contentKey(file) {
+  return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+function cacheKey(file) {
+  return path.join(CACHE_DIR, `${contentKey(file)}.txt`);
 }
 
 function readCache(file) {
   try {
-    const st = fs.statSync(file);
-    const key = cacheKey(file, st);
+    const key = cacheKey(file);
     if (fs.existsSync(key)) return fs.readFileSync(key, 'utf8').trim();
-    return { key, st };
+    return { key };
   } catch { return null; }
 }
 

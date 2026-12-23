@@ -1,0 +1,22 @@
+QUALITY REPORT — 9 file(s), worst-first (report only, exit 0)
+
+ 86  LIKELY-SOUP  /tmp/opencode/week24/samples/synthetic-soup.md
+      rep4=0.68 uniq=0.07 kwLines=30/50 short=0.56 bulletOnly=no emptyH=0/6 dupSent=0.22 /home=0 todo=0 w/head=45 head/100w=2.2 fences=ok lines=77 words=269
+ 67  LIKELY-SOUP  /tmp/opencode/week24/samples/synthetic-stub.md
+      rep4=0.00 uniq=0.71 kwLines=14/15 short=0.93 bulletOnly=YES emptyH=12/19 dupSent=0.00 /home=0 todo=0 w/head=3 head/100w=33.9 fences=ok lines=58 words=56
+ 15  OK           docs/worker-triage.md
+      rep4=0.02 uniq=0.34 kwLines=1/103 short=0.07 bulletOnly=no emptyH=0/12 dupSent=0.00 /home=0 todo=0 w/head=95 head/100w=1.1 fences=ok lines=203 words=1136
+ 13  OK           docs/gate-cache.md
+      rep4=0.01 uniq=0.35 kwLines=1/91 short=0.03 bulletOnly=no emptyH=0/8 dupSent=0.00 /home=0 todo=0 w/head=114 head/100w=0.9 fences=ok lines=157 words=915
+ 11  OK           docs/fingerprint.md
+      rep4=0.01 uniq=0.36 kwLines=1/98 short=0.01 bulletOnly=no emptyH=0/8 dupSent=0.00 /home=0 todo=0 w/head=132 head/100w=0.8 fences=ok lines=157 words=1057
+  8  OK           docs/brain-adapter.md
+      rep4=0.00 uniq=0.48 kwLines=1/53 short=0.04 bulletOnly=no emptyH=0/8 dupSent=0.00 /home=1 todo=0 w/head=76 head/100w=1.3 fences=ok lines=99 words=607
+  8  OK           docs/lease-heartbeat.md
+      rep4=0.01 uniq=0.40 kwLines=1/74 short=0.00 bulletOnly=no emptyH=0/7 dupSent=0.00 /home=0 todo=0 w/head=108 head/100w=0.9 fences=ok lines=103 words=755
+  8  OK           docs/reference.md
+      rep4=0.01 uniq=0.45 kwLines=4/102 short=0.01 bulletOnly=no emptyH=0/24 dupSent=0.04 /home=0 todo=0 w/head=44 head/100w=2.3 fences=ok lines=285 words=1058
+  6  OK           docs/feeder.md
+      rep4=0.01 uniq=0.54 kwLines=3/33 short=0.00 bulletOnly=no emptyH=0/5 dupSent=0.00 /home=0 todo=0 w/head=76 head/100w=1.3 fences=ok lines=50 words=378
+
+summary: LIKELY-SOUP=2 REVIEW=0 OK=7

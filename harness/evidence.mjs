@@ -4,8 +4,10 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { importLib } from "./paths.mjs";
+import { listMcpItems, readMcpResource } from "./core/mcp-client.mjs";
 
 // Resolve the repo/host sibling without hardcoding either installation layout.
 // visual-compare is import-safe; its CLI only runs when invoked directly.
@@ -13,6 +15,9 @@ const { scoreImages } = await importLib("visual-compare.mjs");
 
 export const MIN_BYTES = 100;
 export const DEFAULT_HOME = process.env.HOME || "/home/TWIG";
+
+/** SHA-256 of a buffer — reused by `run.mjs evidence pack` for the manifest. */
+export const sha256Of = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 
 /** Evidence file matching a pinned task: per-session file, else the global one. */
 export function evidencePathFor(task, home = DEFAULT_HOME) {
@@ -208,4 +213,455 @@ export function parityStatus(rec, task, nowMs = Date.now(), fsm = fs, pairScorer
     reason: `task ${taskId}: visual parity ${score}/${threshold} across ${widths.length} width(s)`,
     checks,
   };
+}
+
+// --- MCP resource/prompt evidence snapshots (A11) ---------------------------
+// A snapshot is a bounded, deterministic JSON record of what an external MCP
+// server advertises and returns for read-only resources/prompts. It is written
+// only after every list query succeeds; a dead or broken server returns
+// {ok:false, reason} and writes nothing, so no file can pretend to be evidence.
+
+export const MCP_SNAPSHOT_SCHEMA = "steroids.mcp-snapshot.v1";
+export const MCP_SNAPSHOT_MAX_RESOURCE_BYTES = 4096;
+export const MCP_SNAPSHOT_MAX_ITEMS = 500;
+
+/** Stable JSON (sorted object keys, undefined keys dropped) for hashing. */
+export function canonicalJson(value) {
+  if (value === null || value === undefined) return "null";
+  if (typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const keys = Object.keys(value)
+    .filter((key) => value[key] !== undefined)
+    .sort();
+  return `{${keys
+    .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
+    .join(",")}}`;
+}
+
+/** SHA-256 of the canonical JSON encoding of any JSON value. */
+export function sha256OfJson(value) {
+  return sha256Of(Buffer.from(canonicalJson(value), "utf8"));
+}
+
+function snapshotNow(now) {
+  if (now === undefined || now === null) return new Date().toISOString();
+  const date = now instanceof Date ? now : new Date(now);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(`snapshotMcpServer: invalid now value: ${String(now)}`);
+  }
+  return date.toISOString();
+}
+
+function boundedInt(value, fallback, min, max) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(Math.max(Math.trunc(n), min), max);
+}
+
+function hashBody(body) {
+  const buf = Buffer.from(canonicalJson(body), "utf8");
+  return { bytes: buf.length, sha256: sha256Of(buf) };
+}
+
+function resourceBody(item) {
+  return {
+    uri: String(item?.uri ?? ""),
+    name: item?.name ?? null,
+    description: item?.description ?? null,
+    mimeType: item?.mimeType ?? null,
+    ...(Number.isFinite(item?.size) ? { size: Number(item.size) } : {}),
+  };
+}
+
+function templateBody(item) {
+  return {
+    uriTemplate: String(item?.uriTemplate ?? ""),
+    name: item?.name ?? null,
+    description: item?.description ?? null,
+  };
+}
+
+function promptBody(item) {
+  const args = Array.isArray(item?.arguments)
+    ? item.arguments.map((a) => ({
+        name: String(a?.name ?? ""),
+        description: a?.description ?? null,
+        required: a?.required === true,
+      }))
+    : [];
+  return {
+    name: String(item?.name ?? ""),
+    description: item?.description ?? null,
+    arguments: args,
+  };
+}
+
+function snapshotResourceContents(contents, maxResourceBytes) {
+  const buf = Buffer.from(canonicalJson(contents), "utf8");
+  const texts = [];
+  let blobBytes = 0;
+  for (const item of contents) {
+    if (typeof item?.text === "string") texts.push(item.text);
+    if (typeof item?.blob === "string") {
+      blobBytes += Buffer.byteLength(item.blob, "base64");
+    }
+  }
+  let text = texts.length ? texts.join("\n") : null;
+  let truncated = false;
+  if (text !== null && Buffer.byteLength(text, "utf8") > maxResourceBytes) {
+    text = Buffer.from(text, "utf8").subarray(0, maxResourceBytes).toString("utf8");
+    truncated = true;
+  }
+  return {
+    ok: true,
+    bytes: buf.length,
+    sha256: sha256Of(buf),
+    contentCount: contents.length,
+    ...(text !== null ? { text } : {}),
+    ...(blobBytes ? { blobBytes } : {}),
+    truncated,
+  };
+}
+
+/**
+ * Query a connected MCP client and build the snapshot object (no filesystem).
+ * Throws when a list method fails for any reason other than -32601.
+ */
+export async function collectMcpSnapshot(client, opts = {}) {
+  const serverName =
+    typeof opts.serverName === "string" && opts.serverName.trim()
+      ? opts.serverName.trim()
+      : "mcp";
+  const ts = snapshotNow(opts.now);
+  const maxResourceBytes = boundedInt(
+    opts.maxResourceBytes,
+    MCP_SNAPSHOT_MAX_RESOURCE_BYTES,
+    0,
+    1024 * 1024,
+  );
+  const maxItems = boundedInt(opts.maxItems, MCP_SNAPSHOT_MAX_ITEMS, 1, 5000);
+  const readResources = opts.readResources !== false;
+
+  const [resourceList, templateList, promptList] = [
+    await listMcpItems(client, "resources/list", "resources", { maxItems }),
+    await listMcpItems(client, "resources/templates/list", "resourceTemplates", {
+      maxItems,
+    }),
+    await listMcpItems(client, "prompts/list", "prompts", { maxItems }),
+  ];
+
+  const resources = [];
+  const sortedResources = [...resourceList.items].sort((a, b) =>
+    String(a?.uri ?? "").localeCompare(String(b?.uri ?? "")),
+  );
+  for (const item of sortedResources) {
+    const body = resourceBody(item);
+    let read;
+    if (!readResources) {
+      read = { ok: false, skipped: true, error: "resource reads disabled" };
+    } else if (!body.uri) {
+      read = { ok: false, error: "resource has no uri" };
+    } else {
+      try {
+        const contents = await readMcpResource(client, body.uri);
+        read = snapshotResourceContents(contents, maxResourceBytes);
+      } catch (error) {
+        read = {
+          ok: false,
+          ...(error?.code === -32601 ? { unsupported: true } : {}),
+          error: error?.message ?? String(error),
+        };
+      }
+    }
+    resources.push({ ...body, ...hashBody(body), read });
+  }
+
+  const resourceTemplates = [...templateList.items]
+    .map((item) => {
+      const body = templateBody(item);
+      return { ...body, ...hashBody(body) };
+    })
+    .sort((a, b) => a.uriTemplate.localeCompare(b.uriTemplate));
+
+  const prompts = [...promptList.items]
+    .map((item) => {
+      const body = promptBody(item);
+      return { ...body, ...hashBody(body) };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const manifest = {
+    resources: resources.map((r) => ({
+      uri: r.uri,
+      bytes: r.bytes,
+      sha256: r.sha256,
+      ...(r.read?.ok
+        ? { readBytes: r.read.bytes, readSha256: r.read.sha256 }
+        : {}),
+    })),
+    resourceTemplates: resourceTemplates.map((t) => ({
+      uriTemplate: t.uriTemplate,
+      bytes: t.bytes,
+      sha256: t.sha256,
+    })),
+    prompts: prompts.map((p) => ({
+      name: p.name,
+      bytes: p.bytes,
+      sha256: p.sha256,
+    })),
+  };
+  manifest.sha256 = sha256OfJson(manifest);
+
+  const connection = opts.connection || null;
+  const config = connection?.config || null;
+  const readErrors = resources.filter((r) => r.read && !r.read.ok && !r.read.skipped).length;
+
+  return {
+    schema: MCP_SNAPSHOT_SCHEMA,
+    ts,
+    server: {
+      name: serverName,
+      transport: client?.type ?? config?.transport ?? null,
+      ...(config?.command ? { command: config.command } : {}),
+      ...(Array.isArray(config?.args) ? { args: [...config.args] } : {}),
+      ...(connection?.serverInfo ? { serverInfo: connection.serverInfo } : {}),
+    },
+    capabilities: {
+      resources: resourceList.supported,
+      resourceTemplates: templateList.supported,
+      prompts: promptList.supported,
+    },
+    limits: { maxItems, maxResourceBytes, readResources },
+    truncated: {
+      resources: resourceList.truncated,
+      resourceTemplates: templateList.truncated,
+      prompts: promptList.truncated,
+    },
+    complete: readErrors === 0 && !resourceList.truncated && !promptList.truncated && !templateList.truncated,
+    resources,
+    resourceTemplates,
+    prompts,
+    manifest,
+  };
+}
+
+/**
+ * Verify a snapshot's internal integrity: schema, sorted entries, per-item
+ * hashes and the manifest digest. Returns {ok, reason, checks}.
+ */
+export function verifyMcpSnapshot(snapshot) {
+  const checks = { schema: false, sorted: false, items: false, manifest: false };
+  const fail = (reason) => ({ ok: false, reason, checks });
+  if (!snapshot || typeof snapshot !== "object") return fail("no snapshot object");
+  if (snapshot.schema !== MCP_SNAPSHOT_SCHEMA) return fail(`unknown schema: ${snapshot.schema}`);
+  checks.schema = true;
+  if (!snapshot.manifest || typeof snapshot.manifest !== "object") return fail("missing manifest");
+
+  const resources = Array.isArray(snapshot.resources) ? snapshot.resources : [];
+  const templates = Array.isArray(snapshot.resourceTemplates) ? snapshot.resourceTemplates : [];
+  const prompts = Array.isArray(snapshot.prompts) ? snapshot.prompts : [];
+  for (let i = 1; i < resources.length; i++) {
+    if (String(resources[i - 1].uri).localeCompare(String(resources[i].uri)) > 0) {
+      return fail("resources are not sorted by uri");
+    }
+  }
+  for (let i = 1; i < templates.length; i++) {
+    if (String(templates[i - 1].uriTemplate).localeCompare(String(templates[i].uriTemplate)) > 0) {
+      return fail("resourceTemplates are not sorted");
+    }
+  }
+  for (let i = 1; i < prompts.length; i++) {
+    if (String(prompts[i - 1].name).localeCompare(String(prompts[i].name)) > 0) {
+      return fail("prompts are not sorted by name");
+    }
+  }
+  checks.sorted = true;
+
+  for (const r of resources) {
+    const body = resourceBody(r);
+    if (r.sha256 !== sha256OfJson(body) || r.bytes !== Buffer.byteLength(canonicalJson(body), "utf8")) {
+      return fail(`resource metadata hash mismatch: ${r.uri}`);
+    }
+  }
+  for (const t of templates) {
+    const body = templateBody(t);
+    if (t.sha256 !== sha256OfJson(body) || t.bytes !== Buffer.byteLength(canonicalJson(body), "utf8")) {
+      return fail(`resource template hash mismatch: ${t.uriTemplate}`);
+    }
+  }
+  for (const p of prompts) {
+    const body = promptBody(p);
+    if (p.sha256 !== sha256OfJson(body) || p.bytes !== Buffer.byteLength(canonicalJson(body), "utf8")) {
+      return fail(`prompt hash mismatch: ${p.name}`);
+    }
+  }
+  checks.items = true;
+
+  const expected = {
+    resources: resources.map((r) => ({
+      uri: r.uri,
+      bytes: r.bytes,
+      sha256: r.sha256,
+      ...(r.read?.ok ? { readBytes: r.read.bytes, readSha256: r.read.sha256 } : {}),
+    })),
+    resourceTemplates: templates.map((t) => ({
+      uriTemplate: t.uriTemplate,
+      bytes: t.bytes,
+      sha256: t.sha256,
+    })),
+    prompts: prompts.map((p) => ({
+      name: p.name,
+      bytes: p.bytes,
+      sha256: p.sha256,
+    })),
+  };
+  const { sha256: recorded, ...manifestBody } = snapshot.manifest;
+  if (canonicalJson(manifestBody) !== canonicalJson(expected)) {
+    return fail("manifest entries do not match snapshot items");
+  }
+  if (recorded !== sha256OfJson(expected)) {
+    return fail("manifest digest mismatch");
+  }
+  checks.manifest = true;
+  return {
+    ok: true,
+    reason: `manifest ${recorded.slice(0, 12)} (${resources.length} resources, ${prompts.length} prompts)`,
+    checks,
+  };
+}
+
+function snapshotFileFor({ outFile, evidenceDir, serverName, ts }) {
+  if (typeof outFile === "string" && outFile.trim()) return path.resolve(outFile);
+  const dir = evidenceDir
+    ? path.resolve(evidenceDir)
+    : path.join(process.env.HOME || DEFAULT_HOME, ".steroids", "evidence", "mcp");
+  const safe = serverName.replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 64) || "mcp";
+  return path.join(dir, `${safe}-${ts.replace(/[:.]/g, "-")}.json`);
+}
+
+async function resolveSnapshotSource(source, serverName) {
+  if (!source || typeof source !== "object") {
+    return { error: "snapshotMcpServer: a ServerRegistry, connection or MCP client is required" };
+  }
+  if (typeof source.send === "function") {
+    return { client: source, connection: null, close: async () => {} };
+  }
+  if (typeof source.get === "function" && typeof source.connect === "function") {
+    const existing = source.get(serverName);
+    if (!existing) return { error: `server ${serverName} is not registered` };
+    let opened = false;
+    if (existing.status !== "connected" || !existing.client) {
+      try {
+        await source.connect(serverName);
+      } catch (error) {
+        return { error: `connect failed: ${error?.message ?? error}` };
+      }
+      opened = true;
+    }
+    const connection = source.get(serverName);
+    if (!connection?.client) return { error: `server ${serverName} is not connected` };
+    return {
+      client: connection.client,
+      connection,
+      close: async () => {
+        if (opened) {
+          try {
+            await source.disconnect(serverName);
+          } catch {
+            /* already closed */
+          }
+        }
+      },
+    };
+  }
+  if (source.client && typeof source.client.send === "function") {
+    return { client: source.client, connection: source, close: async () => {} };
+  }
+  return { error: "snapshotMcpServer: expected a ServerRegistry, connection or MCP client" };
+}
+
+/**
+ * Query an MCP server (via ServerRegistry, connection, or raw client) and
+ * write a bounded JSON snapshot of resources, templates and prompts.
+ * Fail closed: if the server is unreachable or a list query fails, returns
+ * {ok:false, reason} and writes no file.
+ *
+ * @param {object} source ServerRegistry, ServerConnection, or client with send()
+ * @param {object} opts
+ * @param {string} opts.serverName registry/config name (required)
+ * @param {string} [opts.outFile] explicit snapshot path
+ * @param {string} [opts.evidenceDir] directory (default ~/.steroids/evidence/mcp)
+ * @param {string|number|Date} [opts.now] fixed timestamp for deterministic runs
+ * @param {number} [opts.maxResourceBytes] content limit per resource (default 4096)
+ * @param {number} [opts.maxItems] list cap (default 500)
+ * @returns {Promise<{ok:true, file:string, manifestSha256:string, snapshot:object}|{ok:false, reason:string}>}
+ */
+export async function snapshotMcpServer(source, opts = {}) {
+  const serverName =
+    typeof opts.serverName === "string" && opts.serverName.trim()
+      ? opts.serverName.trim()
+      : null;
+  if (!serverName) {
+    return { ok: false, reason: "snapshotMcpServer: serverName is required" };
+  }
+  let resolved;
+  try {
+    resolved = await resolveSnapshotSource(source, serverName);
+  } catch (error) {
+    return { ok: false, reason: `connect failed: ${error?.message ?? error}` };
+  }
+  if (resolved.error) return { ok: false, reason: resolved.error };
+
+  try {
+    let snapshot;
+    try {
+      snapshot = await collectMcpSnapshot(resolved.client, {
+        ...opts,
+        serverName,
+        connection: resolved.connection,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        reason: `mcp snapshot failed: ${error?.message ?? error}`,
+      };
+    }
+    let file;
+    try {
+      file = snapshotFileFor({
+        outFile: opts.outFile,
+        evidenceDir: opts.evidenceDir,
+        serverName,
+        ts: snapshot.ts,
+      });
+    } catch (error) {
+      return { ok: false, reason: `snapshot path failed: ${error?.message ?? error}` };
+    }
+    const json = `${JSON.stringify(snapshot, null, 2)}\n`;
+    const tmp = `${file}.tmp-${process.pid}-${crypto.randomUUID()}`;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(tmp, json);
+      fs.renameSync(tmp, file);
+    } catch (error) {
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        /* nothing to remove */
+      }
+      return { ok: false, reason: `cannot write snapshot: ${error?.message ?? error}` };
+    }
+    return { ok: true, file, manifestSha256: snapshot.manifest.sha256, snapshot };
+  } finally {
+    await resolved.close?.();
+  }
+}
+
+/** Read a snapshot file; null when missing or not valid JSON. */
+export function readMcpSnapshot(file, fsm = fs) {
+  try {
+    return JSON.parse(fsm.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
 }

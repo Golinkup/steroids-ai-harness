@@ -62,7 +62,7 @@ fresh on Ubuntu and runs the full suite (see
 | File | Role |
 |---|---|
 | `evals/harness-score.mjs` | task state, fingerprints, TAP parse, ledger — shared core |
-| `laya-rate.mjs` | deterministic rater; writes ledger, updates task score, exits 2 below gate |
+| `laya-rate.mjs` | deterministic TAP rater (mechanism — rating AUTHORITY is the executed checks + gate; decisions route via `vega`); writes ledger, updates task score, exits 2 below gate |
 | `laya-server.mjs` | launcher for the **real** Laya server at `127.0.0.1:8766` (`/health`, `/v1/systemone`) — Jev-compatible wire protocol, backed by the open-source Laya model in `~/laya`; same `LOCAL_JEV_PORT` variable |
 | `sim-ledger.mjs` | CRSI-style SIM ledger CLI (`init/note/inbox/promote/propose/record/report/audit`) |
 | `harness-shot.mjs` | real macOS screenshots (`screencapture`) + Pillow resize |

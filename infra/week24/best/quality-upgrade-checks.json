@@ -1,0 +1,90 @@
+{
+  "$schema_note": "New check templates for the 128-goal pool. Placeholders: {REPO}=/home/twigrapper/Projects/steroids-ai-harness, {FILE}=the goal's single target file (relative to REPO, e.g. docs/queue-cli.md). All checks are appended to the existing per-goal checks; all pass blockedCommandReason (verified 2026-12-18 against live harness/denylist.mjs). Prereq: vendor the 4 scripts under scripts/ (reference copies in best/scripts/; quality-check.mjs needs the --gate patch described in QUALITY-CEILING.md §a).",
+  "doc_goal_checks": [
+    {
+      "id": "doc-quality-gate",
+      "cmd": "cmd: node {REPO}/scripts/quality-check.mjs --gate 30 {REPO}/{FILE}",
+      "purpose": "soup/stub/hygiene/structure score gate; exit 1 when score >= 30",
+      "calibration": {
+        "real_corpus_scores": "5-17 over 16 docs (max queue-law.md 17)",
+        "canaries": "synthetic-soup 86, synthetic-stub 67, stub-headings 25, soup-plausible 24, soup-table 21",
+        "margin": "13 pts above real max; 37 pts below quietest canary",
+        "honest_residual": "subtle prose-mill soup (21-25) passes T=30 by design; T=20 would leave only 3 pts over queue-law — false-FAIL risk rejected. Subtle soup covered by structural checks + human 10% sample + vega judge (advisory)."
+      },
+      "false_positive_risk": "low-medium: a future table-heavy legit doc scoring >=30 fails and burns one retry round; recovery = rewrite (QUALITY.md bad-find protocol), flow survives"
+    },
+    {
+      "id": "doc-structure-gate",
+      "cmd": "cmd: node {REPO}/scripts/structural-check.mjs {REPO}/{FILE}",
+      "purpose": "fails: unbalanced code fences; empty-heading frac > 0.3; (>=3 headings) words-per-heading < 20",
+      "calibration": {
+        "real_corpus": "16/16 pass; wph 36-132 (min ADVANCED.md 36), emptyFrac 0.0",
+        "canaries": "stub-headings FAIL (wph 11), synthetic-stub FAIL (emptyH 12/19=0.63), bad-fence.md FAIL"
+      },
+      "false_positive_risk": "low: index-style one-line-per-heading docs could dip under wph 20; none in corpus (min 36, 1.8x margin); false FAIL is a cheap retry that improves the doc"
+    },
+    {
+      "id": "doc-link-resolution",
+      "cmd": "cmd: node {REPO}/scripts/check-doc-links.mjs {REPO}/{FILE}",
+      "purpose": "per-goal relative link + anchor resolution (same slug rules as evals/docs.test.mjs; suite-wide backstop unchanged)",
+      "calibration": {
+        "verified": "reference.md (24 headings) + gate-cache.md pass; bad-links.md (missing file + missing anchor) FAIL exit 1"
+      },
+      "false_positive_risk": "low: slug rules copied from docs.test.mjs; exotic anchors could mismatch — suite test remains the authority"
+    },
+    {
+      "id": "doc-no-home-paths",
+      "cmd": "cmd: ! grep -q /home/ {REPO}/{FILE}",
+      "purpose": "no absolute /home/ paths (already in WEEK catalog; ADD to core POOL_RAW docChecks builder)",
+      "calibration": "pre-empts the most common evals/docs.test.mjs failure class",
+      "false_positive_risk": "very low"
+    }
+  ],
+  "test_goal_checks": [
+    {
+      "id": "test-negative-marker",
+      "cmd": "cmd: grep -qE 'assert\\.(notEqual|throws|rejects)\\(|!==|\\bfalse\\b|\\bnull\\b' {REPO}/{FILE}",
+      "tier": "gate (T1 of 2, complementary to T2)",
+      "purpose": "test must contain at least one failure-case assertion — enforces the fail-closed/rejected/mismatch semantics every pool test goal's text demands",
+      "calibration": {
+        "worker_tests": "all 10 on disk score 1-18 hits (gate-cache 14, denylist 18, lease-ttl 6, task-fingerprint 3, fresh-window 1, brain-adapter 1)",
+        "canary": "trivial-test.test.mjs (assert.ok(true)-style) = 0 hits -> FAILS while passing all 3 legacy checks"
+      },
+      "false_positive_risk": "medium-low: 12/57 human suite tests have 0 hits (pure-equality styles); purely-positive future goals must opt out of T1 at generation time"
+    },
+    {
+      "id": "test-mutation-pin",
+      "cmd": "cmd: node {REPO}/scripts/mutation-pin.mjs {REPO}/{FILE}",
+      "tier": "gate (T2 of 2); fallback: 1-in-3 sample if done-loop budget complains",
+      "purpose": "mutation-style pin: copy test to tmpdir, apply 6 operator-flip mutants (=== <-> !==, >= -> >, <= -> <, > -> >=, < -> <=; arrows protected, parse errors excluded), run node --test per mutant, require >=1 KILL. Test must fail if the implemented behavior is removed.",
+      "calibration": {
+        "good_tests": "gate-cache PINNED (3 kills), lease-ttl PINNED (3), task-fingerprint PINNED (1)",
+        "canary": "vacuous-test.test.mjs VACUOUS exit 1 (no flippable operators); trivial-test PINNED via its one '=== true' (caught by T1 instead — the two checks cover both vacuous shapes)",
+        "runtime": "~2s typical; worst case 6x30s timeouts = 3min, inside the 85-min window"
+      },
+      "false_positive_risk": "low: a good test with zero flippable operators is honestly VACUOUS (nothing to mutate = nothing verified); mutant flip inside a string literal could kill spuriously — requires >=1 kill, noise tolerable"
+    }
+  ],
+  "vega_semantic_judge": {
+    "id": "semantic-spot-judge",
+    "tier": "OPTIONAL post-goal — NEVER a cmd check, never gates done",
+    "script": "scripts/semantic-judge.mjs {doc.md} {source.mjs} (design only; not built)",
+    "invocation": "human/cron after DONE_PASS, e.g. the QUALITY.md daily pass: node scripts/semantic-judge.mjs docs/<new>.md <source>",
+    "call_path": "POST http://127.0.0.1:${LOCAL_JEV_PORT:-8766}/v1/systemone — existing Jev wire contract, same shape as harness/core/laya-core.mjs askLaya() / laya-rate.mjs askLayaLive(); requires 'instructions' field (real server 400s without it); criteria A=claims match source, B=some unsupported, C=contradicts, D=keyword rewording; 20s timeout; server down -> append {verdict:'skipped',reason:'vega-unreachable'} and exit 0 (fail-open)",
+    "output": "append {ts,doc,source,verdict,confidence} to ~/.steroids/harness/state/semantic-flags.jsonl — human-review queue only; exit code never reflects verdict quality",
+    "must_not_gate_reasons": [
+      "1. Pool rule (GOALS.md): no check runs LLM calls, network, or service control. :8766 is all three (ensure() can spawn laya-server.mjs, up to 60s cold load). harness/denylist.mjs already blocks laya-rate checks as CIRCULAR ('resolves the task being rated') — a vega judge inside the task's own contract is the identical circularity with a different endpoint; the day12-8 pool-integrity audit would need a new exemption class.",
+      "2. Determinism: done checks must be reproducible; gate-cache binds verdicts to sha256(goal+checks) with 15-min TTL. A live-model check flips verdicts run-to-run -> cache meaningless, retry loop can oscillate, unattended flow stalls.",
+      "3. Authority: Vega is advisory CPU inference on a small local model (route/abstain/confidence; README 'advisory, 0 LLM tokens'). Gating done on it lets a noisy model block a correct doc — the exact stall the owner fears. Flags-for-human keeps flow alive."
+    ]
+  },
+  "migration": {
+    "pool": "128 goals = 20 surviving POOL_RAW (queue-day4-N, nextIndex=9 -> 8 fed) + 95 WEEK (day5-1..day11-11) + 13 post-week (day12-*)",
+    "mechanism": "REGENERATE via splice machinery — NOT per-goal repin. Checks are read from POOL at feed time (feedOne -> POOL[state.nextIndex]); queue items snapshot checks+goal+fingerprint at feed/approve. Updating the builders in gen-goals.mjs (docChecks/testChecks) + the day12 propose/ JSON and re-running the load-week.mjs splice pattern (backup + anchor-replace + double-load refusal) gives every UNFED goal v2 checks automatically; ids stay stable.",
+    "fed_items": "NEVER repin fed/approved items (8 day4 + any done day5+): fingerprint = sha256(goal+checks+workdir+policy); post-approval edits are tamper-detected by design; repin is human-only. They stay on v1 checks, covered by the wave-7 spot-read protocol.",
+    "prereq": "one-time repo writes by the splice wave: vendor scripts/quality-check.mjs (v2 + 7-line --gate patch), scripts/structural-check.mjs, scripts/check-doc-links.mjs, scripts/mutation-pin.mjs; update GOALS.md check-format section",
+    "dry_run": "before splice: run all 6 new checks against the 16 real docs + 10 worker tests (done 2026-12-18 — all pass; canaries fail as designed)",
+    "rollback": "checks live only in the pool arrays — revert the splice, no state migration",
+    "cost": "+3 checks/doc goal (<1s each), +2/test goal (~2s); feeder 85-min pacing unaffected"
+  }
+}

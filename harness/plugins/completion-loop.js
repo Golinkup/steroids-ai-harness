@@ -31,8 +31,10 @@ const PLATEAU = Number(process.env.HARNESS_PLATEAU || 3);
 const TASK_BUDGET_MS = Number(process.env.HARNESS_TASK_BUDGET_MS || 2 * 60 * 60 * 1000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const LOG = `${process.env.HOME || '/home/TWIG'}/.opencode-observability.jsonl`;
+const MAX_BYTES = 64 * 1024 * 1024; // rotate at 64 MiB; keep one .1 generation
+function rotateIfNeeded() { try { if (fs.statSync(LOG).size > MAX_BYTES) fs.renameSync(LOG, `${LOG}.1`); } catch { /* best effort */ } }
 
-const log = (row) => { try { fs.appendFileSync(LOG, `${JSON.stringify({ ts: new Date().toISOString(), ...row })}\n`); } catch { /* never block */ } };
+const log = (row) => { try { rotateIfNeeded(); fs.appendFileSync(LOG, `${JSON.stringify({ ts: new Date().toISOString(), ...row })}\n`); } catch { /* never block */ } };
 const drained = new Map();
 let activeQueue = null;
 function drainQueue(sessionID, score) {
@@ -236,6 +238,19 @@ function recordStuck(sessionID, st, why) {
   try { execFileSync(`${process.env.HOME || '/home/TWIG'}/.local/bin/sim`, ['note', note], { timeout: 5000, stdio: 'ignore' }); } catch { /* optional */ }
 }
 
+// wave-51 (ledger spinner): the loop's own verdict — an auto-rate row with
+// complete:true AND decision:"stop" — is TERMINAL for the loop. laya-rate
+// writes decision:"stop" exactly when complete (score >= threshold), so this
+// pair is the rater's settled signal; nothing consumed it, and the watcher
+// re-rated finished tasks every poll (auto-ses_d72a50403ffe: 2,652 auto-rate
+// rows + 31,824 suite-file rows = 46% of the ledger). Both fields are required
+// (fail closed): complete:true beside a fix decision is pending work, and
+// decision:"stop" beside complete:false is a withheld verdict. Unrated tasks
+// (latest null) and failing tasks keep the existing loop.
+export function isTerminalVerdict(latest) {
+  return latest?.complete === true && latest?.decision === 'stop';
+}
+
 // Wait out the settle window, run the task's checks, and let laya-rate write the
 // new row. Returns the fresh state plus whatever the rater produced.
 export async function settleAndRate(sessionID, { since = 0 } = {}) {
@@ -244,6 +259,11 @@ export async function settleAndRate(sessionID, { since = 0 } = {}) {
   // Per-session in-flight guard: the idle timer and the session watcher both
   // call this, and a second run would execute side-effecting checks twice.
   if (ratingNow.has(sessionID)) return { ...before, inFlight: true };
+  // TERMINAL (wave-51): the latest rating already says complete + stop. The
+  // verdict is the loop's own and can never change: re-rating appends
+  // duplicate rows forever. No re-evaluation, no appended rows; callers still
+  // get active/score/latest so the !below drain path keeps working.
+  if (isTerminalVerdict(before.latest)) return { ...before, terminal: true };
   // A passing ledger row only stops the loop if it was written during this
   // turn. An old 100 is not evidence for new work.
   const rowTs = Date.parse(before.latest?.ts || '');
@@ -386,6 +406,9 @@ export default {
     function drainOrVanishedKick(sessionID) {
       const last = lastCur.get(sessionID);
       if (!last?.task?.id) { queue.drain(sessionID); rounds.delete(sessionID); return; }
+      if (String(last.task.id || '').startsWith('auto-') && !(last.task.checks || []).length) {
+        lastCur.delete(sessionID); rounds.delete(sessionID); queue.drain(sessionID); return;
+      }
       let onDisk = null;
       try { onDisk = readTask(taskFileFor(sessionID)); } catch { onDisk = null; }
       if (legitDone(last, onDisk)) {
@@ -417,7 +440,9 @@ export default {
     // queue item replaces it. Opt out: STEROIDS_AUTOPIN=0.
     const unpinnedSeen = new Map();
     function autoPin(sessionID) {
-      if (process.env.STEROIDS_AUTOPIN === '0') return;
+      // Opt-in only: auto-pinning every live session creates placeholder tasks
+      // with no checks, which the loop then kicked forever (reset storm, Dec 2026).
+      if (process.env.STEROIDS_AUTOPIN !== '1') return;
       if (!sessionID || /^(ses_aut_|ses_queue_|steroids$)/.test(sessionID)) return;
       try {
         const file = taskFileFor(sessionID);
@@ -498,6 +523,19 @@ export default {
                 notifyPendingHuman(sessionID, cur);
                 continue;
               }
+              // TERMINAL (wave-51): the verdict says stop — end this session's
+              // watcher: no re-evaluation, no rows, no gate spin. Dropping the
+              // watcher entry lets a later context event restart it if the task
+              // becomes live below again (a re-pin changes the fingerprint, so
+              // latest is no longer terminal).
+              if (cur.terminal) {
+                log({ kind: 'loop-terminal', sessionID, taskId: cur.task?.id || null, score: cur.score });
+                watchers.delete(sessionID);
+                lastCur.delete(sessionID);
+                rounds.delete(sessionID);
+                queue.drain(sessionID);
+                break;
+              }
               if (!cur.below) {
                 if (gatePasses(sessionID, cur.task?.id)) {
                   lastCur.delete(sessionID);
@@ -510,7 +548,7 @@ export default {
               }
               // A task with no checks is rated elsewhere (autoloop); keep the
               // old nudge behaviour and do not count it as a failed round.
-              if (cur.autoRate?.unchecked) { kick(sessionID, cur); continue; }
+              if (cur.autoRate?.unchecked) { queue.drain(sessionID); continue; }
               // Prose checks are neither pass nor fail: a human has to act, so
               // say it once and stop nudging instead of burning the round cap.
               if (cur.autoRate?.waitingOnHuman?.length && !cur.autoRate?.rated) {
@@ -568,6 +606,8 @@ export default {
         // rated by the harness too.
         const rated = await settleAndRate(sessionID, { since: lastActiveAt.get(sessionID) || 0 });
         if (rated.inFlight) continue;
+        // TERMINAL (wave-51): the idle timer never re-rates a settled task.
+        if (rated.terminal) { remember(sessionID, rated); continue; }
         remember(sessionID, rated);
         if (!rated.active) { drainOrVanishedKick(sessionID); continue; }
         if (rated.pendingHuman?.length || rated.task?.pendingHuman?.length) { notifyPendingHuman(sessionID, rated); continue; }
@@ -576,7 +616,7 @@ export default {
           else gateFailKick(sessionID, rated);
           continue;
         }
-        if (rated.autoRate?.unchecked) { kick(sessionID, rated); continue; }
+        if (rated.autoRate?.unchecked) { queue.drain(sessionID); continue; }
         if (rated.autoRate?.waitingOnHuman?.length && !rated.autoRate?.rated) { notifyHumanWait(sessionID, rated); continue; }
         const st = noteRound(sessionID, rated.task?.id, rated.score, rated.autoRate || {});
         const why = stuckReason(st);

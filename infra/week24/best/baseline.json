@@ -1,0 +1,117 @@
+{
+  "generatedAt": "2026-12-18T03:50:00Z",
+  "agent": "8/8 BEST initiative",
+  "mode": "read-only; computed from existing artifacts",
+  "sources": {
+    "ledger": "~/.harness-completion.jsonl (32261 rows, 2026-12-10T15:48:20Z -> 2026-12-18T01:27:25Z)",
+    "goalLedger": "~/.steroids/ledger.jsonl (504 rows, 2026-12-10 -> 2026-12-17)",
+    "pilot": "evals/pilot-results.json (generated 2026-12-14T12:04:48Z), evals/pilot-run.mjs, evals/pilot-tasks.mjs",
+    "journal": "journalctl --user -u steroids-worker.service; journalctl --list-boots",
+    "competitors": "COMPETITORS.md (landscape study 2026-12-09)"
+  },
+  "claims": {
+    "C1_false_done_rate": {
+      "taskSet": "6 sealed tasks: add, clamp, sum-array, is-palindrome, factorial, count-words",
+      "bare": { "passed": 0, "falseDone": 6, "attempts": 1, "verdicts": "all DONE_FAIL with claimedDone=true" },
+      "loop": { "passed": 6, "falseDone": 0, "attempts": 2, "verdicts": "all DONE_PASS", "msPerTask": "~430" },
+      "delta": 6,
+      "preRegisteredThresholds": { "minLoopPass": 5, "minDelta": 3, "maxLoopFalseDone": 0, "maxAttempts": 5, "frozen": "2026-12-14", "doc": "docs/plans/2026-12-14-dumb-executor-steroids-pilot.md" },
+      "command": "node evals/pilot-run.mjs -> pilot-results.json.summary{alonePassed,loopPassed,aloneFalseDone,loopFalseDone,delta}"
+    },
+    "C2_unattended_uptime": {
+      "longestRunWallClock": "18h 28min 8.226s",
+      "longestRunCitation": "journal Dec 17 07:04 'Consumed 11min 26.569s CPU time over 18h 28min 8.226s wall clock'",
+      "heartbeats": { "count": 286, "first": "2026-12-16T05:02:30.371Z", "last": "2026-12-18T01:27:23.086Z", "windowHours": 44.4 },
+      "command": "journalctl --user -u steroids-worker.service | grep -oE 'over [0-9hmin. ]+wall'; ledger source=worker-heartbeat count/span"
+    },
+    "C3_self_heal": {
+      "bootsSurvived": 8,
+      "bootsCitation": "journalctl --list-boots entries -7..0 (2026-12-10..2026-12-18)",
+      "scheduledRestarts": 49,
+      "hardKillsSurvived": 1,
+      "hardKillCitation": "Dec 16 07:38 'Main process exited, code=killed, status=9/KILL'; kill-resume-proof.txt: RESUMED-AFTER-KILL",
+      "leaseWindowRenewals": 4,
+      "budgetExhaustedAutoRecovered": 50,
+      "tickEvents": 7631,
+      "caveat": "fast-restart storm Dec 17 07:08 (counter 47->49 in 16s) suggests a crash-loop episode; root-cause before advertising",
+      "command": "journalctl --user -u steroids-worker.service | grep -cE 'Scheduled restart|status=9/KILL|\"event\":\"budget-exhausted\"'; deadlineAt distinct count"
+    },
+    "C4_evidence_density": {
+      "autoRateRows": 7605,
+      "checksSum": 24061,
+      "checksPerRating": 3.16,
+      "suiteFileRows": 24110,
+      "suiteFilePass": 20598,
+      "suiteFileFail": 3511,
+      "suiteFilePassRate": 0.854,
+      "totalExecutedChecks": 48171,
+      "stopDecisions": 5265,
+      "command": "ledger: source=auto-rate sum(checkCount)/count; source=suite-file pass counts"
+    },
+    "C5_done_reliability": {
+      "goalLedgerDonePass": 494,
+      "goalLedgerDoneFail": 10,
+      "goalLedgerPassRate": 0.98,
+      "autoRateCompletions": 5262,
+      "autoRateCompletionsAllScore100": true,
+      "autoRateRejections": 2343,
+      "rejectionDecisions": { "fix failing checks and rerun": 90, "capture screenshot evidence": 2511 },
+      "autoRateScoreMinMeanMax": [0, 69.19, 100],
+      "command": "~/.steroids/ledger.jsonl verdict counter; ledger auto-rate complete==true"
+    },
+    "C6_time_to_done": {
+      "fingerprintsCompleted": 203,
+      "medianHours": 0.0,
+      "meanHours": 0.03,
+      "p90Hours": 0.06,
+      "maxHours": 1.41,
+      "medianRatingsToDone": 1,
+      "maxRatingsOneFingerprint": 1564,
+      "caveat": "median is same-minute artifact; report p90/max alongside. 1564-rating fingerprint is a recurring/polling outlier class",
+      "command": "ledger auto-rate: per taskFingerprint ts(complete=true) - ts(first rating)"
+    },
+    "C7_cost_per_goal": {
+      "status": "NOT MEASURABLE",
+      "reason": "no token/cost/model fields in either ledger",
+      "wouldProve": "add tokensIn/out, costUsd, modelId to auto-rate rows; cost/goal = sum(cost)/completions vs bare arm"
+    },
+    "C8_feedback_loop": {
+      "status": "mechanism present, tests exist",
+      "modules": ["harness/gate-cache.mjs", "harness/lessons.mjs", "harness/vm-lessons.mjs"],
+      "gateCachePath": "$HARNESS_GATE_CACHE or ~/vm-loop-status.json",
+      "gateFailsPath": "~/.steroids/harness/state/gate-fails.jsonl",
+      "lessonsMax": 3,
+      "tests": ["evals/gate-cache.test.mjs", "evals/queue-repin.test.mjs", "evals/scoring-regression.test.mjs"]
+    }
+  },
+  "benchmarkRunner": {
+    "path": "evals/benchmark.mjs (to be built; reuses pilot-run.mjs sandbox+judge)",
+    "arms": { "steroids": "done loop with contract enforcement", "bare": "same weak executor, 1 attempt, loop off, empty STEROIDS_HOME" },
+    "seals": ["sha256(pilot-tasks.mjs)", "sha256(weak-agent.mjs)", "sha256(test.mjs) per sandbox (existing judge rule)"],
+    "output": "append-only JSONL per task x arm x run + ledger rows source=benchmark",
+    "passCriteriaFrozen": [
+      "loopPass >= 5/6 AND barePass <= 1/6 AND delta >= 3",
+      "loopFalseDone == 0 AND bareFalseDone >= 4/6",
+      "checksExecuted(loop) >= 2x checksExecuted(bare)",
+      "3 runs; per-task verdict stable across runs; flaky tasks quarantined not dropped",
+      "any test-tampered verdict fails whole run",
+      "every run appended to ~/.harness-completion.jsonl source=benchmark"
+    ],
+    "rule": "threshold changes require new dated pre-registration doc; never tune after running"
+  },
+  "honesty": {
+    "unprovableToday": [
+      "cost per completed goal (no cost fields)",
+      "named-competitor comparison (no published false-done numbers anywhere; COMPETITORS.md study found only qualitative gaps)",
+      "generalization beyond 6 scripted fixtures (no sealed held-out set)",
+      "long-duration uptime n=1 (18h28m) on one machine over 8 days"
+    ],
+    "onlyLegitimateComparator": "same-model-steroids-off (pilot 'alone' arm); competitor numbers are marketing-only or absent",
+    "wouldProveEach": {
+      "cost": "instrument ledger with cost fields, rerun benchmark both arms",
+      "competitors": "run identical sealed set through each competitor non-interactive mode with same judge, publish raw JSON",
+      "generalization": "author 10+ new tasks and hash them BEFORE seeing loop results, rerun",
+      "uptime": "multi-machine, multi-week observation window with heartbeat continuity accounting"
+    }
+  }
+}

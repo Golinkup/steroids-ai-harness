@@ -4,6 +4,7 @@
  * No external dependencies - uses stdlib only
  */
 import { randomUUID as uuidv4 } from 'node:crypto';
+import { scoreMemoryImportance } from './consolidation.mjs';
 
 export class MemoryRetrieval {
   constructor(memory, options = {}) {
@@ -23,7 +24,11 @@ export class MemoryRetrieval {
       minScore = 0.3,
       useCache = true,
       rerank = true,
+      maxTokens,
     } = options;
+    const budgetTokens = Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0
+      ? Number(maxTokens)
+      : this.maxTokens;
 
     const cacheKey = `${query}:${JSON.stringify(options)}`;
     if (useCache && this.cache.has(cacheKey)) {
@@ -62,9 +67,12 @@ export class MemoryRetrieval {
 
     // Apply score threshold
     merged = merged.filter(r => r.score >= minScore);
+    const candidates = merged.length;
 
-    // Limit to token budget
-    merged = this.truncateToTokenBudget(merged);
+    // Limit to token budget using the actual text size (4 chars ~ 1 token)
+    // instead of a fixed item count, so callers can pass a real budget.
+    const packed = this.packToBudget(merged, budgetTokens);
+    merged = packed.items;
 
     // Rerank if requested
     if (rerank && this.embeddingFn) {
@@ -74,6 +82,7 @@ export class MemoryRetrieval {
     const finalResults = {
       items: merged,
       total: merged.length,
+      candidates,
       layers: {
         semantic: results.semantic.length,
         episodic: results.episodic.length,
@@ -82,6 +91,12 @@ export class MemoryRetrieval {
       },
       query,
       timestamp: new Date().toISOString(),
+      budget: {
+        maxTokens: budgetTokens,
+        usedTokens: packed.usedTokens,
+        dropped: packed.dropped,
+        estimated: true,
+      },
     };
 
     if (useCache) {
@@ -106,8 +121,11 @@ export class MemoryRetrieval {
         if (tagsLower.some(t => t.includes(kw))) score += 3;
       }
 
-      // Boost by confidence
-      score *= (fact.confidence || 0.5);
+      // Boost by confidence and stored/computed importance (A04)
+      const importance = Number.isFinite(Number(fact.importance))
+        ? Math.max(0, Math.min(1, Number(fact.importance)))
+        : scoreMemoryImportance(fact);
+      score *= (fact.confidence || 0.5) * (0.6 + importance * 0.8);
 
       // Recency boost
       const age = Date.now() - new Date(fact.updatedAt || fact.createdAt).getTime();
@@ -115,7 +133,7 @@ export class MemoryRetrieval {
       if (days < 1) score *= 1.2;
       else if (days < 7) score *= 1.1;
 
-      return { ...fact, layer: 'semantic', score };
+      return { ...fact, layer: 'semantic', importance, score };
     });
 
     return scored
@@ -260,10 +278,43 @@ export class MemoryRetrieval {
     return all;
   }
 
-  // Truncate to token budget
-  truncateToTokenBudget(items) {
-    const maxItems = Math.floor(this.maxTokens / this.itemTokenEstimate);
-    return items.slice(0, maxItems);
+  /** Approximate token cost of one memory item (4 chars ~ 1 token). */
+  estimateTokens(item) {
+    const text = typeof item === 'string'
+      ? item
+      : (item && item.content !== undefined && item.content !== null ? String(item.content) : this.getItemText(item));
+    return Math.max(1, Math.ceil(String(text ?? '').length / 4));
+  }
+
+  /**
+   * M5: pack ranked items into a token budget using their real text size.
+   * Items that do not fit are dropped (reported in `dropped`) rather than
+   * letting a long item blow the budget. Order is preserved.
+   */
+  packToBudget(items = [], maxTokens = this.maxTokens) {
+    const limit = Math.max(0, Number(maxTokens) || 0);
+    const kept = [];
+    let usedTokens = 0;
+    for (const item of items) {
+      const tokens = this.estimateTokens(item);
+      if (usedTokens + tokens > limit) continue;
+      kept.push(item);
+      usedTokens += tokens;
+    }
+    return { items: kept, usedTokens, dropped: items.length - kept.length };
+  }
+
+  // Truncate to token budget (backwards-compatible wrapper around packToBudget)
+  truncateToTokenBudget(items, maxTokens = this.maxTokens) {
+    return this.packToBudget(items, maxTokens).items;
+  }
+
+  /** M5: retrieve and pack to an explicit token budget in one call. */
+  async retrieveBudgeted(query, options = {}) {
+    const maxTokens = Number.isFinite(Number(options.maxTokens)) && Number(options.maxTokens) > 0
+      ? Number(options.maxTokens)
+      : this.maxTokens;
+    return this.retrieve(query, { ...options, maxTokens });
   }
 
   // Rerank using embeddings (if available)
@@ -339,4 +390,74 @@ export class MemoryRetrieval {
 // Factory for creating retrieval with default config
 export function createRetrieval(memory, options = {}) {
   return new MemoryRetrieval(memory, options);
+}
+
+function matchesGoldExpected(item, expected) {
+  const id = String(item?.id ?? '').toLowerCase();
+  const hay = [
+    id,
+    item?.content ?? '',
+    item?.name ?? '',
+    JSON.stringify(item?.payload ?? {}),
+    JSON.stringify(item?.steps ?? []),
+  ].join(' ').toLowerCase();
+  if (Array.isArray(expected)) return expected.every((exp) => matchesGoldExpected(item, exp));
+  const needle = String(expected ?? '').trim().toLowerCase();
+  if (!needle) return false;
+  return id === needle || hay.includes(needle);
+}
+
+/**
+ * M6: score a retrieval gold set of { query, expected, topK?, types? } pairs.
+ * `expected` is a substring/id (or array of them, all required) that must
+ * appear in the top-K returned items. Returns per-case ranks plus the overall
+ * pass rate; an empty gold set scores null (never a fabricated 1.0).
+ */
+export async function scoreRetrievalGold(retrieval, gold = [], options = {}) {
+  const results = [];
+  const defaultTopK = Math.max(1, Number(options.topK) || 3);
+  for (const entry of Array.isArray(gold) ? gold : []) {
+    const query = String(entry?.query ?? '');
+    const expected = entry?.expected;
+    const topK = Math.max(1, Number(entry?.topK) || defaultTopK);
+    const retrieveOptions = {
+      minScore: 0,
+      ...entry?.options,
+      limit: Math.max(topK * 2, Number(entry?.options?.limit) || 0),
+      useCache: false,
+    };
+    if (entry?.types) retrieveOptions.types = entry.types;
+    const res = await retrieval.retrieve(query, retrieveOptions);
+    const items = (res.items || []).slice(0, topK);
+    const passed = Array.isArray(expected)
+      ? expected.length > 0 && expected.every((exp) => items.some((item) => matchesGoldExpected(item, exp)))
+      : items.some((item) => matchesGoldExpected(item, expected));
+    const firstMatch = expected === undefined
+      ? -1
+      : Array.isArray(expected)
+        ? Math.min(...expected.map((exp) => items.findIndex((item) => matchesGoldExpected(item, exp))))
+        : items.findIndex((item) => matchesGoldExpected(item, expected));
+    results.push({
+      name: entry?.name ?? null,
+      query,
+      expected: expected ?? null,
+      passed,
+      rank: firstMatch,
+      top: items.map((item) => ({
+        id: item.id ?? null,
+        layer: item.layer ?? null,
+        content: item.content ?? item.name ?? '',
+        score: item.finalScore ?? item.score ?? 0,
+      })),
+    });
+  }
+  const total = results.length;
+  const passedCount = results.filter((r) => r.passed).length;
+  return {
+    total,
+    passed: passedCount,
+    failed: total - passedCount,
+    score: total ? passedCount / total : null,
+    results,
+  };
 }

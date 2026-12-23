@@ -3,10 +3,12 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readGateCache, describeGate } from "./gate-cache.mjs";
+import { probeLayaAb } from "./core/laya-ab.mjs";
+import { clmAvailability } from "./core/after-gate.mjs";
 
 // doctor.mjs — one diagnosis command for the loop: can this machine run the
 // harness at all (node/files/MCP), and what is blocking a claim (gate cache,
-// queue pin, Laya, REA)? It reports; it never approves, edits state, or fakes
+// queue pin, Vega, REA)? It reports; it never approves, edits state, or fakes
 // a pass. Exit codes: 0 ready (and, in vm mode, gate not closed), 1 fail or
 // gate closed, 2 is reserved for usage errors in run.mjs.
 
@@ -41,11 +43,24 @@ export function buildDoctorReport({
   gate = { stale: true, text: "unknown gate" },
   queue = { missing: true },
   laya = { ok: false },
+  layaAb = null, // LA4: real-vs-stand-in A/B result from probeLayaAb(), or null
   rea = { ok: false },
+  clm = { available: false, backend: "unavailable", reason: "not probed" },
   mode = "vm",
 } = {}) {
   const present = CORE_FILES.filter((f) => files[f]);
   const missing = CORE_FILES.filter((f) => !files[f]);
+  const clmInfo = clm && typeof clm === "object"
+    ? clm
+    : { available: false, backend: "unavailable", reason: "not probed" };
+  const clmField = {
+    available: clmInfo.available === true,
+    backend: clmInfo.backend ?? "unavailable",
+    reason: clmInfo.reason ?? null,
+    gguf: clmInfo.gguf ?? null,
+    ckpt: clmInfo.ckpt ?? null,
+    python: clmInfo.python ?? null,
+  };
   const toolNames = Array.isArray(mcp.tools) ? mcp.tools : [];
   const mcpOk = mcp.ok === true
     && toolNames.includes("steroids_memory_propose")
@@ -81,12 +96,21 @@ export function buildDoctorReport({
     {
       name: "laya",
       status: laya.ok ? "pass" : "warn",
-      detail: laya.ok ? `reachable (${laya.status ?? "ok"})` : `unreachable — advisory only (${laya.error ?? "down"})`,
+      detail: laya.ok
+        ? `Vega reachable (${laya.loaded ? `${laya.loaded.join(",")} loaded, ` : ""}${laya.status ?? "ok"})`
+        : `not Vega / unreachable — advisory only (${laya.error ?? "down"})`,
     },
     {
       name: "rea",
       status: rea.ok ? "pass" : "warn",
       detail: rea.ok ? "present (craft only, not a gate)" : "missing — craft only, not a gate",
+    },
+    {
+      name: "clm",
+      status: clmField.available ? "pass" : "warn",
+      detail: clmField.available
+        ? `CLM available (${clmField.backend}; advisory After-gate only — never the done gate)`
+        : `CLM unavailable — ${clmField.reason || "files missing"} (advisory only; done-contract is the gate)`,
     },
   ];
   const ready = checks.slice(0, 3).every((c) => c.status === "pass");
@@ -111,6 +135,25 @@ export function buildDoctorReport({
       threshold: gate.threshold ?? null,
       complete: gate.complete ?? null,
     },
+    // LA4: how close the stand-in gateway runs to the real Vega model on the
+    // recorded session. Advisory measurement — never gates or approves.
+    laya_ab: layaAb
+      ? {
+          probed: layaAb.probed === true,
+          questions: layaAb.questions ?? null,
+          compared: layaAb.compared ?? 0,
+          agreed: layaAb.agreed ?? 0,
+          agreement: layaAb.agreement ?? null,
+          mismatches: layaAb.mismatches ?? [],
+          skipped: layaAb.skipped ?? [],
+          realAvailable: layaAb.realAvailable ?? null,
+          standinAvailable: layaAb.standinAvailable ?? null,
+          note: layaAb.note ?? null,
+        }
+      : { probed: false, note: "not probed — pass layaAb or run probeLayaAb()" },
+    // CLM After-gate verifier availability: pure file/venv checks, never
+    // loads the model. Advisory only — never gates or approves.
+    clm: clmField,
     checks,
   };
 }
@@ -118,6 +161,12 @@ export function buildDoctorReport({
 export function formatDoctorText(report) {
   const lines = [`doctor: ${report.status} (ready=${report.ready}, mode=${report.mode}, exit=${report.exitCode})`];
   for (const c of report.checks) lines.push(`- ${c.name}: ${c.status} — ${c.detail}`);
+  const ab = report.laya_ab;
+  if (ab?.probed) {
+    lines.push(ab.agreement === null
+      ? `- laya_ab: no comparison — ${ab.note ?? "backends unavailable"}`
+      : `- laya_ab: agreement ${(ab.agreement * 100).toFixed(0)}% (${ab.agreed}/${ab.compared} on the recorded session)`);
+  }
   lines.push(`gate: ${report.gate.closed ? "CLOSED" : "open"} — ${String(report.gate.text).replace(/\s+/g, " ").trim()}`);
   return lines.join("\n");
 }
@@ -152,10 +201,33 @@ export function probeMcpTools(serverPath = path.join(ROOT, "steroids-mcp.mjs"), 
   });
 }
 
-async function probeLaya(base = "http://127.0.0.1:8766/") {
+/**
+ * Probe the real decision server's /health. ok requires structured health to
+ * report loaded includes "vega" (and never the stand-in gateway). Classic-only
+ * or missing-loaded servers are reported as not ok with a clear reason, so
+ * doctor can never say "pass" for a silent classic fallback.
+ */
+export async function probeLaya(base = "http://127.0.0.1:8766/") {
   try {
-    const res = await fetch(base, { signal: AbortSignal.timeout(800) });
-    return { ok: true, status: res.status };
+    const url = new URL("/health", String(base)).href;
+    const res = await fetch(url, { signal: AbortSignal.timeout(800) });
+    if (!res.ok) return { ok: false, status: res.status, error: `HTTP ${res.status}` };
+    const text = await res.text();
+    let info = null;
+    try { info = JSON.parse(text); } catch { info = null; }
+    if (!info || typeof info !== "object") {
+      if (String(text).trim().toLowerCase() === "ok") return { ok: true, status: res.status, legacy: true };
+      return { ok: false, status: res.status, error: "unexpected /health body" };
+    }
+    if (info.standin === true || /laya-local-gateway/i.test(String(info.service || ""))) {
+      return { ok: false, status: res.status, standin: true, error: "stand-in gateway on :8766 — not Vega" };
+    }
+    const loaded = Array.isArray(info.loaded) ? info.loaded.map(String) : null;
+    if (!loaded) return { ok: false, status: res.status, error: "/health does not report loaded models; cannot verify Vega" };
+    if (!loaded.some((m) => m.toLowerCase().includes("vega"))) {
+      return { ok: false, status: res.status, loaded, error: `classic encoders only (loaded: ${loaded.join(", ") || "none"}) — Vega required` };
+    }
+    return { ok: true, status: res.status, model: "vega", loaded };
   } catch (e) {
     return { ok: false, error: String(e?.message ?? e).slice(0, 120) };
   }
@@ -197,7 +269,16 @@ export async function runDoctor({ json = false, home = process.env.HOME || "/hom
     gate,
     queue: overrides.queue ?? readQueueDoctor(home),
     laya: overrides.laya ?? await probeLaya(),
+    // LA4: real-vs-stand-in A/B on the recorded session. Bounded so doctor
+    // stays a diagnosis, not a wait: 3s per call, 12s overall; down backends
+    // fail fast (connection refused) and the report says so honestly. The
+    // probe queries the real Vega model, so loop-adjacent callers can opt out
+    // with HARNESS_NO_LAYA_AB=1 — the report then says "disabled", never fakes 100%.
+    layaAb: overrides.layaAb ?? (process.env.HARNESS_NO_LAYA_AB === "1"
+      ? { probed: false, note: "A/B probe disabled (HARNESS_NO_LAYA_AB=1)" }
+      : await probeLayaAb({ timeoutMs: 3000, deadlineMs: 12000 })),
     rea: overrides.rea ?? { ok: fs.existsSync(path.join(home, ".local/bin/rea")) },
+    clm: overrides.clm ?? clmAvailability({ env: overrides.env ?? process.env, home }),
     mode: mode ?? (process.env.HARNESS_LOCAL_GATE === "1" ? "local" : "vm"),
   });
   console.log(json ? JSON.stringify(report, null, 2) : formatDoctorText(report));

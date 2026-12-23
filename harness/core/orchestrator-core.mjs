@@ -152,12 +152,46 @@ let breakerUntil = 0;
 export function resetOrchestratorBreaker() { transportFailures = 0; breakerUntil = 0; }
 export function orchestratorBreakerState() { return { transportFailures, open: Date.now() < breakerUntil }; }
 
+// Compact, honest record of what Vega returned (rich signals preserved so
+// callers/ledgers can audit why a verdict was accepted, withheld, or errored).
+function compactVega(raw, accepted) {
+  const v = raw && typeof raw === 'object' ? raw : {};
+  return {
+    accepted: Boolean(accepted?.ok),
+    why: accepted?.why ?? null,
+    choice: v.choice ?? null,
+    confidence: Number(v.confidence ?? 0),
+    probabilities: v.probabilities ?? null,
+    route: v.route ?? null,
+    routeReason: v.routeReason ?? v.route_reason ?? null,
+    abstain: v.abstain ?? null,
+    unbound: v.unbound ?? null,
+    predictionSet: v.predictionSet ?? v.prediction_set ?? null,
+    settleSteps: v.settleSteps ?? v.settle_steps ?? null,
+    scores: v.scores ?? null,
+    scoresSource: v.scoresSource ?? v.scores_source ?? null,
+    model: v.model ?? null,
+    routing: v.routing ?? null,
+    error: v.error ?? null,
+  };
+}
+
+// Retry budget for withheld verdicts: bounded so a flaky/abstaining judge can
+// never multiply latency or calls without limit (default 0 = single call).
+function retryBudget(opts) {
+  const n = Number(opts?.retries);
+  return Number.isFinite(n) ? Math.max(0, Math.min(3, Math.floor(n))) : 0;
+}
+
 /**
  * Decide the next loop action. ask is injectable for tests.
- * Returns {action, source, choice, confidence, route, why}.
- * action is never a done verdict.
+ * opts.proposal records the LLM side of the dual-engine exchange; the return
+ * carries both `proposal` and the full compact `vega` verdict + `uncertain`.
+ * Returns {action, source, choice, confidence, route, why, proposal, vega,
+ * uncertain}. action is never a done verdict.
  */
 export async function decideNextAction(packet, opts = {}) {
+  const proposal = opts.proposal ?? null;
   const fallback = (why, extra = {}) => ({
     action: deterministicAction(packet),
     source: extra.source || 'deterministic-fallback',
@@ -165,32 +199,44 @@ export async function decideNextAction(packet, opts = {}) {
     confidence: extra.confidence ?? 0,
     route: extra.route ?? null,
     why,
+    proposal,
+    vega: extra.vega ?? null,
+    uncertain: extra.uncertain === true,
   });
   if (opts.enabled === false || process.env.STEROIDS_ORCHESTRATOR_LAYA === '0') {
-    return fallback('disabled', { source: 'deterministic' });
+    return fallback('disabled', { source: 'deterministic', uncertain: false });
   }
   // Human-needed is knowable without spending a Vega call (and its latency).
   if (packet.waitingCount > 0 && packet.failingCount === 0) {
-    return fallback('waiting-on-human', { source: 'deterministic' });
+    return fallback('waiting-on-human', { source: 'deterministic', uncertain: false });
   }
-  if (packet.budgetExceeded) return fallback('budget-exceeded', { source: 'deterministic' });
-  if (Date.now() < breakerUntil) return fallback('breaker-open');
+  if (packet.budgetExceeded) return fallback('budget-exceeded', { source: 'deterministic', uncertain: false });
+  if (Date.now() < breakerUntil) return fallback('breaker-open', { uncertain: true });
 
   const ask = opts.ask || askChoice;
+  const maxAttempts = 1 + retryBudget(opts);
   let raw = null;
-  try {
-    raw = await ask({
-      stateText: packetText(packet),
-      instructions: 'Choose the next action from numbers and check names only. Cannot-judge is correct when the evidence is insufficient.',
-      criteria: NEXT_ACTIONS,
-      question: 'orchestrator_next',
-      timeoutMs: opts.timeoutMs ?? 15000,
-      fastFail: true,
-    });
-  } catch (e) {
-    raw = { error: String(e?.message ?? e) };
+  let accepted = { ok: false, why: 'no-answer' };
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      raw = await ask({
+        stateText: packetText(packet),
+        instructions: 'Choose the next action from numbers and check names only. Cannot-judge is correct when the evidence is insufficient.',
+        criteria: NEXT_ACTIONS,
+        question: 'orchestrator_next',
+        model: 'vega',
+        timeoutMs: opts.timeoutMs ?? 15000,
+        fastFail: true,
+      });
+    } catch (e) {
+      raw = { error: String(e?.message ?? e) };
+    }
+    accepted = acceptVegaChoice(raw, opts);
+    // Retry only withheld verdicts (including transport errors). An accepted
+    // choice stops immediately, including cannot-judge D.
+    if (accepted.ok) break;
   }
-  const accepted = acceptVegaChoice(raw, opts);
+  const vega = compactVega(raw, accepted);
   if (raw?.error) {
     transportFailures += 1;
     if (transportFailures >= 3) breakerUntil = Date.now() + 60000;
@@ -199,14 +245,18 @@ export async function decideNextAction(packet, opts = {}) {
     choice: raw?.choice ?? null,
     confidence: Number(raw?.confidence ?? 0),
     route: raw?.route ?? null,
+    proposal,
+    vega,
+    uncertain: !accepted.ok,
   };
   if (!accepted.ok) return fallback(accepted.why, base);
-  if (raw.choice === 'D') return fallback('cannot-judge', { ...base, source: 'cannot-judge-fallback' });
+  if (raw.choice === 'D') return fallback('cannot-judge', { ...base, source: 'cannot-judge-fallback', uncertain: false });
   transportFailures = 0;
   return {
     action: ACTION_OF_CHOICE[raw.choice],
     source: 'vega',
     ...base,
+    uncertain: false,
     why: accepted.why,
   };
 }
@@ -215,5 +265,6 @@ export function orchestratorLine(decision, threshold = 90) {
   if (!decision) return null;
   const via = decision.choice ? `, Vega ${decision.choice}` : '';
   const why = decision.why ? `, ${decision.why}` : '';
-  return `Orchestrator: ${decision.action} (${decision.source}${via} conf=${Math.round((decision.confidence ?? 0) * 100)}%${why}) — ${ACTION_LABELS[decision.action] || ''}. This is a next-action steer, never a done verdict: only >=${threshold} on executed checks may pass.`;
+  const uncertain = decision.uncertain === true ? ', uncertain' : '';
+  return `Orchestrator: ${decision.action} (${decision.source}${via} conf=${Math.round((decision.confidence ?? 0) * 100)}%${why}${uncertain}) — ${ACTION_LABELS[decision.action] || ''}. This is a next-action steer, never a done verdict: only >=${threshold} on executed checks may pass.`;
 }

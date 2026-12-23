@@ -32,3 +32,17 @@ __pycache__/
 # queue runtime views (regenerated on every run; the audit trail is log.jsonl + status.json)
 scripts/queue/STATUS.md
 scripts/queue/.runner-lock
+
+# wave edit backups — never commit
+*.bak-*
+*.bak2-*
+
+# root proof scratch
+/*-proof.txt
+
+# wave scratch/snapshots and non-portable artifacts under the week24 mirror
+/infra/week24/propose/
+/infra/week24/bin
+/infra/week24/scripts
+/infra/week24/validate-err.txt
+/infra/week24/validate-out.json

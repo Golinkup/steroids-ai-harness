@@ -1,8 +1,27 @@
 {
-  "goal": "steroids repo baseline — version file present, syntax evals pass",
+  "goal": "steroids-ai-harness end to end: full eval suite green, zero-dep rule holds, version matches package.json, toolkit CLI reachable",
   "checks": [
-    { "id": "version-file", "run": "test -f VERSION && cat VERSION", "expect": { "stdout_contains": "v0.1.3" } },
-    { "id": "syntax", "run": "node --test evals/syntax.test.mjs", "expect": { "exit": 0 } }
+    {
+      "id": "version",
+      "run": "node -e \"const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));const v=fs.readFileSync('VERSION','utf8').trim();if(v!==p.version&&v!=='v'+p.version){console.error('VERSION '+v+' != package.json '+p.version);process.exit(1)}console.log('v'+p.version)\"",
+      "expect": { "exit": 0, "stdout_contains": "v0.1.4" }
+    },
+    {
+      "id": "deps",
+      "run": "node --test evals/deps.test.mjs",
+      "expect": { "exit": 0 }
+    },
+    {
+      "id": "toolkit",
+      "run": "node harness/run.mjs rag maxsim --query \"[[1,0]]\" --doc \"[[1,0]]\"",
+      "expect": { "exit": 0, "stdout_contains": "\"score\": 1" }
+    },
+    {
+      "id": "tests",
+      "run": "node --test \"evals/*.test.mjs\"",
+      "expect": { "exit": 0 },
+      "timeout_s": 300
+    }
   ],
   "limits": { "max_blocks": 8, "timeout_s": 300 }
 }

@@ -10,6 +10,13 @@ import { fileURLToPath } from "node:url";
 
 const RUN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "harness", "run.mjs");
 process.env.STEROIDS_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "steroids-home-"));
+// wave-46 (class A, eval hygiene): this mkdtemp used to leak one directory per
+// npm-test run into /tmp (tens of thousands accumulated across runs). Remove
+// it when the test process exits — mkdtemp names are unique, so the fixture
+// tree is exactly this one directory.
+process.on("exit", () => {
+  try { fs.rmSync(process.env.STEROIDS_HOME, { recursive: true, force: true }); } catch { /* best-effort */ }
+});
 process.env.STEROIDS_DISABLE_BROWSER = "1"; // browser behaviour is covered separately, below
 
 const { normalize, loadContract, lock, lockStatus, fingerprint, DEFAULT_LIMITS } = await import("../harness/done/contract.mjs");
@@ -47,7 +54,9 @@ test("fingerprint ignores key order but not content", () => {
 
 test("command check: pass, fail, expected exit, output expectations, timeout", async () => {
   const dir = project();
-  const c = (o) => ({ id: "c", type: "command", timeout_s: 5, run: "true", ...o });
+  // wave-30: the pass-case default is a real command — a bare `true` is now a
+  // refused no-op (see the no-op refusal test below), not a passing check.
+  const c = (o) => ({ id: "c", type: "command", timeout_s: 5, run: "node -e \"process.exit(0)\"", ...o });
   const run = async (check) => (await verifyContract({ checks: [check] }, dir)).results[0];
   assert.equal((await run(c({}))).status, "pass");
   assert.equal((await run(c({ run: "exit 3" }))).status, "fail");
@@ -55,7 +64,10 @@ test("command check: pass, fail, expected exit, output expectations, timeout", a
   assert.equal((await run(c({ run: "echo hello", expect: { stdout_contains: "hello" } }))).status, "pass");
   assert.match((await run(c({ run: "echo hello", expect: { stdout_contains: "nope" } }))).detail, /missing "nope"/);
   assert.match((await run(c({ run: "echo FATAL", expect: { stdout_not_contains: "FATAL" } }))).detail, /forbidden/);
-  const slow = await run(c({ run: "sleep 5", timeout_s: 0.3 }));
+  // wave-49 director call: standalone `sleep N` is a refused no-op (always succeeds —
+  // REVIEW-wave49 §94 scope kept; "sleep 5 && curl ..." stays legal). Timeout fixture
+  // re-pinned to a node hang — wave-30 precedent: fixtures re-pinned when behavior tightened.
+  const slow = await run(c({ run: "node -e \"setTimeout(()=>{},2000)\"", timeout_s: 0.3 }));
   assert.equal(slow.status, "fail");
   assert.match(slow.detail, /timed out/);
 });
@@ -88,21 +100,29 @@ test("verify: check env prepends ~/.local/bin so bare commands resolve in hook P
   }
 });
 
-test("verify: trivially-true command checks pass but carry a weak-check warning", async () => {
+test("verify: no-op command checks are refused before they run; real checks pass clean", async () => {
+  // wave-30 (red-team (a) FIXED): a command that always succeeds no matter what
+  // the agent did is REFUSED at the check-spec level — it never runs, never
+  // passes, and carries the reason. The old warn-only behaviour is gone.
   const dir = project();
   const run = async (check) => (await verifyContract({ checks: [check] }, dir)).results[0];
   const trivial = await run({ id: "t", type: "command", timeout_s: 5, run: "true" });
-  assert.equal(trivial.status, "pass");
-  assert.match(trivial.warning || "", /weak check/i);
+  assert.equal(trivial.status, "fail");
+  assert.match(trivial.detail, /no-op check/i);
+  assert.equal(trivial.ms, 0, "refused before running");
   const real = await run({ id: "r", type: "command", timeout_s: 5, run: "node -e \"process.exit(0)\"" });
   assert.equal(real.status, "pass");
   assert.equal(real.warning, undefined);
   const echoed = await run({ id: "e", type: "command", timeout_s: 5, run: "echo hello", expect: { stdout_contains: "hello" } });
   assert.equal(echoed.status, "pass");
   assert.equal(echoed.warning, undefined, "echo with an output expectation is an assertion, not a no-op");
+  // The warn layer still covers the residual weak shapes that are not refused.
+  const weak = await run({ id: "w", type: "command", timeout_s: 5, run: "echo hi > weak.txt" });
+  assert.equal(weak.status, "pass");
+  assert.match(weak.warning || "", /weak check/i);
   const { renderSummary } = await import("../harness/done/verify.mjs");
   const report = await verifyContract({ checks: [{ id: "t", type: "command", timeout_s: 5, run: "true" }] }, dir);
-  assert.match(renderSummary(report), /weak check/i);
+  assert.match(renderSummary(report), /no-op check/i);
 });
 
 test("verify: retry re-runs failing checks with attempts recorded; normalize validates retry", async () => {
@@ -124,7 +144,7 @@ test("verify: retry re-runs failing checks with attempts recorded; normalize val
 });
 
 test("CLI verify --only: partial recorded in ledger, never overwrites latest.json or passes the hook", async () => {
-  const dir = project({}, { goal: "g", checks: [{ id: "good", run: "true" }, { id: "bad", run: "exit 1" }], limits: { max_blocks: 3 } });
+  const dir = project({}, { goal: "g", checks: [{ id: "good", run: "node -e \"process.exit(0)\"" }, { id: "bad", run: "exit 1" }], limits: { max_blocks: 3 } });
   const full = cli(dir, "verify");
   assert.equal(full.status, 1, full.stdout + full.stderr);
   const latestBefore = fs.readFileSync(path.join(dir, ".steroids", "evidence", "latest.json"), "utf8");
@@ -301,7 +321,7 @@ test("tamper: restoring the contract unblocks", async () => {
 
 test("CLI verify: exit codes 0 pass / 1 fail / 2 no contract / 3 unverifiable / 4 tampered", () => {
   assert.equal(cli(project(), "verify").status, 2);
-  assert.equal(cli(project({}, { checks: [{ run: "true" }] }), "verify").status, 0);
+  assert.equal(cli(project({}, { checks: [{ run: "node -e \"process.exit(0)\"" }] }), "verify").status, 0);
   assert.equal(cli(project({}, FAIL()), "verify").status, 1);
   const web = project({}, { checks: [{ id: "w", type: "web", url: "http://127.0.0.1:1" }] });
   assert.equal(cli(web, "verify").status, 3);
@@ -312,7 +332,7 @@ test("CLI verify: exit codes 0 pass / 1 fail / 2 no contract / 3 unverifiable / 
 });
 
 test("CLI verify --json is machine-readable", () => {
-  const out = JSON.parse(cli(project({}, { checks: [{ id: "a", run: "true" }] }), "verify", "--json").stdout);
+  const out = JSON.parse(cli(project({}, { checks: [{ id: "a", run: "node -e \"process.exit(0)\"" }] }), "verify", "--json").stdout);
   assert.equal(out.verdict, "DONE_PASS");
   assert.equal(out.results[0].id, "a");
 });

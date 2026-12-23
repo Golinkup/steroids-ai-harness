@@ -85,6 +85,23 @@ export function refuseReason(spec) {
   return blockedCommandReason(spec.cmd);
 }
 
+/**
+ * Does this task have a screenshot/web surface? The rater offers the
+ * screenshot-evidence decision (laya-rate criteria A/C) only when it does:
+ * offering it to a text-only task made the router tell docs/UI goals to
+ * "capture screenshot evidence" (wave-10, day4-9 ledger rows, 2511 total).
+ * Signals, in order of authority: the approved requireEvidence policy flag,
+ * then a screenshot/web token in any check (string or {cmd,name}). A plain
+ * curl/http check is a text check — its evidence is stdout — so bare URLs do
+ * NOT count; requireEvidence is the explicit opt-in for anything visual.
+ */
+const SHOT_SURFACE = /screenshot|harness-shot|playwright|puppeteer|capture\s+evidence/i;
+export function wantsScreenshotEvidence(task = {}) {
+  if (taskPolicy(task).requireEvidence) return true;
+  const checks = Array.isArray(task?.checks) ? task.checks : [];
+  return checks.some((c) => SHOT_SURFACE.test(typeof c === "string" ? c : String(c?.cmd || c?.name || "")));
+}
+
 /** The queue's approved fingerprint, if this task has a pin sidecar. */
 export function readPin(task, file = null) {
   const f = file || (task?.taskFile ? `${task.taskFile}.pin` : null);
@@ -147,12 +164,14 @@ export function pinStatus(task, pinPath = null) {
 
 const oneLine = (s) => String(s ?? "").replace(/[\r\n]+/g, " ").slice(0, 200);
 
-async function execute(spec, cwd, sessionID = null, taskId = null) {
+export async function execute(spec, cwd, sessionID = null, taskId = null, envOverride = null) { // wave-23 (#2): exported for ensemble arbitration — same executor, no behavior change
   // A nested `node --test` inherits Node's internal test-runner context from
   // the outer runner. In that mode Node skips the requested file and exits 0,
   // which would turn a failing check into a false pass. It is runner state,
   // not task configuration, so do not pass it to the check.
-  const env = { ...process.env };
+  // wave-37 (E2): envOverride lets the ensemble run a check with the
+  // ATTEMPT-LOCAL env (isolated HOME); null = today's process.env, byte-equal.
+  const env = { ...(envOverride || process.env) };
   delete env.NODE_TEST_CONTEXT;
   // `cmd:` checks such as evidence/compare need to know which task they belong
   // to. Without this they fall back to the global task and write records the
@@ -326,6 +345,9 @@ async function rateLocked(task, { id, sessionID, runnable, base, rejected, rejec
     RATE, "--task", id, "--suite-file", tapPath, "--json",
     "--auto-rate", "--task-fingerprint", fingerprint, "--check-count", String(results.length),
   ];
+  // Text-only task: do not offer the rater the screenshot decision (see
+  // wantsScreenshotEvidence). An explicit evidence policy keeps it.
+  if (!wantsScreenshotEvidence(task)) args.push("--no-screenshot");
   if (sessionID) args.push("--session", sessionID);
 
   const passed = results.filter((r) => r.pass).length;

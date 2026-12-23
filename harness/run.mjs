@@ -26,16 +26,21 @@ import { NODE } from '../node-bin.mjs';
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { formatAge, GATE_FILE, localGateOpen, localVerdict } from "./gate-cache.mjs";
 import { runDoctor } from "./doctor.mjs";
-import { importLib } from "./paths.mjs";
+import { findLib, importLib } from "./paths.mjs";
 import { buildLessons, renderLessons, readJsonl, GATE_FAIL_FILE, recordGateFail } from "./lessons.mjs";
 import { probePair, recordProbe, describeProbe, PROBE_FILE } from "./probe.mjs";
 import { rulesSnippet } from "./core/rules-core.mjs";
+import { clmAvailability, afterGate, rankTrajectories } from "./core/after-gate.mjs";
 import { AgentMemory } from "./core/memory.mjs";
 import { createConsolidation } from "./core/consolidation.mjs";
-import { evidencePathFor, readEvidence, evidenceStatus, comparePathFor, parityStatus, imageProofOf } from "./evidence.mjs";
+import { evidencePathFor, readEvidence, evidenceStatus, comparePathFor, parityStatus, imageProofOf, sha256Of, snapshotMcpServer } from "./evidence.mjs";
+import { ServerRegistry } from "./core/server-registry.mjs";
+import { basicMemoryStatus, basicMemoryConfig, connectBasicMemory, listMcpItems, callMcpTool, readMcpResource } from "./core/mcp-client.mjs";
 import { spawnSync } from "node:child_process";
 import { checkSpec, pinStatus } from "./auto-rate.mjs";
 import path from "node:path";
+import { CONTRACT_FILE, loadContract, lockStatus, projectRoot } from "./done/contract.mjs";
+import { verifyContract, renderSummary } from "./done/verify.mjs";
 import { createCtx, contextEvent, promptEvent, runHooks } from "./ctx-shim.mjs";
 import { randomUUID as uuidv4 } from 'node:crypto';
 
@@ -44,6 +49,7 @@ const { activeState, verify, taskPolicy, taskFileFor, writeTask, taskFingerprint
   await importLib("evals/harness-score.mjs");
 
 const HOME = process.env.HOME || "/home/twig";
+const root = projectRoot();
 // REA provider wiring: local Ghidra + a Node build that meets REA's version floor.
 // Both live under ~/.local/lib/rea; nothing here touches the system runtime.
 const REA_LIB = path.join(HOME, ".local", "lib", "rea");
@@ -70,7 +76,10 @@ process.env.LAYA_REASON_PORT ||= "18767";
 const argv = process.argv.slice(2);
 // Local-first by default: the remote VM gate is opt-in (set VM_HOST=user@host to enable it).
 if (!process.env.VM_HOST && process.env.HARNESS_LOCAL_GATE === undefined) process.env.HARNESS_LOCAL_GATE = "1";
-const command = argv[0] ?? "status";
+// Short aliases for common names: `skills` -> `skill`, `after-gate` -> `after`.
+// Everything else falls through unchanged so the real commands own the text.
+const ALIASES = { skills: "skill", "after-gate": "after" };
+const command = (argv[0] && ALIASES[argv[0]]) || argv[0] || "status";
 const rest = argv.slice(1);
 const flag = (name) => {
   const i = rest.indexOf(`--${name}`);
@@ -678,6 +687,20 @@ async function runEvalCommand(subcommand) {
         console.log(rest.includes('--json') ? JSON.stringify(pilot, null, 2) : renderPilotTable(pilot));
         process.exit(pilot.criteria.passed ? 0 : 1);
       }
+      if (evalFlag('suite') === 'compare') {
+        // Cross-harness comparison runner (bare vs steroids, scripted offline):
+        // the judge is always the fixture's executed check. Exit 0 on a
+        // completed run; config errors exit 2 with the reason on stderr.
+        try {
+          const { runComparison } = await import(path.join(HERE, '..', 'evals', 'compare-harnesses.mjs'));
+          const report = await runComparison();
+          console.log(rest.includes('--json') ? JSON.stringify(report, null, 2) : report.markdown);
+          process.exit(0);
+        } catch (e) {
+          console.error(`eval run --suite compare: ${e?.message ?? e}`);
+          process.exit(2);
+        }
+      }
       // Generic baseline-vs-candidate LLM evals stay honestly unverifiable:
       // no calibrated executor/judge is configured for arbitrary commands.
       // EvaluationHarness.executeAgent is real (spawns caseDef.agentCommand)
@@ -726,14 +749,27 @@ async function runEvalCommand(subcommand) {
       }
       for (const c of checks) console.log(`${c.passed ? '✓' : '✗'} ${c.name} — ${c.detail}`);
       const passed = checks.every((c) => c.passed);
+      if (rest.includes('--explain')) {
+        // Deterministic score breakdown of this exact checks array; the total
+        // is reconciled to the same 1/n arithmetic as the verdict above.
+        const { runCodeExplainCli } = await import(path.join(HERE, '..', 'evals', 'score-explain.mjs'));
+        const out = runCodeExplainCli({ contract: parsed, verifyReport: { checks }, json: rest.includes('--json') });
+        if (out.stdout) console.log(out.stdout);
+        if (out.stderr) console.error(out.stderr);
+        process.exit(out.exitCode);
+      }
       console.log(`eval code: ${passed ? 'PASS' : 'FAIL'} (${checks.filter((c) => c.passed).length}/${checks.length})`);
       process.exit(passed ? 0 : 1);
       break;
     }
     case 'llm-judge': {
-      console.error('eval llm-judge: unverifiable — no calibrated judge configured (see evals/llm-judge.mjs). Exit 3, not a pass.');
-      process.exit(3);
-      break;
+      // Vega-routed rubric judge: exits 3 with an honest reason whenever the
+      // judge cannot be produced (missing flags, bad rubric, gateway down).
+      const { runLLMJudgeCli } = await import(path.join(HERE, '..', 'evals', 'llm-judge.mjs'));
+      const out = await runLLMJudgeCli(rest);
+      if (out.stdout) console.log(out.stdout);
+      if (out.stderr) console.error(out.stderr);
+      process.exit(out.exitCode);
     }
     case 'agent-judge': {
       const resultsPath = evalFlag('results');
@@ -764,8 +800,82 @@ async function runEvalCommand(subcommand) {
       process.exit(3);
       break;
     }
+    case 'metrics': {
+      const metric = rest[1];
+      const usage = 'usage: run.mjs eval metrics <pass-at-k|bootstrap-ci|normalize|exact-match|token-f1|answer-correctness|rubric|faithfulness> ...\n' +
+        '  pass-at-k --n N --c C --k K\n' +
+        '  bootstrap-ci --values \'[1,2,3]\' [--iterations 1000] [--alpha 0.05] [--seed 42]\n' +
+        '  normalize --text <t> | --file <p>\n' +
+        '  exact-match | token-f1 | answer-correctness --pred <text> --ref <text>\n' +
+        '  rubric --items \'[{"criterion":"x","score":0.5,"weight":1}]\'\n' +
+        '  faithfulness --answer <text> --context <text> [--threshold 0.6]';
+      const intFlag = (name) => {
+        const v = evalFlag(name);
+        if (v === undefined || !/^-?\d+$/.test(v)) {
+          console.error(`eval metrics ${metric}: --${name} must be an integer`);
+          process.exit(64);
+        }
+        return Number(v);
+      };
+      const textFlag = (name) => {
+        const v = evalFlag(name);
+        if (v !== undefined) return v;
+        const file = evalFlag(`${name}-file`);
+        if (file !== undefined) {
+          try { return readFileSync(path.resolve(file), 'utf8'); }
+          catch (e) { console.error(`eval metrics: cannot read ${file}: ${e?.message ?? e}`); process.exit(1); }
+        }
+        console.error(`eval metrics ${metric}: --${name} is required`);
+        process.exit(64);
+      };
+      try {
+        const { passAtK, bootstrapCI, normalizeText, exactMatch, tokenF1, answerCorrectness, rubricScore, faithfulness } =
+          await import(path.join(HERE, '..', 'evals', 'text-metrics.mjs'));
+        if (metric === 'pass-at-k') {
+          const out = { n: intFlag('n'), c: intFlag('c'), k: intFlag('k') };
+          out.passAtK = passAtK(out.n, out.c, out.k);
+          console.log(JSON.stringify(out, null, 2));
+        } else if (metric === 'bootstrap-ci') {
+          const values = evalFlag('values');
+          if (values === undefined) toolkitUsage(usage);
+          let parsed;
+          try { parsed = JSON.parse(values); } catch (e) { console.error(`eval metrics bootstrap-ci: --values must be JSON: ${e.message}`); process.exit(64); }
+          if (!Array.isArray(parsed)) toolkitUsage('eval metrics bootstrap-ci: --values must be a JSON array of numbers');
+          const out = bootstrapCI(parsed, definedOnly({
+            iterations: evalFlag('iterations') !== undefined ? Number(evalFlag('iterations')) : undefined,
+            alpha: evalFlag('alpha') !== undefined ? Number(evalFlag('alpha')) : undefined,
+            seed: evalFlag('seed') !== undefined ? Number(evalFlag('seed')) : undefined,
+          }));
+          console.log(JSON.stringify(out, null, 2));
+        } else if (metric === 'normalize') {
+          console.log(JSON.stringify({ normalized: normalizeText(textFlag('text')) }, null, 2));
+        } else if (metric === 'exact-match') {
+          console.log(JSON.stringify({ exactMatch: exactMatch(textFlag('pred'), textFlag('ref')) }, null, 2));
+        } else if (metric === 'token-f1') {
+          console.log(JSON.stringify(tokenF1(textFlag('pred'), textFlag('ref')), null, 2));
+        } else if (metric === 'answer-correctness') {
+          console.log(JSON.stringify(answerCorrectness(textFlag('pred'), textFlag('ref')), null, 2));
+        } else if (metric === 'rubric') {
+          const items = evalFlag('items');
+          if (items === undefined) toolkitUsage(usage);
+          let parsed;
+          try { parsed = JSON.parse(items); } catch (e) { console.error(`eval metrics rubric: --items must be JSON: ${e.message}`); process.exit(64); }
+          console.log(JSON.stringify(rubricScore(parsed), null, 2));
+        } else if (metric === 'faithfulness') {
+          const threshold = evalFlag('threshold') !== undefined ? Number(evalFlag('threshold')) : 0.6;
+          if (!Number.isFinite(threshold)) { console.error('eval metrics faithfulness: --threshold must be a number'); process.exit(64); }
+          console.log(JSON.stringify(faithfulness(textFlag('answer'), textFlag('context'), threshold), null, 2));
+        } else {
+          toolkitUsage(usage);
+        }
+      } catch (e) {
+        console.error(`eval metrics ${metric}: ${e?.message ?? e}`);
+        process.exit(1);
+      }
+      break;
+    }
     default:
-      console.error('Usage: run.mjs eval <run|abc|code|llm-judge|agent-judge>\n  eval run --suite pilot [--json] [--no-vega]     measured weak-executor pilot (alone vs done-loop), exit 0 iff pre-registered criteria pass\n  eval agent-judge --results <pilot.json> [--json]  executed-evidence judge over pilot results\n  eval abc [--benchmark <profile.json>] [--json]   exit 0 only if every ABC check passes\n  eval code                                       validate the project contract deterministically');
+      console.error('Usage: run.mjs eval <run|abc|code|llm-judge|agent-judge|metrics>\n  eval run --suite pilot [--json] [--no-vega]     measured weak-executor pilot (alone vs done-loop), exit 0 iff pre-registered criteria pass\n  eval run --suite compare [--json]                cross-harness comparison (bare vs steroids, scripted), exit 0 on a completed run\n  eval agent-judge --results <pilot.json> [--json]  executed-evidence judge over pilot results\n  eval abc [--benchmark <profile.json>] [--json]   exit 0 only if every ABC check passes\n  eval code [--json] [--explain]                    validate the project contract deterministically\n  eval metrics <metric> ...                        text metrics: pass-at-k, bootstrap-ci, exact-match, token-f1, answer-correctness, rubric, faithfulness\n  eval llm-judge --rubric <file> --task <text> --output <text> [--json] [--explain]   Vega-routed rubric judge (exit 3 unverifiable)');
       process.exit(64);
   }
 }
@@ -819,6 +929,340 @@ async function runServerCommand(subcommand) {
   }
 }
 
+// ========== TOOLKIT COMMANDS (rag / model / executors / tripwires / protocol) ==========
+// Thin CLI adapters over the zero-dependency toolkit modules in harness/core/.
+// Every command prints JSON on stdout and fails honestly: usage errors exit 64,
+// input/parse errors exit 1, policy/availability verdicts exit 0 or 1 (3 when
+// an optional capability such as embeddings is unconfigured).
+
+const toolkitUsage = (text) => {
+  console.error(text);
+  process.exit(64);
+};
+
+function toolkitJsonFlag(name, fallback) {
+  const v = flag(name);
+  if (v === undefined || String(v).startsWith("--")) return fallback;
+  try {
+    return JSON.parse(v);
+  } catch (e) {
+    console.error(`invalid JSON for --${name}: ${e?.message ?? e}`);
+    process.exit(64);
+  }
+}
+
+function toolkitTextInput() {
+  const file = flag("file");
+  if (file !== undefined && !String(file).startsWith("--")) {
+    try {
+      return readFileSync(path.resolve(file), "utf8");
+    } catch (e) {
+      console.error(`cannot read ${file}: ${e?.message ?? e}`);
+      process.exit(1);
+    }
+  }
+  const text = flag("text");
+  if (text !== undefined && !String(text).startsWith("--")) return String(text);
+  toolkitUsage("missing input: pass --text <text> or --file <path>");
+}
+
+const definedOnly = (obj) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
+
+async function runRagCommand() {
+  const sub = rest[0] || "help";
+  const usage = "usage: run.mjs rag <tokenize|bm25|rrf|chunk|rank|maxsim|embed> ...\n" +
+    "  rag tokenize --text <t> | --file <p> [--no-stopwords]\n" +
+    "  rag bm25 --query <q> --docs '<json array of strings|{id,text}>' [--limit N]\n" +
+    "  rag rrf --rankings '<json>' [--k 61] [--weights '<json>']\n" +
+    "  rag chunk --text <t> | --file <p> [--size 1000] [--overlap 200]\n" +
+    "  rag rank --items '<json [{id,score}]>' [--score-key score]\n" +
+    "  rag maxsim --query '<json [[...]]>' --doc '<json [[...]]>'\n" +
+    "  rag embed status | embed --text <t> | --texts '<json array>' [--timeout ms]";
+  try {
+    switch (sub) {
+      case "tokenize": {
+        const { tokenize } = await import("./core/bm25.mjs");
+        const text = toolkitTextInput();
+        const opts = rest.includes("--no-stopwords") ? { stopwords: [] } : {};
+        console.log(JSON.stringify(tokenize(text, opts), null, 2));
+        break;
+      }
+      case "bm25": {
+        const { createBm25 } = await import("./core/bm25.mjs");
+        const query = flag("query");
+        const docs = toolkitJsonFlag("docs", null);
+        if (!query || String(query).startsWith("--") || !Array.isArray(docs) || !docs.length) {
+          toolkitUsage(usage);
+        }
+        const limit = flag("limit") !== undefined ? Number(flag("limit")) : 10;
+        const index = createBm25(docs);
+        const stats = index.stats();
+        console.log(JSON.stringify({
+          results: index.search(query, { limit }),
+          stats: { N: stats.N, avgdl: stats.avgdl },
+        }, null, 2));
+        break;
+      }
+      case "rrf": {
+        const { reciprocalRankFusion } = await import("./core/rrf.mjs");
+        const rankings = toolkitJsonFlag("rankings", null);
+        if (!Array.isArray(rankings)) toolkitUsage(usage);
+        const k = flag("k") !== undefined ? Number(flag("k")) : undefined;
+        const weights = toolkitJsonFlag("weights", undefined);
+        console.log(JSON.stringify(reciprocalRankFusion(rankings, definedOnly({ k, weights })), null, 2));
+        break;
+      }
+      case "chunk": {
+        const { chunkText } = await import("./core/chunker.mjs");
+        const text = toolkitTextInput();
+        const size = flag("size") !== undefined ? Number(flag("size")) : 1000;
+        const overlap = flag("overlap") !== undefined ? Number(flag("overlap")) : 200;
+        const chunks = chunkText(text, { size, overlap });
+        console.log(JSON.stringify({ count: chunks.length, chunks }, null, 2));
+        break;
+      }
+      case "rank": {
+        const { lostInTheMiddle } = await import("./core/rankers.mjs");
+        const items = toolkitJsonFlag("items", null);
+        if (!Array.isArray(items)) toolkitUsage(usage);
+        console.log(JSON.stringify(lostInTheMiddle(items, { scoreKey: flag("score-key") || "score" }), null, 2));
+        break;
+      }
+      case "maxsim": {
+        const { maxSim } = await import("./core/rankers.mjs");
+        const query = toolkitJsonFlag("query", null);
+        const doc = toolkitJsonFlag("doc", null);
+        if (!Array.isArray(query) || !Array.isArray(doc)) toolkitUsage(usage);
+        console.log(JSON.stringify({ score: maxSim(query, doc) }, null, 2));
+        break;
+      }
+      case "embed": {
+        const { embeddingStatus, embed } = await import("./core/embedding-adapter.mjs");
+        const embedSub = rest[1];
+        if (sub === "embed" && embedSub === "status") {
+          const status = embeddingStatus();
+          console.log(JSON.stringify(status, null, 2));
+          process.exit(status.available ? 0 : 3);
+        }
+        const single = flag("text");
+        const many = toolkitJsonFlag("texts", null);
+        const texts = Array.isArray(many)
+          ? many
+          : (single !== undefined && !String(single).startsWith("--") ? [String(single)] : null);
+        if (!texts || !texts.length) toolkitUsage(usage);
+        const timeoutMs = flag("timeout") !== undefined ? Number(flag("timeout")) : 30000;
+        const out = await embed(texts, { timeoutMs });
+        console.log(JSON.stringify(out, null, 2));
+        process.exit(out.ok ? 0 : 3);
+      }
+      case "help":
+      case "--help":
+      case "-h":
+        toolkitUsage(usage);
+        break;
+      default:
+        toolkitUsage(usage);
+    }
+  } catch (e) {
+    console.error(`rag ${sub}: ${e?.message ?? e}`);
+    process.exit(1);
+  }
+}
+
+async function runModelCommand() {
+  const sub = rest[0] || "help";
+  const usage = "usage: run.mjs model <gguf|safetensors|tokenizer> <file> [--full | --tokens N]";
+  const fileArg = rest[1] && !rest[1].startsWith("--") ? rest[1] : flag("file");
+  if (!["gguf", "safetensors", "tokenizer"].includes(sub)) toolkitUsage(usage);
+  if (!fileArg || String(fileArg).startsWith("--")) toolkitUsage(usage);
+  const abs = path.resolve(fileArg);
+  try {
+    if (sub === "gguf") {
+      const { readGgufHeader, ggufSummary } = await import("./core/gguf.mjs");
+      const out = rest.includes("--full") ? readGgufHeader(abs) : ggufSummary(abs);
+      console.log(JSON.stringify(out, null, 2));
+    } else if (sub === "safetensors") {
+      const { parseSafetensors, safetensorsSummary } = await import("./core/safetensors.mjs");
+      const out = rest.includes("--full") ? parseSafetensors(abs) : safetensorsSummary(abs);
+      console.log(JSON.stringify(out, null, 2));
+    } else {
+      const { summarizeTokenizer, tokenizerVocabTokens } = await import("./core/tokenizer.mjs");
+      const summary = summarizeTokenizer(abs);
+      const tokensFlag = flag("tokens");
+      if (tokensFlag !== undefined && !String(tokensFlag).startsWith("--")) {
+        const n = Number(tokensFlag);
+        if (!Number.isInteger(n) || n < 0) {
+          console.error("model tokenizer: --tokens must be a non-negative integer");
+          process.exit(64);
+        }
+        summary.vocabTokens = tokenizerVocabTokens(abs, n);
+      } else if (rest.includes("--full")) {
+        summary.vocabTokens = tokenizerVocabTokens(abs, 10);
+      }
+      console.log(JSON.stringify(summary, null, 2));
+    }
+  } catch (e) {
+    console.error(`model ${sub}: ${e?.message ?? e}`);
+    process.exit(1);
+  }
+}
+
+async function runExecutorsCommand() {
+  const sub = rest[0] || "help";
+  const usage = "usage: run.mjs executors <list|names|check|build> [name] [--prompt text] [--prompt-file p] [--model m] [--extra-args '<json>']";
+  const mod = await import("./core/executors.mjs");
+  const nameArg = rest[1] && !rest[1].startsWith("--") ? rest[1] : flag("name");
+  try {
+    switch (sub) {
+      case "names":
+        console.log(JSON.stringify(mod.executorNames(), null, 2));
+        break;
+      case "list":
+        console.log(JSON.stringify(mod.listExecutors(), null, 2));
+        break;
+      case "check": {
+        if (!nameArg || String(nameArg).startsWith("--")) toolkitUsage(usage);
+        if (!mod.isValidExecutor(nameArg)) toolkitUsage(`executors check: unknown executor "${nameArg}" (known: ${mod.executorNames().join(", ")})`);
+        const result = mod.checkExecutor(nameArg);
+        console.log(JSON.stringify(result, null, 2));
+        process.exit(result.available ? 0 : 1);
+        break;
+      }
+      case "build": {
+        if (!nameArg || String(nameArg).startsWith("--")) toolkitUsage(usage);
+        if (!mod.isValidExecutor(nameArg)) toolkitUsage(`executors build: unknown executor "${nameArg}" (known: ${mod.executorNames().join(", ")})`);
+        const extraArgs = toolkitJsonFlag("extra-args", []);
+        if (!Array.isArray(extraArgs)) toolkitUsage("executors build: --extra-args must be a JSON array of strings");
+        const invocation = mod.buildInvocation(nameArg, definedOnly({
+          prompt: flag("prompt"),
+          promptFile: flag("prompt-file"),
+          model: flag("model"),
+          extraArgs,
+        }));
+        console.log(JSON.stringify(invocation, null, 2));
+        break;
+      }
+      default:
+        toolkitUsage(usage);
+    }
+  } catch (e) {
+    console.error(`executors ${sub}: ${e?.message ?? e}`);
+    process.exit(1);
+  }
+}
+
+async function runTripwiresCommand() {
+  const sub = rest[0] || "help";
+  const usage = "usage: run.mjs tripwires <list|check> [--command \"<shell cmd>\"] [--action '<json>'] [--phase pre|post] [--json]";
+  const mod = await import("./core/tripwires.mjs");
+  try {
+    if (sub === "list") {
+      console.log(JSON.stringify(mod.DEFAULT_TRIPWIRES.map((r) => ({
+        id: r.id,
+        phase: r.phase,
+        description: r.description,
+      })), null, 2));
+      return;
+    }
+    if (sub !== "check") toolkitUsage(usage);
+    const actionJson = toolkitJsonFlag("action", null);
+    const command = flag("command");
+    let action = actionJson;
+    if (action !== null && (typeof action !== "object" || Array.isArray(action))) {
+      toolkitUsage("tripwires check: --action must be a JSON object");
+    }
+    if (action === null) {
+      if (!command || String(command).startsWith("--")) toolkitUsage(usage);
+      action = { kind: "shell", command: String(command) };
+    }
+    const phase = flag("phase");
+    if (phase !== undefined && !["pre", "post"].includes(phase)) {
+      toolkitUsage("tripwires check: --phase must be pre or post");
+    }
+    const result = mod.checkTripwires(action, phase ? { phase } : {});
+    if (rest.includes("--json")) console.log(JSON.stringify(result, null, 2));
+    else console.log(mod.formatTripwireResult(result));
+    process.exit(result.ok ? 0 : 1);
+  } catch (e) {
+    console.error(`tripwires ${sub}: ${e?.message ?? e}`);
+    process.exit(1);
+  }
+}
+
+async function runProtocolCommand() {
+  const provider = rest[0];
+  const sub = rest[1];
+  const usage = "usage: run.mjs protocol <openai|anthropic> <request|tool|sse|collect|retry> ...\n" +
+    "  request --model <m> --messages '<json>' [--tools '<json>'] [--system s] [--max-tokens N] [--temperature N] [--stream] [--tool-choice v] [--response-format '<json>']\n" +
+    "  tool --tool '<json>' · sse --text <t> | --file <p> · collect --text <t> | --file <p>\n" +
+    "  retry --headers '<json>' --attempt N [--base-ms 250] [--max-ms 30000]";
+  if (!["openai", "anthropic"].includes(provider)) toolkitUsage(usage);
+  const mod = await import(provider === "openai" ? "./core/openai-client.mjs" : "./core/anthropic-messages.mjs");
+  const optJsonOrString = (name) => {
+    const v = flag(name);
+    if (v === undefined || String(v).startsWith("--")) return undefined;
+    try { return JSON.parse(v); } catch { return v; }
+  };
+  const optNumber = (name) => {
+    const v = flag(name);
+    if (v === undefined || String(v).startsWith("--")) return undefined;
+    const n = Number(v);
+    if (!Number.isFinite(n)) toolkitUsage(`protocol ${provider} ${sub}: --${name} must be a number`);
+    return n;
+  };
+  try {
+    if (sub === "request") {
+      const model = flag("model");
+      const messages = toolkitJsonFlag("messages", null);
+      if (!model || String(model).startsWith("--") || !Array.isArray(messages)) toolkitUsage(usage);
+      const common = {
+        model,
+        messages,
+        tools: toolkitJsonFlag("tools", undefined),
+        toolChoice: optJsonOrString("tool-choice"),
+        stream: rest.includes("--stream") ? true : undefined,
+        temperature: optNumber("temperature"),
+        maxTokens: optNumber("max-tokens"),
+      };
+      const body = provider === "openai"
+        ? mod.buildChatCompletionRequest(definedOnly({ ...common, responseFormat: toolkitJsonFlag("response-format", undefined) }))
+        : mod.buildMessagesRequest(definedOnly({ ...common, system: flag("system") }));
+      console.log(JSON.stringify(body, null, 2));
+      return;
+    }
+    if (sub === "tool") {
+      const tool = toolkitJsonFlag("tool", null);
+      if (!tool || typeof tool !== "object" || Array.isArray(tool)) toolkitUsage(usage);
+      const normalized = provider === "openai" ? mod.normalizeTool(tool) : mod.normalizeAnthropicTool(tool);
+      console.log(JSON.stringify(normalized, null, 2));
+      return;
+    }
+    if (sub === "sse" || sub === "collect") {
+      const text = toolkitTextInput();
+      let out;
+      if (provider === "openai") out = sub === "sse" ? mod.parseSse(text) : mod.collectOpenAiStream(text);
+      else out = sub === "sse" ? mod.parseAnthropicSse(text) : mod.collectAnthropicStream(text);
+      console.log(JSON.stringify(out, null, 2));
+      return;
+    }
+    if (sub === "retry") {
+      const headers = toolkitJsonFlag("headers", {});
+      const attempt = optNumber("attempt");
+      if (!headers || typeof headers !== "object" || Array.isArray(headers) || attempt === undefined) toolkitUsage(usage);
+      const delayMs = mod.parseRetryDelayMs(headers, attempt, definedOnly({
+        baseMs: optNumber("base-ms"),
+        maxMs: optNumber("max-ms"),
+      }));
+      console.log(JSON.stringify({ delayMs }, null, 2));
+      return;
+    }
+    toolkitUsage(usage);
+  } catch (e) {
+    console.error(`protocol ${provider} ${sub}: ${e?.message ?? e}`);
+    process.exit(1);
+  }
+}
+
 const HELP = `steroids — an AI agent cannot say "done" until independent, executed checks pass.
 
   Enforcement (the core):
@@ -832,7 +1276,7 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
     memory          memory stats / record / recall across projects
     context         pack rules + lessons + gate state into a prompt-ready block
     probe           TAP probes: score a session's claims against executed evidence
-    eval            judge & score sessions (code evaluators, LLM judge, checklists)
+    eval            judge & score sessions (code evaluators, LLM judge, checklists, text metrics)
 
   Sessions & orchestration:
     sessions        sessions seen by the harness        pin   pin a session for follow-up
@@ -840,14 +1284,24 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
     resume          resume an interrupted run from its checkpoint
     server          registry of tool/MCP servers: list, connect, health
     mcp:capabilities | mcp:inspect   inspect MCP servers' capabilities and resources
+    mcp:join        basic-memory join over MCP: status, capabilities, tools, resources, prompts, templates, call, read, snapshot
     tools           discovered tools: catalog, call (schema-validated)
     browser         autonomous browser goals + evidence (needs a driver)
+
+  Toolkit (zero-dep building blocks, docs/toolkit.md):
+    rag             retrieval: tokenize, bm25, rrf, chunk, rank, maxsim, embed
+    model           local model files: gguf, safetensors, tokenizer inspection
+    executors       coding-agent executor registry: list, names, check, build
+    tripwires       safety tripwires: list, check --command "<shell cmd>"
+    protocol        OpenAI/Anthropic request builders + SSE parsers: request, tool, sse, collect, retry
 
   Quality & craft:
     craft           characterize → improve → verify, in one command
     compare         two runs, identical conditions — what actually changed
     skill           record a skill load (feeds laya-rate honestly)
     doctor          environment + integration health; exit code is CI-safe
+    audit           self-audit battery: chain + docs + pool + worker + ledger
+    after           advisory CLM After-gate (advisory ranking; never flips the contract verdict) (alias: after-gate)
 
   Start here:
     steroids done init --preset node      # write a contract for this project
@@ -1016,6 +1470,25 @@ switch (command) {
   }
 
   case "evidence": {
+    if (rest[0] === "pack") {
+      // Read-only manifest of captured evidence (FEATURES #4): every
+      // *.evidence.json + its screenshots, with bytes + sha256 for re-verify.
+      const files = [];
+      const seen = new Set();
+      const add = (f) => {
+        const p = path.isAbsolute(f) ? f : path.join(HOME, f);
+        if (seen.has(p) || !existsSync(p)) return;
+        seen.add(p);
+        try { const buf = readFileSync(p); files.push({ path: p, bytes: buf.length, sha256: sha256Of(buf) }); } catch { /* skip unreadable */ }
+      };
+      for (const n of readdirSync(TASK_DIR)) if (n.endsWith(".evidence.json")) add(path.join(TASK_DIR, n));
+      const evidenceFiles = [...seen];
+      for (const e of evidenceFiles) {
+        try { for (const s of (JSON.parse(readFileSync(e, "utf8"))?.screenshots || [])) if (s?.path) add(s.path); } catch { /* not json */ }
+      }
+      console.log(JSON.stringify({ files, count: files.length }, null, 2));
+      break;
+    }
     // Tool contract: capture a REAL screenshot and consult Laya in one command,
     // then write a task-bound evidence record the gate checks. Neither step
     // depends on the model remembering an advisory.
@@ -1041,9 +1514,12 @@ switch (command) {
       shot = { path: v.path, bytes: v.bytes, exists: true };
       shots = [shot];
     } else {
+      // Resolve from the harness checkout first (repo layout), then $HOME
+      // (host layout) — a clean $HOME must not break `evidence`.
+      const shotScript = findLib("harness-shot.mjs") || path.join(HOME, "harness-shot.mjs");
       const args = url
-        ? [path.join(HOME, "harness-shot.mjs"), "url", url, label, ...sizes]
-        : [path.join(HOME, "harness-shot.mjs"), "screen", label, ...sizes];
+        ? [shotScript, "url", url, label, ...sizes]
+        : [shotScript, "screen", label, ...sizes];
       const cap = spawnSync(NODE, args, { encoding: "utf8", timeout: 60000 });
       try {
         const parsed = JSON.parse(String(cap.stdout || "").trim());
@@ -1113,8 +1589,11 @@ switch (command) {
     // the pinned task's parityThreshold. Below it, this command exits 1.
     const activeNow = activeState(sessionID);
     const threshold = Number(flag("threshold") ?? activeNow.task?.parityThreshold ?? 95);
+    // Resolve from the harness checkout first (repo layout), then $HOME
+    // (host layout) — a clean $HOME must not break `compare`.
+    const compareScript = findLib("visual-compare.mjs") || path.join(HOME, "visual-compare.mjs");
     const cap = spawnSync(NODE, [
-      path.join(HOME, "visual-compare.mjs"), "--target", target, "--build", build,
+      compareScript, "--target", target, "--build", build,
       "--sizes", sizes.join(","), "--label", label,
     ], { encoding: "utf8", timeout: 300000 });
     let result = null;
@@ -1361,6 +1840,16 @@ switch (command) {
     process.exit(report.exitCode);
   }
 
+  // FEATURE-AMBITION #7: the ORCHESTRATION.md tick checklist as one command.
+  // Delegates every check to existing scripts/modules (harness/audit.mjs); the
+  // JSON verdict prints, then the exit code IS the verdict: 0/1/2.
+  case "audit": {
+    const { runAudit, sinceMsOf } = await import("./audit.mjs");
+    const report = runAudit({ sinceMs: sinceMsOf(flag("since")) });
+    console.log(JSON.stringify(report, null, 2));
+    process.exit(report.exitCode);
+  }
+
   case "gate":
   case "status": {
     const event = await runHooks(hooks.context, contextEvent(), "context");
@@ -1470,6 +1959,31 @@ switch (command) {
     break;
   }
 
+  case "rag": {
+    await runRagCommand();
+    break;
+  }
+
+  case "model": {
+    await runModelCommand();
+    break;
+  }
+
+  case "executors": {
+    await runExecutorsCommand();
+    break;
+  }
+
+  case "tripwires": {
+    await runTripwiresCommand();
+    break;
+  }
+
+  case "protocol": {
+    await runProtocolCommand();
+    break;
+  }
+
   case "resume": {
     const checkpointId = flag('checkpoint');
     const sessionId = flag('session');
@@ -1490,6 +2004,242 @@ switch (command) {
     console.log('Resumed from checkpoint');
     const state = graphEngine.getState();
     console.log(`Task: ${state?.task.description} (step ${state?.task.currentStep})`);
+    break;
+  }
+
+  case "after": {
+    // Advisory CLM After-gate (docs/after-gate.md): the executed done-contract
+    // stays the only source of truth; CLM output is advisory and never flips
+    // its verdict. No model load unless a ranking is requested.
+    const afterUsage = () => {
+      console.error("usage: run.mjs after --status | after --state <text>|--state-file <path> --candidate <text>... [--backend auto|clm|vega] [--after <verify.json>] [--json]");
+      console.error("       --after <verify.json> attaches the advisory ranking to an executed contract result file ({verdict:...}). The contract verdict is echoed, never flipped.");
+      process.exit(64);
+    };
+    const statusMode = rest.includes("--status");
+    if (statusMode) {
+      // Availability only: pure file/venv checks, no model load, exit 0/3.
+      const availability = clmAvailability({ env: process.env, home: HOME });
+      console.log(JSON.stringify(availability, null, 2));
+      process.exit(availability.available ? 0 : 3);
+    }
+    const backend = flag("backend") || "auto";
+    if (!["auto", "clm", "vega"].includes(backend)) {
+      console.error(`after: unknown backend "${backend}" (expected auto|clm|vega)`);
+      process.exit(64);
+    }
+    const candidates = [];
+    for (let i = 0; i < rest.length; i += 1) {
+      if (rest[i] === "--candidate") {
+        if (i + 1 >= rest.length) {
+          afterUsage();
+        }
+        candidates.push(rest[i + 1]);
+        i += 1;
+      } else if (rest[i].startsWith("--candidate=")) {
+        candidates.push(rest[i].slice("--candidate=".length));
+      }
+    }
+    const afterPath = flag("after");
+    let state;
+    const stateFile = flag("state-file");
+    if (stateFile) {
+      try {
+        state = readFileSync(path.resolve(stateFile), "utf8").trim();
+      } catch (e) {
+        console.error(`after: cannot read state file: ${e?.message ?? e}`);
+        process.exit(64);
+      }
+    } else {
+      state = flag("state");
+    }
+    if (!String(state ?? "").trim()) afterUsage();
+    if (!candidates.length) afterUsage();
+    if (afterPath) {
+      // Attach the advisory ranking to the executed contract result; the
+      // verdict is echoed, never flipped, by afterGate().
+      let contractResult;
+      try {
+        contractResult = JSON.parse(readFileSync(path.resolve(afterPath), "utf8"));
+      } catch (e) {
+        console.error(`after: cannot parse contract result: ${e?.message ?? e}`);
+        process.exit(64);
+      }
+      const out = await afterGate({ state, candidates, contractResult, backend, timeoutMs: 300000, env: process.env });
+      console.log(JSON.stringify(out, null, 2));
+      process.exit(out.ranking ? 0 : 3);
+    }
+    const out = rankTrajectories({ state, candidates, backend, env: process.env });
+    console.log(JSON.stringify(out, null, 2));
+    process.exit(out.ranked ? 0 : 3);
+    break;
+  }
+
+  case "mcp:join": {
+    // Join Basic Memory over MCP stdio (AGPL-3.0 server, protocol only — no
+    // Basic Memory code is copied into this repo). Every subcommand is
+    // fail-closed: on any error the command prints a clear reason to stderr
+    // and exits 3 (never prints fake content); unavailable joins report a
+    // clear 'basic-memory unavailable' reason instead of crashing.
+
+    const sub = rest[0] || "status";
+    const fail64 = (reason) => {
+      console.error(`mcp:join: ${reason}`);
+      process.exit(64);
+    };
+    const usage = () => {
+      console.error("usage: run.mjs mcp:join <status|capabilities|tools|resources|prompts|templates|call|read|snapshot> [--command <cmd>] [--args '<json array>'] [--env '<json object>']");
+      console.error("       call --tool <name> [--arguments '<json>'] · read --uri <uri> · snapshot [--out <file>] [--json]");
+      process.exit(64);
+    };
+
+    // Generalized resolution opts (docs/mcp-join.md): --command/--args/--env
+    // on the join, merged over the process environment by ServerRegistry.createStdioClient.
+    const joinOpts = { env: process.env, home: HOME };
+    const commandFlag = flag("command");
+    if (commandFlag && !commandFlag.startsWith("--")) joinOpts.command = commandFlag;
+    const argsFlag = flag("args");
+    if (argsFlag !== undefined && !argsFlag.startsWith("--")) {
+      let parsed;
+      try { parsed = JSON.parse(argsFlag); } catch (e) {
+        fail64(`--args is not valid JSON: ${e?.message ?? e}`);
+      }
+      if (!Array.isArray(parsed) || parsed.some((a) => typeof a !== "string")) {
+        fail64("--args must be a JSON array of strings (full argv after the command)");
+      }
+      joinOpts.args = parsed;
+    }
+    const envFlag = flag("env");
+    if (envFlag !== undefined && !envFlag.startsWith("--")) {
+      let parsed;
+      try { parsed = JSON.parse(envFlag); } catch (e) {
+        fail64(`--env is not valid JSON: ${e?.message ?? e}`);
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        fail64("--env must be a JSON object of child environment overrides");
+      }
+      joinOpts.env = { ...process.env, ...parsed };
+    }
+
+    if (sub === "status") {
+      const status = basicMemoryStatus(joinOpts);
+      console.log(JSON.stringify(status, null, 2));
+      process.exit(status.available ? 0 : 3);
+    }
+    if (!["capabilities", "tools", "resources", "prompts", "templates", "call", "read", "snapshot"].includes(sub)) {
+      usage();
+    }
+
+    const registry = new ServerRegistry();
+    const shutdown = async () => { try { await registry.shutdown(); } catch { /* best-effort cleanup */ } };
+    try {
+      let exitCode = 3;
+      let payload = null;
+      let reason = null;
+      const warn = (e) => { reason = e?.message ?? String(e); };
+      const joined = await connectBasicMemory(registry, joinOpts);
+      if (!joined.ok || !joined.connected) {
+        reason = joined.reason || "basic-memory unavailable";
+      } else {
+        try {
+          const server = joined.server;
+          const client = server.client;
+          if (sub === "capabilities") {
+            payload = {
+              server: {
+                name: server.config?.name ?? "basic-memory",
+                source: server.config?.source ?? null,
+                serverInfo: server.serverInfo ?? null,
+                protocolVersion: server.protocolVersion ?? null,
+                capabilities: server.capabilities ?? null,
+              },
+              tools: (server.tools || []).slice(),
+              resources: (server.resources || []).slice(),
+              resourceTemplates: (server.resourceTemplates || []).slice(),
+              prompts: (server.prompts || []).slice(),
+              counts: {
+                tools: (server.tools || []).length,
+                resources: (server.resources || []).length,
+                resourceTemplates: (server.resourceTemplates || []).length,
+                prompts: (server.prompts || []).length,
+              },
+            };
+            exitCode = 0;
+          } else if (sub === "tools" || sub === "resources" || sub === "prompts" || sub === "templates") {
+            const bySub = {
+              tools: { method: "tools/list", key: "tools", itemKey: "tools" },
+              resources: { method: "resources/list", key: "resources", itemKey: "resources" },
+              prompts: { method: "prompts/list", key: "prompts", itemKey: "prompts" },
+              templates: { method: "resources/templates/list", key: "resourceTemplates", itemKey: "resourceTemplates" },
+            };
+            const { method, key, itemKey } = bySub[sub];
+            const list = await listMcpItems(client, method, key, {});
+            if (!list.supported) {
+              reason = `${method} not supported by the server`;
+            } else {
+              payload = { server: "basic-memory", [itemKey]: list.items, count: list.items.length, truncated: list.truncated };
+              exitCode = 0;
+            }
+          } else if (sub === "call") {
+            const tool = flag("tool");
+            if (!tool || tool.startsWith("--")) {
+              console.error("usage: run.mjs mcp:join call --tool <name> [--arguments '<json>']");
+              await shutdown();
+              process.exit(64);
+            }
+            // NOTE: `call` takes the tool's arguments via --arguments (JSON
+            // object). --args is now the launcher argv override (see above).
+            const argumentsFlag = flag("arguments");
+            let args = {};
+            if (argumentsFlag !== undefined && !argumentsFlag.startsWith("--")) {
+              let parsed;
+              try { parsed = JSON.parse(argumentsFlag); } catch (e) {
+                console.error(`mcp:join call: --arguments is not valid JSON: ${e?.message ?? e}`);
+                await shutdown();
+                process.exit(64);
+              }
+              if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                console.error("mcp:join call: --arguments must be a JSON object");
+                await shutdown();
+                process.exit(64);
+              }
+              args = parsed;
+            }
+            const result = await callMcpTool(client, tool, args);
+            payload = result;
+            exitCode = result?.isError ? 3 : 0;
+          } else if (sub === "read") {
+            const uri = flag("uri");
+            if (!uri || uri.startsWith("--")) {
+              console.error("usage: run.mjs mcp:join read --uri <uri>");
+              await shutdown();
+              process.exit(64);
+            }
+            const contents = await readMcpResource(client, uri);
+            payload = { uri, contents, count: contents.length };
+            exitCode = 0;
+          } else if (sub === "snapshot") {
+            const outFile = flag("out");
+            const res = await snapshotMcpServer(registry, { serverName: "basic-memory", home: HOME, ...(outFile ? { outFile } : {}) });
+            payload = res.ok
+              ? { ok: true, file: res.file, manifestSha256: res.manifestSha256 }
+              : { ok: false, reason: res.reason };
+            if (!res.ok) reason = res.reason;
+            exitCode = res.ok ? 0 : 3;
+          }
+        } catch (e) {
+          warn(e);
+        }
+      }
+      if (payload !== null) console.log(JSON.stringify(payload, null, 2));
+      if (reason) console.error(`mcp:join ${sub}: ${reason}`);
+      await shutdown();
+      process.exit(exitCode);
+    } catch (e) {
+      await shutdown();
+      console.error(`mcp:join ${sub}: ${e?.message ?? e}`);
+      process.exit(3);
+    }
     break;
   }
 
@@ -1534,6 +2284,26 @@ switch (command) {
     const result = await decide(input);
     console.log(JSON.stringify(result, null, 2));
     if (result.action === "error") process.exit(1);
+    break;
+  }
+
+  case "watch": {
+    const once = rest.includes("--once");
+    if (!once) {
+      console.error("usage: run.mjs watch --once   # run done verify once, exit 0 on DONE_PASS, 1 on DONE_FAIL");
+      process.exit(64);
+    }
+    // --once runs done verify exactly once and exits. No long-running watcher
+    // is started, so this is safe to use in scripts and CI.
+    const loaded = loadContract(root);
+    if (!loaded.exists) { console.error(`No ${CONTRACT_FILE} here. Create one: done init`); process.exit(2); }
+    if (!loaded.ok) { console.error(`Invalid contract:\n  - ${loaded.errors.join("\n  - ")}`); process.exit(2); }
+    const report = await verifyContract(loaded.contract, root);
+    const tampered = lockStatus(root, loaded.fingerprint) === "tampered";
+    const verdict = tampered ? "DONE_TAMPERED" : report.verdict;
+    console.log(renderSummary(report));
+    console.log(`\n${verdict}`);
+    process.exit(tampered ? 4 : { DONE_PASS: 0, DONE_FAIL: 1 }[verdict] ?? 1);
     break;
   }
 

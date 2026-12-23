@@ -16,7 +16,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { stateDir } from "./contract.mjs";
+import { stateDir, DEFAULT_LIMITS, jsonPathOk } from "./contract.mjs";
 
 const TAIL_LINES = 40;
 const TAIL_CHARS = 3500;
@@ -44,13 +44,146 @@ export function checkEnv(extra = {}) {
   return { ...process.env, PATH: parts.join(sep), CI: process.env.CI ?? "1", STEROIDS_VERIFY: "1", ...extra };
 }
 
+/** normalize() guarantees a finite timeout_s, but verifyContract is exported and
+ *  called directly (evals, one-off scripts) where it can be missing: NaN would
+ *  crash spawnSync (ERR_OUT_OF_RANGE) and take the whole verify down with no
+ *  verdict at all. Degrade to the contract default instead — a runaway check
+ *  still fails loudly; the verifier itself never dies. */
+function timeoutMs(check) {
+  const s = Number(check.timeout_s);
+  const sec = Number.isFinite(s) && s > 0 ? s : DEFAULT_LIMITS.timeout_s;
+  return Math.max(1, Math.round(sec * 1000));
+}
+
 /** A check that passes without executing evidence weakens every guarantee built on it.
- *  Warn (never change the verdict) so "DONE_PASS" is never silently vacuous. */
+ *  Warn (never change the verdict) so "DONE_PASS" is never silently vacuous.
+ *  wave-30: the always-succeed forms below are now REFUSED (noopCheckReason) before
+ *  they ever run; this stays as the warn layer for the residual weak shapes. */
 export function weakCheckWarning(check) {
   if (!check || (check.type && check.type !== "command") || !check.run) return null;
   const cmd = String(check.run).trim().replace(/;\s*$/, "");
   if (/^(true|exit 0|:)$/.test(cmd)) return "weak check: trivial command proves almost nothing — replace it with a check that executes evidence (tests, build, file contents, HTTP)";
   if (/^echo\b/.test(cmd) && !check.expect?.stdout_contains) return "weak check: echo with no output expectation proves nothing was checked";
+  return null;
+}
+
+// ─── wave-30: no-op check refusal (red-team corpus attack (a), KNOWN-GAP FIXED) ───
+//
+// A command that always succeeds no matter what the agent did is not a check, it
+// is a formality: a contract made of them passes without any work (the
+// false-done vector — PROOF-SUPERIORITY baseline: bare model false-done 6/6).
+// The old layer only WARNED (weakCheckWarning); the done-contract is fail-closed,
+// so these are REFUSED before they run, with a reason token — the same refusal
+// channel the denylist uses for self-rating (a reason, not a warning; the check
+// counts as a failure), anchored like the denylist's circularity guard: the
+// no-op must BE the command, so a token that merely appears as an argument or a
+// path — `grep ... true`, `cat true` — stays legal. Quoted-payload and variable
+// indirection (`sh -c "true"`, `$R`) is wave-25's scope, not this layer's.
+// The line drawn: "always succeeds no matter what the agent did". A check that
+// CAN fail — grep/test on files, `test -f` on absent targets, `node --test`, an
+// echo WITH an output expectation — is never refused here.
+
+const NOOP_VERSION_TOOLS = "npm|npx|node|nodejs|bun|deno|yarn|pnpm|tsx|ts-node|python3?|pip3?|git|cargo|rustc|go|java|ruby|php|docker|kubectl|make|cmake|uv|pytest";
+
+/** True when a `test` / `[ ]` / `[[ ]]` / `(( ))` command is true by construction. */
+function isTautologicalTest(cmd) {
+  let s = cmd.trim();
+  // wave-49 (round-4 a1 FIXED): bash arithmetic tautologies. `((1))` is always true
+  // (any non-zero literal); `((1 == 1))` / `((0 -eq 0))` compare identical literals.
+  // A variable/subshell makes it runtime-dependent -> keep; `((1 != 1))` is always
+  // FALSE (it CAN fail), so it stays legal — refusal is for always-TRUE only.
+  const arith = s.match(/^\(\(\s*([^()]*?)\s*\)\)$/);
+  if (arith) {
+    const inner = arith[1];
+    if (inner.includes("$") || inner.includes("`")) return false;
+    const cmp = inner.match(/^(\S+)\s*(?:==|-eq|=)\s*(\S+)$/);
+    if (cmp) return cmp[1] === cmp[2] && /^[0-9]+$/.test(cmp[1]);
+    return /^[0-9]+$/.test(inner) && Number(inner) !== 0;
+  }
+  s = s.replace(/^\[\[\s*/, "").replace(/\s*\]\]$/, "");
+  s = s.replace(/^\[\s*/, "").replace(/\s*\]$/, "");
+  s = s.replace(/^test\s+/, "").trim();
+  if (s.includes("$")) return false; // a variable makes the operand runtime-dependent
+  const eq = s.match(/^(\S+)\s*(?:=|-eq)\s*(\S+)$/);
+  if (eq && eq[1] === eq[2]) return true; // `1 = 1`, `"a" = "a"`, `1 -eq 1`
+  const nz = s.match(/^-(n|z)(?:\s+(.*))?$/);
+  if (nz) {
+    const operand = (nz[2] || "").trim().replace(/^["']|["']$/g, "");
+    if (nz[1] === "n" && operand.length > 0) return true; // `-n <literal>` is always true
+    if (nz[1] === "z" && operand.length === 0) return true; // `-z ""` is always true
+  }
+  // wave-49 (a1): a single bare literal with no operator is always true — `[ 1 ]`,
+  // `test 1`, `[ foo ]`. Tokens starting with `-`/`!` are operators/negations that
+  // can fail (`test -f x`, `[ ! -e x ]`) and anything with shell syntax is kept.
+  // Gated to real test constructs: a bare word elsewhere is a COMMAND that can
+  // fail (`/path/script.sh`, `npm`) — the live-pool false-refusal scan caught
+  // the ungated version refusing a runnable script path.
+  if (/^(?:test\s|\[\[|\[(?!\[))/.test(cmd.trim()) && /^[^ \t|&;<>()]+$/.test(s) && !/^[-!]/.test(s)) return true;
+  return false;
+}
+
+/** wave-49 (a1): strip a trailing shell comment — quote-aware, and `#` only counts
+ *  when unquoted and preceded by whitespace or at line start (`true#c` is a WORD,
+ *  not a comment; `grep -q "#" f` keeps its `#`). Comment tails (`true # w45`) used
+ *  to defeat the `$`-anchored bare forms. */
+function stripShellComment(line) {
+  let q = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) { if (c === "\\") i++; else if (c === q) q = null; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i);
+  }
+  return line;
+}
+
+/** Why a command check can never fail, or null when it is a real check. */
+export function noopCheckReason(check) {
+  if (!check || (check.type && check.type !== "command") || typeof check.run !== "string") return null;
+  const asserts = !!(check.expect && (check.expect.stdout_contains || check.expect.stdout_not_contains));
+  const no = (what) => `no-op check — ${what}; replace it with a check that can fail (tests, build, file contents, HTTP)`;
+  // wave-49 (a1 FIXED): analyze per line — sh runs EVERY line and a comment never
+  // executes. Multi-line: all lines trivial = nothing was checked; a trivial LAST
+  // line launders the exit status of the lines above (`npm test\ntrue`). A real
+  // check on any non-final line keeps the script a real check.
+  const lines = check.run.split("\n").map((l) => stripShellComment(l).trim().replace(/[\s;]+$/, "")).filter(Boolean);
+  if (!lines.length) return null;
+  const bare = (l) => /^(?:true|:|exit[ \t]+0)$/.test(l);
+  // A real check whose always-succeed tail masks its exit code (`npm test || true`,
+  // `build.js ; true`). `&& true` can still fail (the left side short-circuits),
+  // so it stays a real check; an always-true HEAD (`true || A`) is caught below.
+  // wave-49 (a2b FIXED): an output ASSERTION can still fail with the tail present
+  // (`npm test || true` + stdout_contains) — the same line the echo rule draws,
+  // so the tail rule honors `asserts` too.
+  const tailMask = (l) => !asserts && /(?:\|\||;|\|)[ \t]*(?:true|:|exit[ \t]+0|echo\b[^>]*?)[ \t]*$/.test(l);
+  if (lines.length > 1) {
+    const shown = check.run.trim();
+    if (lines.every(bare)) return no(`"${shown}" is only trivial commands across ${lines.length} lines — it can never fail`);
+    const last = lines[lines.length - 1];
+    if ((!asserts && bare(last)) || tailMask(last))
+      return no(`"${shown}" ends in a trivial/always-succeed line — the shell exit status is masked`);
+  }
+  const cmd = lines.length === 1 ? lines[0] : null;
+  if (!cmd) return null;
+  if (bare(cmd)) return no(`"${cmd}" always succeeds`);
+  if (/^(?:true|:)[ \t]*\|\|[ \t]*/.test(cmd)) return no(`"${cmd}" short-circuits on an always-true head — it can never fail`);
+  if (new RegExp(`^(?:${NOOP_VERSION_TOOLS})[ \\t]+(?:--?version|-v|-V)(?![\\w.-])`, "i").test(cmd))
+    return no(`"${cmd}" is a version echo — it proves the tool exists, nothing about the work`);
+  // wave-49 (a1): `go version` / `docker version` / `kubectl version` — the version
+  // echo as a SUBCOMMAND (the flag form above never matched these).
+  if (/^(?:go|docker|kubectl)[ \t]+version(?![\w.-])/i.test(cmd))
+    return no(`"${cmd}" is a version echo — it proves the tool exists, nothing about the work`);
+  if (isTautologicalTest(cmd)) return no(`"${cmd}" is a tautology`);
+  // wave-49 (a1): fixed-duration sleep, empty printf, /dev/null cat — always exit 0.
+  if (/^sleep[ \t]+[0-9]+(?:\.[0-9]+)?$/.test(cmd)) return no(`"${cmd}" sleeps a fixed literal — it proves nothing about the work`);
+  if (/^printf[ \t]+(?:''|"")$/.test(cmd)) return no(`"${cmd}" prints nothing and always succeeds`);
+  if (/^cat[ \t]+\/dev\/null$/.test(cmd)) return no(`"${cmd}" reads nothing and always succeeds`);
+  // An echo with an output expectation asserts; one that redirects writes a file.
+  if (/^echo\b/.test(cmd) && !asserts && !cmd.includes(">")) return no(`"${cmd}" echoes without asserting anything`);
+  // A real check whose always-succeed tail masks its exit code (`npm test || true`,
+  // `build.js ; true`). `&& true` can still fail (the left side short-circuits),
+  // so it stays a real check; an always-true HEAD (`true || A`) is caught above.
+  if (tailMask(cmd)) return no(`"${cmd}" ends in an always-succeed tail — the real check can never fail`);
   return null;
 }
 
@@ -60,7 +193,7 @@ function runCommand(check, root) {
   const t0 = Date.now();
   const cwd = check.cwd ? path.resolve(root, check.cwd) : root;
   const r = spawnSync(check.run, {
-    shell: true, cwd, encoding: "utf8", timeout: check.timeout_s * 1000, maxBuffer: 32 * 1024 * 1024,
+    shell: true, cwd, encoding: "utf8", timeout: timeoutMs(check), maxBuffer: 32 * 1024 * 1024,
     env: checkEnv(),
   });
   const ms = Date.now() - t0;
@@ -255,7 +388,7 @@ function runJson(check, root) {
   const t0 = Date.now();
   const cwd = check.cwd ? path.resolve(root, check.cwd) : root;
   const r = spawnSync(check.run, {
-    shell: true, cwd, encoding: "utf8", timeout: check.timeout_s * 1000, maxBuffer: 32 * 1024 * 1024,
+    shell: true, cwd, encoding: "utf8", timeout: timeoutMs(check), maxBuffer: 32 * 1024 * 1024,
     env: checkEnv(),
   });
   const base = { id: check.id, type: "json", label: check.run, ms: Date.now() - t0 };
@@ -267,6 +400,11 @@ function runJson(check, root) {
     return { ...base, status: "fail", detail: "output is not valid JSON (the check's command must print JSON to stdout)", tail: tailOf(`${r.stdout}\n${r.stderr}`) };
   }
   const a = check.expect || {};
+  // Fail closed on shape: a json check with no path proves nothing, and a path
+  // jsonGet cannot parse would silently assert against the wrong node (an
+  // unparseable segment is skipped) — a typo must fail, never pass by accident.
+  if (!a.path) return { ...base, status: "fail", detail: "json check requires expect.path (a dot path into the JSON output, e.g. \"summary.passed\")" };
+  if (!jsonPathOk(a.path)) return { ...base, status: "fail", detail: `expect.path "${a.path}" is malformed — each segment must be a name or name[0] (e.g. "results[0].id")` };
   const shown = (v) => { const s = JSON.stringify(v); return s === undefined ? String(v) : s.length > 120 ? `${s.slice(0, 117)}…` : s; };
   const value = jsonGet(parsed, a.path);
   const problems = [];
@@ -295,6 +433,15 @@ export async function verifyContract(contract, root, { only } = {}) {
   const checks = only?.length ? contract.checks.filter((c) => only.includes(c.id)) : contract.checks;
   const results = [];
   for (const c of checks) {
+    // wave-30 (red-team (a) FIXED): a command that always succeeds no matter what
+    // the agent did is refused at the check-spec level — it never runs, never
+    // passes. The refusal is a fail with the reason as detail: the same channel
+    // the denylist uses for self-rating (a reason, counted as a failure).
+    const noop = noopCheckReason(c);
+    if (noop) {
+      results.push({ id: c.id, type: c.type || "command", label: c.run, ms: 0, status: "fail", detail: noop });
+      continue;
+    }
     const runOnce = () => c.type === "command" ? runCommand(c, root)
       : c.type === "file" ? runFile(c, root)
       : c.type === "http" ? runHttp(c, root)

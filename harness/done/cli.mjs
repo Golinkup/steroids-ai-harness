@@ -235,9 +235,25 @@ async function cmdLoop(flags, root) {
   if (lockStatus(root, loaded.fingerprint) === "tampered") { console.error(`DONE_TAMPERED — ${CONTRACT_FILE} changed after it was locked. Restore it (git checkout -- ${CONTRACT_FILE}) or re-lock if YOU changed it. Loop mode will not enforce a contract the human did not approve.`); return 4; }
   const base = fs.readFileSync(path.resolve(root, pf), "utf8");
   const max = Number(one(flags, "max")) || loaded.contract.limits.max_blocks;
+  // Loop budget guard (FEATURES #9): wall-clock bound is enforced here;
+  // max_wall_s / max_cost may come from flags or contract limits. Cost is a
+  // declared-cost hook (LOOP_ATTEMPT_COST_USD per attempt, set by the agent
+  // wrapper) — shell agents report no meter, so unmetered runs count 0.
+  const maxWallS = Number(one(flags, "max-wall-s") ?? loaded.contract.limits?.max_wall_s) || 0;
+  const maxCost = Number(one(flags, "max-cost") ?? loaded.contract.limits?.max_cost) || 0;
+  const startedAt = Date.now();
+  let spentUsd = 0;
   const dir = path.join(stateDir(root), "loop"); fs.mkdirSync(dir, { recursive: true });
   let feedback = ""; let lastSig = null; let repeats = 0;
   for (let attempt = 1; attempt <= max; attempt++) {
+    if (maxWallS && Date.now() - startedAt > maxWallS * 1000) {
+      console.log(`DONE_FAIL — loop budget exhausted (wall-clock ${maxWallS}s, attempt ${attempt})`);
+      return 1;
+    }
+    if (maxCost && spentUsd >= maxCost) {
+      console.log(`DONE_FAIL — loop budget exhausted (cost $${maxCost}, spent $${spentUsd})`);
+      return 1;
+    }
     const prompt = feedback ? `${base}\n\n---\n${feedback}\n` : base;
     const promptFile = path.join(dir, `prompt-${attempt}.md`); fs.writeFileSync(promptFile, prompt);
     const usesFile = agent.includes("{prompt_file}");
@@ -246,6 +262,7 @@ async function cmdLoop(flags, root) {
       shell: true, cwd: root, stdio: [usesFile ? "inherit" : "pipe", "inherit", "inherit"], input: usesFile ? undefined : prompt,
       env: { ...process.env, STEROIDS_PROMPT_FILE: promptFile, STEROIDS_ATTEMPT: String(attempt) },
     });
+    spentUsd += Number(process.env.LOOP_ATTEMPT_COST_USD) || 0;
     const report = await verifyContract(loaded.contract, root);
     saveLatest(root, report, { fingerprint: loaded.fingerprint });
     appendLedger(root, { kind: "loop", attempt, verdict: report.verdict, failing: report.results.filter((r) => r.status === "fail").map((r) => r.id) });

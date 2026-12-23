@@ -15,6 +15,9 @@ done init [--goal t] [--check cmd]... [--preset node|nextjs|python-uv|rust]
           [--web url [--start cmd] [--text s]] [--file p] [--lock]
 done verify [--json] [--only id]    exit 0 DONE_PASS | 1 DONE_FAIL |
                                     3 DONE_UNVERIFIABLE | 4 DONE_TAMPERED | 2 no contract
+watch --once                        run done verify once, exit 0 on DONE_PASS |
+                                    1 on DONE_FAIL. No long-running watcher is
+                                    started, so it is safe in scripts and CI.
 done lock | unlock                  freeze / release the contract
 done install [--dry-run]            add the agent Stop hook
 done loop --agent "<cmd>" --prompt-file task.md [--max n]
@@ -30,11 +33,12 @@ last block with `node harness/done/explain.mjs`. Concept:
 
 ## gate
 
-Print the VM gate status and the local session verdict. A stale cache
-(older than 15 min) is closed, never a pass; an unreachable VM is
-`VM_UNKNOWN`. Fresh installs are local-first: the VM gate is opt-in via
-`VM_HOST` (`node vm-gate-status.mjs` refreshes the cache) and fails
-closed when unreachable. Concept: [Gate](learn.md#gate).
+Print the local session verdict — the gate is local-only since
+2026-12-14 and never reads the VM cache. The cache
+(`~/vm-loop-status.json`, refreshed by `node vm-gate-status.mjs`) is
+diagnostic-only: stale rows are `VM_UNKNOWN` for the diagnostic
+consumers, never a pass and never a local fail. The VM gate remains
+opt-in via `VM_HOST`. Concept: [Gate](learn.md#gate).
 
 ## status
 
@@ -56,7 +60,9 @@ evidence [--shot <real.png>] [--url <url>] [--label <name>]
 without it, the harness captures one itself (screen capture needs the
 platform's screen-recording permission — bare `evidence` uses macOS
 `screencapture` where available). Invalid evidence exits 1, never a
-silent pass. Concept: [Evidence](learn.md#evidence).
+silent pass. `evidence pack --json` emits a read-only manifest (path, bytes,
+sha256) of all captured evidence records and their screenshots for re-verify.
+Concept: [Evidence](learn.md#evidence).
 
 ## check
 
@@ -116,6 +122,7 @@ probe --a "<cmd>" --b "<cmd>" [--name <id>] [--cwd <dir>] [--timeout <ms>]
 ```
 eval abc [--benchmark <profile.json>] [--json]   # exit 0 only if every ABC check passes
 eval code                                        # validate steroids.contract.json deterministically
+eval metrics <metric> ...                        # text metrics: pass-at-k, bootstrap-ci, exact-match, token-f1, answer-correctness, rubric, faithfulness (see Toolkit)
 eval run --suite pilot [--json] [--no-vega]      # measured weak-executor pilot: alone vs done-loop, executed judge; exit 0 iff pre-registered criteria pass (docs/pilot-results-2026-12-14.md)
 eval agent-judge --results <pilot.json> [--json] # executed-evidence judge over pilot results (loop arms must all agree)
 eval run                                         # exit 3: generic LLM-vs-LLM not configured — never a fake pass
@@ -265,7 +272,7 @@ compare --target <url> --build <url> [--sizes WxH,WxH]
 
 ## skill
 
-Record a skill load (feeds `laya-rate` honestly):
+Record a skill load (feeds the gate ledger honestly; decision authority is `vega`-gated executed checks):
 
 ```
 skill <name> [--session <id>]
@@ -277,3 +284,35 @@ Environment + integration health, CI-safe (`--json` supported; exit 0
 only when ready). Reports pass/warn/fail for node, core files, MCP
 tools, gate, queue, Laya, and REA — a warn names the degraded piece
 instead of failing the whole run silently.
+
+## rag
+
+Retrieval primitives: `tokenize`, `bm25`, `rrf`, `chunk`, `rank`,
+`maxsim`, `embed` (`status` included). All subcommands print JSON; `rag
+embed` exits 3 when `STEROIDS_EMBED_CMD` is not configured. Full
+options and module mapping: [Toolkit](toolkit.md#rag).
+
+## model
+
+Inspect local model files: `model gguf <file>`, `model safetensors
+<file>`, `model tokenizer <file>` (`--full`, `--tokens N`). Clean-room
+parsers, no dependencies. Details: [Toolkit](toolkit.md#model).
+
+## executors
+
+Coding-agent CLI registry: `executors list`, `executors names`,
+`executors check <name>` (exit 0 available, 1 unavailable/REJECTED, 64
+unknown), `executors build <name> --prompt <text>`. Details:
+[Toolkit](toolkit.md#executors).
+
+## tripwires
+
+Safety policy checks: `tripwires list`, `tripwires check --command
+"<shell cmd>"` or `--action '<json>'` (`--phase pre|post`, `--json`).
+Exit 0 allowed, 1 blocked. Details: [Toolkit](toolkit.md#tripwires).
+
+## protocol
+
+OpenAI and Anthropic request builders and SSE parsers: `protocol
+<openai|anthropic> request|tool|sse|collect`, plus `protocol openai
+retry`. Details: [Toolkit](toolkit.md#protocol).

@@ -1,7 +1,30 @@
 # Changelog
 
+## v0.1.4 — 2026-12-16
+
+- feat(worker): 24h unattended autonomous worker staged (`bin/steroids-worker.mjs`,
+  `infra/unattended/`), resident claim→resume→execute loop with 24h budget,
+  disk checkpoints, single-instance lock; enabled only on owner word.
+- feat(brain): `scripts/brain.mjs` LOOP_AGENT_BRAIN adapter — one-shot claude/opencode
+  with 429 backoff, fail-closed envelope (replaces missing z-ai brain).
+- docs: cloned `letta-ai/letta-code` (Apache-2.0) as always-on agent reference;
+  its `src/cron` scheduler is the GPT-style wake-up design (headless needs Letta backend).
+- hardening: v0.1.3 baseline verified green (`done verify` DONE_PASS, `test:eval` 75/75);
+  version bumped 0.1.3→0.1.4 with contract re-locked.
+
 ## Unreleased
 
+- feat(cli) (2026-12-23): wired the zero-dependency toolkit into `harness/run.mjs`
+  and the MCP server — `rag` (tokenize/bm25/rrf/chunk/rank/maxsim/embed),
+  `model` (gguf/safetensors/tokenizer), `executors` (list/names/check/build),
+  `tripwires` (list/check), `protocol` (openai/anthropic request/tool/sse/
+  collect/retry), and `eval metrics` (pass-at-k/bootstrap-ci/text metrics).
+  Docs in `docs/toolkit.md`; coverage in `evals/toolkit-cli.test.mjs`.
+- fix(done) (2026-12-23): refreshed the locked `steroids.contract.json` to
+  verify the live end-to-end gate (version, zero-dep rule, toolkit CLI, full
+  eval suite) instead of a deleted worker probe; `done verify` → DONE_PASS.
+- fix(cli) (2026-12-23): `evidence`/`compare` resolve helper scripts from the
+  repo checkout first with `$HOME` fallback (portability outside host layout).
 - feat(eval) (2026-12-14): measured dumb-executor pilot — `eval run --suite pilot`
   (scripted weak executor alone 0/6 false-done 6 → Steroids `done loop` 6/6,
   0 false-done; pre-registered thresholds, executed-check judge, Vega votes

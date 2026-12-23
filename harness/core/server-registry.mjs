@@ -108,7 +108,10 @@ export class ServerRegistry {
       server.client = client;
 
       // Initialize MCP session
-      await this.initializeSession(client, server.config);
+      const initializeResult = await this.initializeSession(client, server.config);
+      server.serverInfo = initializeResult?.serverInfo;
+      server.protocolVersion = initializeResult?.protocolVersion;
+      server.capabilities = initializeResult?.capabilities;
 
       // Discover capabilities
       await this.discoverCapabilities(server);
@@ -159,6 +162,7 @@ export class ServerRegistry {
     server.tools = [];
     server.resources = [];
     server.prompts = [];
+    server.resourceTemplates = [];
   }
 
   // Connect to multiple servers (for task)
@@ -224,8 +228,12 @@ export class ServerRegistry {
 
   async createStdioClient(config) {
     const { spawn } = await import('node:child_process');
+    // `config.env` is merged over process.env so callers can override any
+    // inherited value (for example BASIC_MEMORY_* settings). `config.cwd`
+    // lets a join run in its own project directory.
     const child = spawn(config.command || 'npx', config.args || [], {
       stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: config.cwd,
       env: { ...process.env, ...config.env },
     });
 
@@ -235,6 +243,14 @@ export class ServerRegistry {
     const pending = new Map(); // id -> { resolve, reject, timer }
     const listeners = new Set();
     let buffer = '';
+    let stderr = '';
+    child.stderr?.on('data', (data) => {
+      // Keep only a bounded tail for error messages; never parse stderr as JSON-RPC.
+      stderr = (stderr + data.toString()).slice(-4096);
+    });
+    // Writes to a child that already died raise EPIPE on stdin; let the
+    // request/exit handlers report it instead of crashing the process.
+    child.stdin?.on('error', () => {});
 
     const settle = (id, fn) => {
       const entry = pending.get(id);
@@ -268,18 +284,34 @@ export class ServerRegistry {
         settle(id, (entry) => entry.reject(new Error(`MCP server exited (${code})`)));
       }
     });
+    // A missing executable emits 'error' (not 'exit'); without a listener it
+    // would crash the whole harness process instead of failing the connect.
+    child.on('error', (error) => {
+      const detail = stderr.trim() ? `: ${stderr.trim()}` : '';
+      for (const id of Array.from(pending.keys())) {
+        settle(id, (entry) => entry.reject(new Error(`MCP server failed to start (${error.message})${detail}`)));
+      }
+    });
 
     return {
       type: 'stdio',
       process: child,
       send: (msg) => {
-        child.stdin.write(JSON.stringify(msg) + '\n');
-        if (msg.id === undefined) return Promise.resolve({});
+        if (msg.id === undefined) {
+          try { child.stdin.write(JSON.stringify(msg) + '\n'); } catch { /* child gone */ }
+          return Promise.resolve({});
+        }
         return new Promise((resolve, reject) => {
           const timer = setTimeout(() => {
             settle(msg.id, (entry) => entry.reject(new Error(`MCP request timeout: ${msg.method}`)));
           }, config.requestTimeout || 30000);
+          // Register before writing so an immediate exit/error still settles it.
           pending.set(msg.id, { resolve, reject, timer });
+          try {
+            child.stdin.write(JSON.stringify(msg) + '\n');
+          } catch (error) {
+            settle(msg.id, (entry) => entry.reject(error));
+          }
         });
       },
       onMessage: (handler) => {
@@ -354,20 +386,23 @@ export class ServerRegistry {
   }
 
   async initializeSession(client, config) {
-    // MCP initialize handshake
+    // MCP initialize handshake. Client capabilities are spec objects (for
+    // example elicitation: {}), never booleans — a compliant server such as
+    // Basic Memory's FastMCP rejects booleans as invalid request parameters.
+    // Tools/resources/prompts are server capabilities, discovered later; the
+    // config flags only control which list calls discoverCapabilities makes.
+    const clientCapabilities = {};
+    if (config.capabilities?.elicitation === true) clientCapabilities.elicitation = {};
+    if (config.capabilities?.structuredContent === true) {
+      clientCapabilities.experimental = { structuredContent: true };
+    }
     const initMsg = {
       jsonrpc: '2.0',
       id: uuidv4(),
       method: 'initialize',
       params: {
-        protocolVersion: '2025-06-18',
-        capabilities: {
-          tools: config.capabilities?.tools !== false,
-          resources: config.capabilities?.resources !== false,
-          prompts: config.capabilities?.prompts !== false,
-          elicitation: config.capabilities?.elicitation === true,
-          structuredContent: config.capabilities?.structuredContent === true,
-        },
+        protocolVersion: config.protocolVersion || '2025-06-18',
+        capabilities: clientCapabilities,
         clientInfo: {
           name: 'steroids-harness',
           version: '0.0.2',
@@ -388,6 +423,7 @@ export class ServerRegistry {
       jsonrpc: '2.0',
       method: 'notifications/initialized',
     });
+    return response.result;
   }
 
   async discoverCapabilities(server) {
@@ -423,6 +459,22 @@ export class ServerRegistry {
         }
       } catch (e) {
         // Resources not supported
+      }
+    }
+
+    // Discover resource templates (best effort; not every server supports them)
+    if (server.config.capabilities?.resources !== false) {
+      try {
+        const response = await client.send({
+          jsonrpc: '2.0',
+          id: uuidv4(),
+          method: 'resources/templates/list',
+        });
+        if (Array.isArray(response.result?.resourceTemplates)) {
+          server.resourceTemplates = response.result.resourceTemplates.map((r) => r.uriTemplate);
+        }
+      } catch (e) {
+        // Templates not supported
       }
     }
 
@@ -538,4 +590,45 @@ export function getServerRegistry() {
 
 export function setServerRegistry(registry) {
   globalRegistry = registry;
+}
+
+/**
+ * Build a Steroids user-config `mcp.servers.<name>` stdio entry.
+ * Pure: no registration, no spawn, no file writes. Only keys accepted by the
+ * Steroids config schema (apps/steroids-cli/packages/adapters/src/config/schema.ts)
+ * are emitted; legacy keys (`environment`, `enable`, `remote`) are not used.
+ *
+ * @param {object} opts
+ * @param {string} opts.command
+ * @param {string[]} [opts.args]
+ * @param {Record<string,string>} [opts.env]
+ * @param {string} [opts.cwd]
+ * @param {boolean} [opts.enabled]
+ * @param {number} [opts.timeoutMs]
+ * @param {boolean} [opts.alwaysLoad]
+ * @param {'auto'|'legacy'|'2026-07-28'} [opts.protocolVersion]
+ * @returns {Record<string, unknown>}
+ */
+export function toMcpServerEntry({
+  command,
+  args = [],
+  env,
+  cwd,
+  enabled = true,
+  timeoutMs,
+  alwaysLoad,
+  protocolVersion,
+} = {}) {
+  if (typeof command !== "string" || !command.trim()) {
+    throw new Error("toMcpServerEntry: command is required");
+  }
+  const entry = { type: "stdio", command };
+  if (Array.isArray(args) && args.length) entry.args = args.map(String);
+  if (cwd) entry.cwd = String(cwd);
+  if (env) entry.env = Object.fromEntries(Object.entries(env).map(([k, v]) => [k, String(v)]));
+  entry.enabled = Boolean(enabled);
+  if (Number.isFinite(timeoutMs) && timeoutMs > 0) entry.timeoutMs = timeoutMs;
+  if (typeof alwaysLoad === "boolean") entry.alwaysLoad = alwaysLoad;
+  if (protocolVersion) entry.protocolVersion = protocolVersion;
+  return entry;
 }

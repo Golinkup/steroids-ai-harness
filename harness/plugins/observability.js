@@ -5,9 +5,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const LOG = path.join(process.env.HOME || '/home/TWIG', '.opencode-observability.jsonl');
+const MAX_BYTES = 64 * 1024 * 1024; // rotate at 64 MiB; keep one .1 generation
+
+function rotateIfNeeded() {
+  try {
+    if (fs.statSync(LOG).size > MAX_BYTES) fs.renameSync(LOG, `${LOG}.1`);
+  } catch { /* no file yet, or rotation failed — append below still tries */ }
+}
 
 function log(row) {
   try {
+    rotateIfNeeded();
     fs.appendFileSync(LOG, `${JSON.stringify({ ts: new Date().toISOString(), ...row })}\n`);
   } catch { /* observability must never break a tool */ }
 }

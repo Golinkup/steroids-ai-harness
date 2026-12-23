@@ -149,6 +149,49 @@ export function readLedger(file = LEDGER_FILE) {
   return rows;
 }
 
+/**
+ * Tail-bounded ledger read for hot paths (growth-scan 2026-12-18). The
+ * completion ledger is append-only chronological, so the newest rows are at
+ * the end: read at most `maxBytes` from the end, drop the leading partial
+ * line, and parse the rest. The globally newest row is always inside the
+ * window, and a row that can outrank one inside it would have to be newer —
+ * so for "what is the latest row for task X" questions a tail read is
+ * equivalent to the full read whenever the window spans longer than the
+ * question's time horizon (e.g. the queue's claim TTL). Full-fidelity reads
+ * stay in readLedger(); this is purely additive. Fail-closed: a missing or
+ * unreadable file returns [].
+ */
+export function readLedgerTail(file, { maxBytes = 2 * 1024 * 1024 } = {}) {
+  let size;
+  try { size = fs.statSync(file).size; } catch { return []; }
+  if (!Number.isFinite(size) || size < 0) return [];
+  let raw;
+  try {
+    if (size <= maxBytes) {
+      raw = fs.readFileSync(file, 'utf8');
+    } else {
+      const fd = fs.openSync(file, 'r');
+      try {
+        const buf = Buffer.alloc(Math.min(maxBytes, size));
+        fs.readSync(fd, buf, 0, buf.length, Math.max(0, size - buf.length));
+        raw = buf.toString('utf8');
+      } finally { fs.closeSync(fd); }
+    }
+  } catch { return []; }
+  const lines = raw.split(/\r?\n/);
+  // The window can start mid-row: the first element is then a partial line
+  // and is never trusted. (If the boundary happened to land on a row start,
+  // this drops one extra complete — always older — row; the returned list is
+  // still an exact suffix of the full rows, newest last.)
+  if (size > maxBytes) lines.shift();
+  const rows = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    try { rows.push(JSON.parse(line)); } catch { /* skip a corrupt line */ }
+  }
+  return rows;
+}
+
 export function latestFor(taskId, file = LEDGER_FILE, sessionID = null) {
   const rows = readLedger(file).filter((r) => r.taskId === taskId && (!sessionID || r.sessionID === sessionID));
   return rows.length ? rows[rows.length - 1] : null;

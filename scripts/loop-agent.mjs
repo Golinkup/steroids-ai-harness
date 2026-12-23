@@ -13,6 +13,7 @@ import path from "node:path";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
 import { parseReply, splitWrites } from "./loop-reply.mjs";
+import { wallMs } from "./loop-wall.mjs";
 
 const MAX_PREVIOUS_FILES = 6;
 const MAX_PREVIOUS_FILE_BYTES = 8000; // a longer file is named, not quoted
@@ -55,9 +56,12 @@ const out = path.join(os.tmpdir(), `loop-agent-resp-${process.pid}.json`);
 // can be tested without a model.
 const brain = process.env.LOOP_AGENT_BRAIN;
 const args = ["chat", "-p", prompt, "-t", "-o", out];
+// The wall must cover the brain's own retry budget and agree with the runner's
+// wall around this agent: both come from scripts/loop-wall.mjs.
+const BRAIN_WALL_MS = wallMs();
 const r = brain
-  ? spawnSync(process.execPath, [brain, ...args], { encoding: "utf8", timeout: 240000 })
-  : spawnSync("z-ai", args, { encoding: "utf8", timeout: 240000 });
+  ? spawnSync(process.execPath, [brain, ...args], { encoding: "utf8", timeout: BRAIN_WALL_MS })
+  : spawnSync("z-ai", args, { encoding: "utf8", timeout: BRAIN_WALL_MS });
 if (r.status !== 0) { console.error(`loop-agent: z-ai chat failed: ${(r.stderr || r.stdout || "").slice(-400)}`); process.exit(1); }
 
 let payload;
@@ -83,6 +87,13 @@ for (const [rel, content] of safe) {
   const safe = path.resolve(process.cwd(), rel);
   if (!safe.startsWith(process.cwd() + path.sep) || rel.startsWith("/") || rel.split(path.sep).includes("..")) {
     console.error(`loop-agent: refusing unsafe path "${rel}"`); process.exit(1);
+  }
+  // wave-37 (E1): node_modules is the READ-ONLY dep tree the checks run against
+  // (ensemble.mjs symlinks it back into every attempt copy, and the worker's
+  // workdir IS the real repo). A brain reply writing there reaches the REAL
+  // repo's dep tree through the symlink — refuse it at the source, like ../.
+  if (rel.split(path.sep)[0] === "node_modules") {
+    console.error(`loop-agent: refusing "${rel}" — node_modules is read-only (the shared dep tree); write project files instead`); process.exit(1);
   }
   fs.mkdirSync(path.dirname(safe), { recursive: true });
   fs.writeFileSync(safe, String(content));
