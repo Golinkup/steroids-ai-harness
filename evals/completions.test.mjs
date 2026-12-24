@@ -1,92 +1,100 @@
-// Pure shell-completion generator logic, defined inline so the bash, zsh and
-// fish completion outputs can be unit-tested without those shells installed,
-// spawning processes, or reading completion files from disk.
+// Shell completions ship as repository files (bash + zsh). These tests read
+// the real files and check required commands/subcommands instead of only
+// generating expected strings: bash syntax is executed with `bash -n` when
+// bash is available; zsh syntax is checked with `zsh -n` only when zsh exists
+// (the environment may not have zsh, so textual assertions always run).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
-const COMMAND = 'steroids';
-const TOP_LEVEL = ['done', 'gate', 'status', 'graph', 'tools', 'memory', 'eval', 'server', 'help'];
-const DONE_SUBCOMMANDS = ['init', 'verify', 'status', 'install', 'hook', 'loop', 'lock', 'unlock', 'reset'];
+const BASH_FILE = fileURLToPath(new URL('../completions/steroids-completion.bash', import.meta.url));
+const ZSH_FILE = fileURLToPath(new URL('../completions/steroids-completion.zsh', import.meta.url));
+const bash = readFileSync(BASH_FILE, 'utf8');
+const zsh = readFileSync(ZSH_FILE, 'utf8');
 
-// Pure function: shell name in, completion script out. Unknown shells throw.
-function generateCompletion(shell) {
-  const commands = TOP_LEVEL.join(' ');
-  const doneSubcommands = DONE_SUBCOMMANDS.join(' ');
+const TOP_LEVEL = [
+  'done', 'gate', 'status', 'graph', 'tools', 'memory', 'eval', 'server',
+  'queue', 'watch', 'init-all', 'help',
+];
 
-  switch (shell) {
-    case 'bash':
-      return [
-        `# bash completion for ${COMMAND}`,
-        `_steroids() {`,
-        `    local cur sub`,
-        `    cur="\${COMP_WORDS[COMP_CWORD]}"`,
-        `    sub="\${COMP_WORDS[1]}"`,
-        `    if [[ "$COMP_CWORD" -eq 1 ]]; then`,
-        `        local commands="${commands}"`,
-        `        COMPREPLY=( $(compgen -W "$commands" -- "$cur") )`,
-        `        return 0`,
-        `    fi`,
-        `    if [[ "$COMP_CWORD" -eq 2 && "$sub" == "done" ]]; then`,
-        `        local words="${doneSubcommands}"`,
-        `        COMPREPLY=( $(compgen -W "$words" -- "$cur") )`,
-        `        return 0`,
-        `    fi`,
-        `    COMPREPLY=( $(compgen -f -- "$cur") )`,
-        `}`,
-        `complete -F _steroids ${COMMAND}`,
-        '',
-      ].join('\n');
-    case 'zsh':
-      return [
-        `#compdef ${COMMAND}`,
-        `# zsh completion for ${COMMAND}`,
-        `_steroids() {`,
-        `  local -a commands`,
-        `  commands=(${commands})`,
-        `  _arguments '1:command:($commands)' '*::arg:_files'`,
-        `}`,
-        `compdef _steroids ${COMMAND}`,
-        '',
-      ].join('\n');
-    case 'fish':
-      return [
-        `# fish completion for ${COMMAND}`,
-        `complete -c ${COMMAND} -n "__fish_use_subcommand" -a "${commands}"`,
-        `complete -c ${COMMAND} -n "__fish_seen_subcommand_from done" -a "${doneSubcommands}"`,
-        '',
-      ].join('\n');
-    default:
-      throw new Error(`unknown shell: ${shell} (expected bash, zsh, or fish)`);
-  }
+const SUBCOMMANDS = {
+  done: ['init', 'verify', 'status', 'install', 'hook', 'loop', 'lock', 'unlock', 'reset'],
+  graph: ['init', 'step', 'run', 'resume', 'checkpoint', 'state', 'plan'],
+  tools: ['search', 'schema', 'call', 'catalog', 'meta', 'stats', 'progressive'],
+  memory: ['retrieve', 'record', 'consolidate', 'stats'],
+  eval: ['run', 'abc', 'code', 'llm-judge', 'agent-judge', 'metrics'],
+  server: ['list', 'connect', 'disconnect', 'auto'],
+};
+
+function hasWord(text, word) {
+  return new RegExp(`(^|[\\s'"(])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([\\s'"):]|$)`).test(text);
 }
 
-function assertCommon(output, shell) {
-  assert.equal(typeof output, 'string', `${shell} completion should be a string`);
-  assert.match(output, /\bsteroids\b/, `${shell} completion should name the steroids command`);
-  assert.match(output, /\bdone\b/, `${shell} completion should contain the done subcommand`);
-  assert.match(output, /\bgate\b/, `${shell} completion should contain the gate subcommand`);
+function syntaxCheck(shell, file) {
+  const r = spawnSync(shell, ['-n', file], { encoding: 'utf8' });
+  if (r.error?.code === 'ENOENT') return { available: false };
+  return { available: true, status: r.status, stderr: r.stderr };
 }
 
-test('bash completion contains steroids, done and gate', () => {
-  const output = generateCompletion('bash');
-  assertCommon(output, 'bash');
-  assert.match(output, /complete -F _steroids steroids/);
+test('bash completion file exists and defines the steroids completion', () => {
+  assert.match(bash, /_steroids\(\)/);
+  assert.match(bash, /complete -F _steroids steroids/);
+  assert.ok(!bash.includes('\r'), 'bash completion should use LF line endings');
 });
 
-test('zsh completion contains steroids, done and gate', () => {
-  const output = generateCompletion('zsh');
-  assertCommon(output, 'zsh');
-  assert.match(output, /#compdef steroids/);
+test('bash completion covers top-level commands including new CLI commands', () => {
+  for (const cmd of TOP_LEVEL) assert.ok(hasWord(bash, cmd), `bash completion missing top-level command: ${cmd}`);
+  assert.ok(hasWord(bash, 'queue'));
+  assert.ok(hasWord(bash, 'watch'));
+  assert.ok(hasWord(bash, 'init-all'));
 });
 
-test('fish completion contains steroids, done and gate', () => {
-  const output = generateCompletion('fish');
-  assertCommon(output, 'fish');
-  assert.match(output, /complete -c steroids/);
-});
-
-test('unknown shell is rejected', () => {
-  for (const shell of ['powershell', 'tcsh', '', undefined]) {
-    assert.throws(() => generateCompletion(shell), /unknown shell/, `shell ${String(shell)} should be rejected`);
+test('bash completion covers subcommands for done|graph|tools|memory|eval|server', () => {
+  for (const [group, words] of Object.entries(SUBCOMMANDS)) {
+    const block = bash.match(new RegExp(`\\b${group}\\)[^\\n]*`));
+    assert.ok(block, `bash completion has no case for ${group}`);
+    for (const word of words) assert.ok(hasWord(block[0], word), `bash ${group} completion missing ${word}`);
   }
+  assert.match(bash, /status.*--watch/s, 'bash done status should offer --watch');
+});
+
+test('bash completion parses with bash -n when bash is available', () => {
+  const check = syntaxCheck('bash', BASH_FILE);
+  if (!check.available) return;
+  assert.equal(check.status, 0, check.stderr);
+});
+
+test('zsh completion exists and is registered with compdef', () => {
+  assert.match(zsh, /#compdef steroids/);
+  assert.match(zsh, /_steroids\(\)/);
+  assert.match(zsh, /_describe/);
+  assert.match(zsh, /_arguments/);
+  assert.ok(!zsh.includes('\r'), 'zsh completion should use LF line endings');
+});
+
+test('zsh completion covers top-level commands and shell groups', () => {
+  for (const cmd of TOP_LEVEL) assert.ok(hasWord(zsh, cmd), `zsh completion missing top-level command: ${cmd}`);
+  assert.ok(hasWord(zsh, 'queue'));
+  assert.ok(hasWord(zsh, 'watch'));
+  assert.ok(hasWord(zsh, 'init-all'));
+});
+
+test('zsh completion covers subcommands for done|gate|graph|tools|memory|eval|server', () => {
+  for (const [group, words] of Object.entries(SUBCOMMANDS)) {
+    const block = zsh.match(new RegExp(`\\b${group}\\)[\\s\\S]*?;;`));
+    assert.ok(block, `zsh completion has no case for ${group}`);
+    for (const word of words) assert.ok(hasWord(block[0], word), `zsh ${group} completion missing ${word}`);
+  }
+  assert.match(zsh, /\bgate\)/, 'zsh completion should handle gate');
+});
+
+test('zsh completion parses with zsh -n when zsh is available', () => {
+  const check = syntaxCheck('zsh', ZSH_FILE);
+  if (!check.available) {
+    // Most CI images do not ship zsh; textual assertions above still cover the file.
+    return;
+  }
+  assert.equal(check.status, 0, check.stderr);
 });

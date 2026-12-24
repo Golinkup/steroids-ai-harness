@@ -12,7 +12,7 @@ const HOME = process.env.HOME || '/home/TWIG';
 const PORT = 8766;
 const ENDPOINT = `http://127.0.0.1:${PORT}/v1/systemone`;
 const SERVER = new URL('../../laya-server.mjs', import.meta.url).pathname;
-const LOG = path.join(HOME, '.laya-checkins.jsonl');
+const LOG = process.env.LAYA_CHECKINS_FILE || path.join(HOME, '.laya-checkins.jsonl');
 const KEYS = ['A', 'B', 'C', 'D'];
 const SKILL_OPTIONS = [
   'ponytail — smallest solution that works, YAGNI, do less',
@@ -42,6 +42,7 @@ const OPTIONS = [
   'Escalate to the owner: the path is unclear or destructive',
 ];
 const pending = new Map();
+const lastAdvice = new Map();
 const pendingFifo = []; // fallback when prompt/context hooks report different sessionIDs
 let timeoutStreak = 0;
 let breakerUntil = 0;
@@ -65,6 +66,62 @@ async function ensureServer() {
 
 function log(row) {
   try { fs.appendFileSync(LOG, `${JSON.stringify({ ts: new Date().toISOString(), ...row })}\n`); } catch { /* no-op */ }
+}
+
+function outcomeLabelOf(outcome) {
+  const choices = { A: 'complete', B: 'partial', C: 'blocked' };
+  const choice = String(outcome?.choice ?? '').trim().toUpperCase();
+  if (choices[choice]) return choices[choice];
+  const text = String(outcome?.picked ?? outcome?.label ?? '').toLowerCase();
+  if (/block/.test(text)) return 'blocked';
+  if (/partial|remain|fail/.test(text)) return 'partial';
+  if (/complete|pass|done/.test(text)) return 'complete';
+  return 'unknown';
+}
+
+/** LA6: build one advice-vs-outcome pair row for .laya-checkins.jsonl. */
+export function buildAdviceOutcome(advice, outcome, sessionID = null) {
+  const adviceSummary = advice && typeof advice === 'object' ? {
+    choice: advice.choice ?? null,
+    picked: advice.picked ?? null,
+    confidence: Number(advice.confidence ?? 0),
+    escalated: advice.escalated === true,
+    timedOut: advice.timedOut === true,
+    abstain: advice.abstain ?? null,
+    route: advice.route ?? null,
+    skillRoute: advice.skillRoute ?? null,
+    context: typeof advice.context === 'string' ? advice.context.slice(0, 200) : null,
+  } : null;
+  const outcomeSummary = outcome && typeof outcome === 'object' ? {
+    choice: outcome.choice ?? null,
+    picked: typeof outcome.picked === 'string' ? outcome.picked.slice(0, 200) : null,
+    confidence: Number(outcome.confidence ?? 0),
+    escalated: outcome.escalated === true,
+  } : null;
+  const label = outcomeLabelOf(outcome);
+  const adviceLabel = adviceSummary
+    ? (adviceSummary.timedOut ? 'unavailable' : adviceSummary.escalated ? 'escalated' : (adviceSummary.choice ?? 'advised'))
+    : 'none';
+  const matched = Boolean(adviceSummary)
+    && ((adviceSummary.escalated && label !== 'complete') || (!adviceSummary.escalated && label === 'complete'));
+  return {
+    kind: 'advice-outcome',
+    phase: 'outcome',
+    sessionID,
+    paired: Boolean(adviceSummary && outcomeSummary),
+    advice: adviceSummary,
+    outcome: outcomeSummary,
+    adviceLabel,
+    outcomeLabel: label,
+    matched,
+  };
+}
+
+/** Record the pair through a logger (injectable for tests) and return the row. */
+export function recordAdviceOutcome(advice, outcome, sessionID = null, logFn = log) {
+  const row = buildAdviceOutcome(advice, outcome, sessionID);
+  logFn(row);
+  return row;
 }
 
 // The router used to see only the latest prompt, so none of the durable facts
@@ -159,6 +216,7 @@ export default {
         result._at = Date.now();
         pending.set(event.sessionID, result);
         pendingFifo.push(result);
+        lastAdvice.set(event.sessionID, { ...result, context: text, at: result._at });
         log({ kind: 'auto-before', phase: 'before', sessionID: event.sessionID, context: text, options: OPTIONS, ...result });
       };
       try {
@@ -252,12 +310,17 @@ export default {
           if (!/idle|completed$/i.test(event.type)) continue;
           const sid = event.properties?.sessionID ?? '';
           if (!sid) continue;
+          const advice = lastAdvice.get(sid) ?? null;
           try {
             const result = await ask('Session work finished; classify the outcome',
               ['Complete: all checks pass and the change list is produced',
                 'Partial: work remains or a check failed',
                 'Blocked: escalate to the owner'], 'after');
             log({ kind: 'auto-after', phase: 'after', sessionID: sid, ...result });
+            // LA6: pair the before-advice with this outcome so lessons.mjs can
+            // mine whether Laya's routing predicted the session correctly.
+            recordAdviceOutcome(advice, result, sid);
+            lastAdvice.delete(sid);
           } catch (e) {
             log({ kind: 'advisor-error', phase: 'after', message: String(e?.message ?? e).slice(0, 200) });
           }

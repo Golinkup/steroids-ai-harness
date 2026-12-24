@@ -390,3 +390,89 @@ export function verify(dir, file) {
     return { exists: true, bytes: st.size, path: p };
   } catch { return { exists: false, bytes: 0, path: p }; }
 }
+
+// Scoring snapshot version for the recorded session -> score fixtures
+// (evals/fixtures/score-regression.json, ROADMAP V2). Any intentional change
+// to scoring semantics must bump SCORING_SNAPSHOT, bump the fixture's
+// `scoringVersion`, and re-record the expected scores. Drift >1 point on any
+// fixture without that bump fails evals/scoring-regression.test.mjs in CI.
+export const SCORING_SNAPSHOT = 1;
+
+/**
+ * Deterministic session-level score (0-100) used by regression fixtures.
+ * Inputs are the existing harness-score shapes:
+ *   { suite: [{name, pass}] }            TAP case results (minimum score)
+ *   { evidence: {...} }                  scoreEvidence fields
+ *   { metrics: {...} }                   DeepEval-style metrics only
+ *   { skills: {expected, used} }         skill evidence only
+ */
+export function scoreSession(session = {}) {
+  if (!session || typeof session !== 'object' || Array.isArray(session)) {
+    throw new Error('scoreSession: session must be an object');
+  }
+  if (Array.isArray(session.suite)) {
+    const result = scoreSuite(session.suite);
+    return { kind: 'suite', score: result.minimum, details: result };
+  }
+  if (session.evidence && typeof session.evidence === 'object' && !Array.isArray(session.evidence)) {
+    const evidence = { ...session.evidence };
+    if (session.skills !== undefined && evidence.skills === undefined) evidence.skills = session.skills;
+    if (session.metrics !== undefined && evidence.metrics === undefined) evidence.metrics = session.metrics;
+    return { kind: 'evidence', score: scoreEvidence(evidence), details: { evidence } };
+  }
+  if (session.metrics && typeof session.metrics === 'object' && !Array.isArray(session.metrics)) {
+    const score = scoreAgentMetrics(session.metrics);
+    return { kind: 'metrics', score, details: { metrics: session.metrics } };
+  }
+  if (session.skills && typeof session.skills === 'object') {
+    const score = Math.round(scoreSkills(session.skills) * 100);
+    return { kind: 'skills', score, details: { skills: session.skills } };
+  }
+  throw new Error('scoreSession: session needs suite, evidence, metrics or skills');
+}
+
+/**
+ * Verify recorded (session -> score) pairs against a scorer, fail-closed.
+ * A fixture whose scoringVersion differs from SCORING_SNAPSHOT is stale
+ * (snapshot not bumped) and fails even if the numbers happen to match.
+ * Any pair drifting more than `tolerance` points (default 1) fails.
+ */
+export function verifyScoreFixtures(fixture, { scoreFn = (session) => scoreSession(session).score } = {}) {
+  if (!fixture || typeof fixture !== 'object' || !Array.isArray(fixture.pairs) || fixture.pairs.length === 0) {
+    return { ok: false, error: 'invalid-fixture', reason: 'fixture needs a non-empty pairs[] array', checked: 0, drifts: [] };
+  }
+  if (!Number.isInteger(fixture.scoringVersion)) {
+    return { ok: false, error: 'invalid-fixture', reason: 'fixture.scoringVersion must be an integer', checked: 0, drifts: [] };
+  }
+  if (fixture.scoringVersion !== SCORING_SNAPSHOT) {
+    return {
+      ok: false, error: 'snapshot-not-bumped', checked: 0, drifts: [],
+      reason: `fixture scoringVersion ${fixture.scoringVersion} != current SCORING_SNAPSHOT ${SCORING_SNAPSHOT}; bump fixtures/score-regression.json and re-record expected scores`,
+    };
+  }
+  const tolerance = fixture.tolerance === undefined ? 1 : Number(fixture.tolerance);
+  if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance > 1) {
+    return { ok: false, error: 'invalid-fixture', reason: 'fixture.tolerance must be a finite number in [0, 1]', checked: 0, drifts: [] };
+  }
+  const drifts = [];
+  let checked = 0;
+  for (const pair of fixture.pairs) {
+    if (!pair || typeof pair !== 'object' || typeof pair.score !== 'number' || !Number.isFinite(pair.score)) {
+      return { ok: false, error: 'invalid-fixture', reason: 'each pair needs a session object and numeric score', checked, drifts };
+    }
+    checked++;
+    const actual = Number(scoreFn(pair.session));
+    const delta = Number.isFinite(actual) ? actual - pair.score : NaN;
+    if (!Number.isFinite(actual) || Math.abs(delta) > tolerance + 1e-9) {
+      const sessionId = pair.session && typeof pair.session === 'object' ? (pair.session.id ?? '(no id)') : String(pair.session);
+      drifts.push({ session: sessionId, expected: pair.score, actual: Number.isFinite(actual) ? actual : null, delta: Number.isFinite(delta) ? delta : null });
+    }
+  }
+  if (drifts.length > 0) {
+    return {
+      ok: false, error: 'score-drift', checked, drifts, tolerance,
+      reason: `scoring drifted >${tolerance} point(s) on ${drifts.length}/${checked} fixture(s): ${drifts.map((d) => `${d.session} expected ${d.expected} got ${d.actual}`).join('; ')} — bump snapshot + re-record`,
+    };
+  }
+  return { ok: true, checked, drifts: [], tolerance };
+}

@@ -11,7 +11,7 @@ export const PROTECTED_PATHS = [
   /(^|\/)(credentials|secrets?)(\/|$)/i,
   // Secret *files* keep their name; a test file that merely mentions a word
   // (password-reset.test.mjs) is not a secret and must not be blocked.
-  /(^|\/)[^/]*(secret|passwd|password|private[_-]?key)[^/]*\.(json|ya?ml|txt|pem|key|p12|pfx|jks|keystore)$/i,
+  /(^|\/)[^/]*(secret|credentials?|passwd|password|private[_-]?key)[^/]*\.(json|ya?ml|txt|pem|key|p12|pfx|jks|keystore)$/i,
   /\.(key|pem|pfx|p12|jks|keystore)$/i,
   /(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.|$)/i,
   /(^|\/)\.ssh(\/|$)/i,
@@ -25,9 +25,17 @@ export const PROTECTED_PATHS = [
 /** Templates are not secrets, even though they match the .env pattern. */
 export function isProtectedPath(resource) {
   if (typeof resource !== 'string') return false;
-  const clean = resource.replace(/^file:\/\//, '').split('?')[0];
-  if (/(^|\/)\.env\.(example|sample|template|dist)$/i.test(clean)) return false;
-  return PROTECTED_PATHS.some((re) => re.test(clean));
+  const clean = resource.trim().replace(/^file:\/\//i, '').split(/[?#]/)[0];
+  // Tool args arrive as paths too: normalize Windows separators and one layer
+  // of percent-encoding so `C:\x\.env` and `%2eenv` cannot launder a secret.
+  const variants = [clean];
+  try {
+    const decoded = decodeURIComponent(clean);
+    if (decoded !== clean) variants.push(decoded);
+  } catch { /* malformed escape: judge the raw path */ }
+  const normalized = variants.map((v) => v.replace(/\\/g, '/'));
+  if (normalized.some((p) => /(^|\/)\.env\.(example|sample|template|dist)$/i.test(p))) return false;
+  return normalized.some((p) => PROTECTED_PATHS.some((re) => re.test(p)));
 }
 
 /**
@@ -43,7 +51,9 @@ const BLOCKED_COMMAND = [
   /\bid_(rsa|dsa|ecdsa|ed25519)\b/i,
   // Secret *file* targets (secrets.json, password.txt, private_key.pem), not
   // the bare word in a filename like password-reset.test.mjs.
-  /[\w.-]*(secret|passwd|password|private[_-]?key)[\w.-]*\.(json|ya?ml|txt|pem|key|p12|pfx|jks|keystore)\b/i,
+  /[\w.-]*(secret|credentials?|passwd|password|private[_-]?key)[\w.-]*\.(json|ya?ml|txt|pem|key|p12|pfx|jks|keystore)\b/i,
+  /(^|[\s="'/])\.aws[\\/]credentials\b/i,
+  /(^|[\s="'/])\.config[\\/]gcloud([\\/]|$)/i,
   /\.netrc\b/i,
   /\.git-credentials\b/i,
 ];
@@ -278,7 +288,10 @@ export function blockedCommandReason(cmd) {
   if (encoded) return encoded;
   // Templates are not secrets, even in shell text.
   const scrubbed = cmd.replace(/[\w./-]*\.env\.(example|sample|template|dist)\b/gi, '');
-  const hit = BLOCKED_COMMAND.find((re) => re.test(scrubbed));
+  // Tool args can carry Windows paths; test the slash-normalized view too so
+  // `cat C:\Users\x\.env` is not a laundering shape for the secret list.
+  const winNormalized = scrubbed.replace(/\\/g, '/');
+  const hit = BLOCKED_COMMAND.find((re) => re.test(scrubbed) || re.test(winNormalized));
   return hit ? 'blocked command — touches a secret/credential path' : null;
 }
 

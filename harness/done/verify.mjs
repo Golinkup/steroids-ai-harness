@@ -16,7 +16,12 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { stateDir, DEFAULT_LIMITS, jsonPathOk } from "./contract.mjs";
+import { stateDir, DEFAULT_LIMITS, jsonPathOk, artifactsOf, fingerprint } from "./contract.mjs";
+import { importLib } from "../paths.mjs";
+import { contractAllowlist, createAllowlistEnforcer, violationLine } from "../allowlist.mjs";
+import { combineFailureChain } from "../core/error-chain.mjs";
+
+export { artifactsOf };
 
 const TAIL_LINES = 40;
 const TAIL_CHARS = 3500;
@@ -30,6 +35,58 @@ export function tailOf(text) {
 }
 const asList = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
 const sha256File = (f) => crypto.createHash("sha256").update(fs.readFileSync(f)).digest("hex");
+
+/** D6: artifact lines for a failing check, naming files the agent should read next. */
+export function artifactLines(check, exists = () => true) {
+  return artifactsOf(check).map((p) => (exists(p) ? `artifact: ${p}` : `missing artifact: ${p}`));
+}
+
+const storageStatePath = (check, root) => {
+  const p = check?.auth?.storage_state;
+  if (typeof p !== "string" || !p.trim()) return null;
+  return path.resolve(root, p);
+};
+
+function readStorageState(check, root) {
+  const file = storageStatePath(check, root);
+  if (!file) return { file: null, state: null };
+  if (!fs.existsSync(file)) return { error: `auth storage_state not found: ${check.auth.storage_state}` };
+  try { return { file, state: JSON.parse(fs.readFileSync(file, "utf8")) }; }
+  catch (e) { return { error: `auth storage_state is not valid JSON: ${e.message}` }; }
+}
+
+/** E7: build a Cookie header for a URL from a Playwright storage_state file. */
+function cookieHeaderFor(state, url) {
+  const cookies = Array.isArray(state?.cookies) ? state.cookies : Array.isArray(state) ? state : [];
+  let u;
+  try { u = new URL(url); } catch { return ""; }
+  const host = u.hostname.toLowerCase();
+  const now = Date.now() / 1000;
+  const picked = [];
+  for (const c of cookies) {
+    if (!c || typeof c.name !== "string" || typeof c.value !== "string") continue;
+    const domain = String(c.domain || "").replace(/^\./, "").toLowerCase();
+    if (domain && host !== domain && !host.endsWith(`.${domain}`)) continue;
+    if (c.secure && u.protocol !== "https:") continue;
+    const expires = Number(c.expires ?? 0);
+    if (Number.isFinite(expires) && expires > 0 && expires < now) continue;
+    const cpath = typeof c.path === "string" && c.path ? c.path : "/";
+    if (!u.pathname.startsWith(cpath)) continue;
+    picked.push(`${c.name}=${c.value}`);
+  }
+  return picked.join("; ");
+}
+
+let visualScorer;
+async function scoreVisualImages(target, baseline) {
+  if (visualScorer === undefined) {
+    try { ({ scoreImages: visualScorer } = await importLib("visual-compare.mjs")); }
+    catch { visualScorer = null; }
+  }
+  if (typeof visualScorer !== "function") return null;
+  try { return visualScorer({ path: target }, { path: baseline }); }
+  catch { return null; }
+}
 
 /** Env for every check spawn. Claude Code hooks run with a PATH that may lack
  *  ~/.local/bin (login shells add it; hook subprocesses often don't), so a
@@ -263,8 +320,10 @@ async function runWeb(check, root) {
   if (!pw) return done({ status: "unverifiable", detail: "no browser driver. Install one: npm i -D playwright && npx playwright install chromium" });
 
   let server = null; let serverLog = "";
-  let browser = null;
+  let browser = null; let ev = null;
   try {
+    const auth = readStorageState(check, root);
+    if (auth.error) return done({ status: "fail", detail: auth.error });
     if (check.start) {
       server = spawn(check.start, { shell: true, cwd: root, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"], env: checkEnv({ CI: "1" }) });
       for (const s of [server.stdout, server.stderr]) s.on("data", (d) => { serverLog = `${serverLog}${d}`.slice(-6000); });
@@ -277,35 +336,172 @@ async function runWeb(check, root) {
     } catch (e) {
       return done({ status: "unverifiable", detail: `browser failed to launch (${String(e.message).split("\n")[0]}). Try: npx playwright install chromium` });
     }
-    const a = check.assert || {};
-    const page = await browser.newPage({ viewport: { width: check.viewport?.width || 1280, height: check.viewport?.height || 800 } });
-    const consoleErrors = [];
-    page.on("console", (m) => { if (m.type() === "error" && !/favicon/i.test(m.text())) consoleErrors.push(m.text()); });
-    page.on("pageerror", (e) => consoleErrors.push(String(e.message)));
-
-    const resp = await page.goto(check.url, { waitUntil: "load", timeout: 30000 });
-    for (const sel of asList(a.wait_for)) await page.waitForSelector(sel, { timeout: 15000 });
-    const status = resp?.status() ?? 0;
-    const text = await page.evaluate(() => (document.body ? document.body.innerText : ""));
-
-    const problems = [];
-    if (a.status != null ? status !== a.status : status >= 400 || status === 0) problems.push(`HTTP ${status}${a.status != null ? ` (expected ${a.status})` : ""}`);
-    if (a.non_empty !== false && text.trim().length === 0) problems.push("page rendered no visible text (blank page)");
-    for (const s of asList(a.text_contains)) if (!text.includes(s)) problems.push(`page text is missing "${s}"`);
-    for (const s of asList(a.text_not_contains)) if (text.includes(s)) problems.push(`page text contains forbidden "${s}"`);
-    for (const sel of asList(a.selector)) if (!(await page.$(sel))) problems.push(`selector ${sel} not found`);
-    if (a.no_console_errors && consoleErrors.length) problems.push(`${consoleErrors.length} console error(s): ${consoleErrors[0].slice(0, 160)}`);
-
     const dir = path.join(stateDir(root), "evidence");
     fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, `${check.id}-${Date.now()}.png`);
-    await page.screenshot({ path: file, fullPage: check.full_page !== false });
-    const evidence = { file: path.relative(root, file), sha256: sha256File(file), bytes: fs.statSync(file).size, http_status: status, text_chars: text.trim().length };
+    // E2/E3/E4: one evidence page driver records video + HAR on failure,
+    // snapshots the element tree, and degrades cleanly without video support.
+    const { openWebEvidencePage, captureElementTree, describeMissingSelector } = await import("../evidence.mjs");
+    ev = await openWebEvidencePage(browser, {
+      id: check.id,
+      evidenceDir: dir,
+      now: Date.now(),
+      viewport: { width: check.viewport?.width || 1280, height: check.viewport?.height || 800 },
+      contextOptions: auth.file ? { storageState: auth.file } : {},
+    });
+    if (!ev.ok) return done({ status: "fail", detail: ev.reason || "browser context failed" });
+    const context = ev.context;
+    const pathsRaw = check.paths ?? check.assert?.paths;
+    const multi = Array.isArray(pathsRaw) && pathsRaw.length > 0;
+    const entries = multi ? pathsRaw.map((entry) => (typeof entry === "string" ? { path: entry } : { ...entry })) : [{ path: null }];
+    const baseAssert = check.assert && typeof check.assert === "object" ? { ...check.assert } : {};
+    delete baseAssert.paths;
+    const problems = [];
+    const pages = [];
+
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const { path: relPath, assert: entryAssert, ...overrides } = entry;
+      const a = { ...baseAssert, ...(entryAssert && typeof entryAssert === "object" ? entryAssert : {}), ...overrides };
+      const targetUrl = relPath == null ? check.url : new URL(relPath, check.url).toString();
+      const page = i === 0 ? ev.page : await context.newPage();
+      const consoleErrors = [];
+      page.on("console", (m) => { if (m.type() === "error" && !/favicon/i.test(m.text())) consoleErrors.push(m.text()); });
+      page.on("pageerror", (e) => consoleErrors.push(String(e.message)));
+      const resp = await page.goto(targetUrl, { waitUntil: "load", timeout: 30000 });
+      for (const sel of asList(a.wait_for)) await page.waitForSelector(sel, { timeout: 15000 });
+      const status = resp?.status() ?? 0;
+      const text = await page.evaluate(() => (document.body ? document.body.innerText : ""));
+      const pageProblems = [];
+      if (a.status != null ? status !== a.status : status >= 400 || status === 0) pageProblems.push(`HTTP ${status}${a.status != null ? ` (expected ${a.status})` : ""}`);
+      if (a.non_empty !== false && text.trim().length === 0) pageProblems.push("page rendered no visible text (blank page)");
+      for (const s of asList(a.text_contains)) if (!text.includes(s)) pageProblems.push(`page text is missing "${s}"`);
+      for (const s of asList(a.text_not_contains)) if (text.includes(s)) pageProblems.push(`page text contains forbidden "${s}"`);
+      for (const sel of asList(a.selector)) {
+        if (!(await page.$(sel))) {
+          // E3: name the missing selector state (node counts + nearest candidates).
+          const tree = await captureElementTree(page);
+          pageProblems.push(describeMissingSelector(sel, tree).message);
+        }
+      }
+      if (a.no_console_errors && consoleErrors.length) pageProblems.push(`${consoleErrors.length} console error(s): ${consoleErrors[0].slice(0, 160)}`);
+
+      const file = path.join(dir, multi ? `${check.id}-${i + 1}-${Date.now()}.png` : `${check.id}-${Date.now()}.png`);
+      await page.screenshot({ path: file, fullPage: check.full_page !== false });
+      const shot = { file: path.relative(root, file), sha256: sha256File(file), bytes: fs.statSync(file).size, http_status: status, text_chars: text.trim().length };
+      if (multi) {
+        shot.path = relPath;
+        pages.push(shot);
+        for (const p of pageProblems) problems.push(`${relPath}: ${p}`);
+        try { await page.close(); } catch { /* ignore */ }
+      } else {
+        pages.push(shot);
+        for (const p of pageProblems) problems.push(p);
+      }
+    }
+    const closed = await ev.close({ failed: problems.length > 0 });
+    const media = {};
+    if (closed.video?.kept && closed.video.file) media.video = path.relative(root, closed.video.file);
+    if (closed.har?.written && closed.har.file) media.har = path.relative(root, closed.har.file);
+    if (closed.elementTree?.file) media.elementTree = path.relative(root, closed.elementTree.file);
+    const first = pages[0];
+    const evidence = { ...(multi ? { ...first, pages } : first), ...media };
     return problems.length
       ? done({ status: "fail", detail: problems.join("; "), tail: tailOf(serverLog), evidence })
-      : done({ status: "pass", detail: `HTTP ${status}, ${evidence.text_chars} chars of text, screenshot ${evidence.file}`, evidence });
+      : done({
+        status: "pass",
+        detail: multi
+          ? `HTTP ${first.http_status}, ${pages.length} pages crawled, screenshots ${pages.map((p) => p.file).join(", ")}`
+          : `HTTP ${first.http_status}, ${first.text_chars} chars of text, screenshot ${first.file}`,
+        evidence,
+      });
   } catch (e) {
+    try { await ev?.close({ failed: true }); } catch { /* best effort */ }
     return done({ status: "fail", detail: `browser check crashed: ${String(e.message).split("\n")[0]}`, tail: tailOf(serverLog) });
+  } finally {
+    try { await browser?.close(); } catch { /* ignore */ }
+    killTree(server);
+  }
+}
+
+// ───────────────────────── visual checks (screenshot vs baseline via visual-compare.mjs) ─────────────────────────
+
+async function runVisual(check, root) {
+  const t0 = Date.now();
+  const base = { id: check.id, type: "visual", label: check.baseline || check.url || check.current || check.path };
+  const done = (o) => ({ ...base, ms: Date.now() - t0, ...o });
+  const baselineAbs = path.resolve(root, String(check.baseline || ""));
+  const evidenceDir = path.join(stateDir(root), "evidence");
+  let server = null; let serverLog = ""; let browser = null; let currentFile = null;
+  try {
+    fs.mkdirSync(evidenceDir, { recursive: true });
+    if (check.url) {
+      const pw = await loadPlaywright(root);
+      if (!pw) return done({ status: "unverifiable", detail: "no browser driver. Install one: npm i -D playwright && npx playwright install chromium" });
+      const auth = readStorageState(check, root);
+      if (auth.error) return done({ status: "fail", detail: auth.error });
+      if (check.start) {
+        server = spawn(check.start, { shell: true, cwd: root, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"], env: checkEnv({ CI: "1" }) });
+        for (const s of [server.stdout, server.stderr]) s.on("data", (d) => { serverLog = `${serverLog}${d}`.slice(-6000); });
+      }
+      const ready = await waitReady(check.ready_url || check.url, Number(check.ready_timeout_s) || 60, server);
+      if (!ready.ok) return done({ status: "fail", detail: ready.reason, tail: tailOf(serverLog) });
+      try {
+        browser = await pw.chromium.launch({ args: process.getuid?.() === 0 ? ["--no-sandbox"] : [] });
+      } catch (e) {
+        return done({ status: "unverifiable", detail: `browser failed to launch (${String(e.message).split("\n")[0]}). Try: npx playwright install chromium` });
+      }
+      const context = await browser.newContext({
+        viewport: { width: check.viewport?.width || 1280, height: check.viewport?.height || 800 },
+        ...(auth.file ? { storageState: auth.file } : {}),
+      });
+      const page = await context.newPage();
+      const resp = await page.goto(check.url, { waitUntil: "load", timeout: 30000 });
+      for (const sel of asList(check.wait_for ?? check.assert?.wait_for)) await page.waitForSelector(sel, { timeout: 15000 });
+      const status = resp?.status() ?? 0;
+      if (status === 0 || status >= 400) return done({ status: "fail", detail: `HTTP ${status}`, tail: tailOf(serverLog) });
+      currentFile = path.join(evidenceDir, `${check.id}-${Date.now()}.png`);
+      await page.screenshot({ path: currentFile, fullPage: check.full_page !== false });
+    } else {
+      const source = check.current ?? check.path;
+      if (!(typeof source === "string" && source.trim())) return done({ status: "fail", detail: "visual check needs `url` or `current`/`path` image" });
+      const src = path.resolve(root, source);
+      if (!fs.existsSync(src) || !fs.statSync(src).isFile()) return done({ status: "fail", detail: `current image not found: ${source}` });
+      const ext = path.extname(src) || ".png";
+      currentFile = path.join(evidenceDir, `${check.id}-${Date.now()}${ext}`);
+      fs.copyFileSync(src, currentFile);
+    }
+    const currentBytes = fs.statSync(currentFile).size;
+    if (!fs.existsSync(baselineAbs)) {
+      fs.mkdirSync(path.dirname(baselineAbs), { recursive: true });
+      fs.copyFileSync(currentFile, baselineAbs);
+      return done({
+        status: "pass",
+        detail: `baseline auto-saved at ${check.baseline} (${currentBytes} bytes); run again to compare`,
+        evidence: { file: path.relative(root, currentFile), baseline: check.baseline, baseline_created: true, sha256: sha256File(currentFile), bytes: currentBytes },
+      });
+    }
+    if (!fs.statSync(baselineAbs).isFile()) return done({ status: "fail", detail: `baseline is not a file: ${check.baseline}` });
+    const threshold = Number.isFinite(Number(check.threshold)) ? Number(check.threshold) : 95;
+    let score = await scoreVisualImages(currentFile, baselineAbs);
+    if (score == null) {
+      const cur = fs.readFileSync(currentFile); const bas = fs.readFileSync(baselineAbs);
+      if (cur.equals(bas)) score = 100;
+      else return done({ status: "unverifiable", detail: "visual comparison needs Pillow (python3 + PIL) to decode the images" });
+    }
+    const evidence = {
+      file: path.relative(root, currentFile),
+      baseline: check.baseline,
+      sha256: sha256File(currentFile),
+      baseline_sha256: sha256File(baselineAbs),
+      bytes: currentBytes,
+      score,
+      threshold,
+    };
+    return score >= threshold
+      ? done({ status: "pass", detail: `visual parity ${score}/${threshold} (baseline sha256 ${evidence.baseline_sha256.slice(0, 12)})`, evidence })
+      : done({ status: "fail", detail: `visual parity ${score}/${threshold} below threshold`, evidence });
+  } catch (e) {
+    return done({ status: "fail", detail: `visual check crashed: ${String(e.message).split("\n")[0]}`, tail: tailOf(serverLog) });
   } finally {
     try { await browser?.close(); } catch { /* ignore */ }
     killTree(server);
@@ -321,6 +517,8 @@ async function runHttp(check, root) {
 
   let server = null; let serverLog = "";
   try {
+    const auth = readStorageState(check, root);
+    if (auth.error) return done({ status: "fail", detail: auth.error });
     if (check.start) {
       server = spawn(check.start, { shell: true, cwd: root, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"], env: checkEnv({ CI: "1" }) });
       for (const s of [server.stdout, server.stderr]) s.on("data", (d) => { serverLog = `${serverLog}${d}`.slice(-6000); });
@@ -328,7 +526,12 @@ async function runHttp(check, root) {
     const ready = await waitReady(check.ready_url || check.url, Number(check.ready_timeout_s) || 60, server);
     if (!ready.ok) return done({ status: "fail", detail: ready.reason, tail: tailOf(serverLog) });
 
-    const res = await fetch(check.url, { signal: AbortSignal.timeout((check.timeout_s || 30) * 1000) });
+    const headers = {};
+    if (auth.state) {
+      const cookie = cookieHeaderFor(auth.state, check.url);
+      if (cookie) headers.Cookie = cookie;
+    }
+    const res = await fetch(check.url, { signal: AbortSignal.timeout((check.timeout_s || 30) * 1000), headers });
     const body = await res.text();
     const a = check.assert || {};
     const problems = [];
@@ -427,25 +630,196 @@ function runJson(check, root) {
 
 // ───────────────────────── orchestration ─────────────────────────
 
-export async function verifyContract(contract, root, { only } = {}) {
+// ─── D8: --changed-since input hashing + cache in .steroids/verify-cache.json ───
+
+const VERIFY_CACHE_FILE = "verify-cache.json";
+
+function globToRegExp(pattern) {
+  const p = String(pattern).replace(/\\/g, "/").replace(/^\.\//, "");
+  let re = "";
+  for (let i = 0; i < p.length; i++) {
+    const ch = p[i];
+    if (ch === "*") {
+      if (p[i + 1] === "*") {
+        i += 1;
+        if (p[i + 1] === "/") { i += 1; re += "(?:.*/)?"; }
+        else re += ".*";
+      } else re += "[^/]*";
+    } else if (ch === "?") re += "[^/]";
+    else re += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`);
+}
+
+function listFilesRec(dirAbs, relBase, out) {
+  let entries;
+  try { entries = fs.readdirSync(dirAbs, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    if (e.name === ".git" || e.name === ".steroids" || e.name === "node_modules") continue;
+    const full = path.join(dirAbs, e.name);
+    const rel = relBase ? `${relBase}/${e.name}` : e.name;
+    if (e.isDirectory()) listFilesRec(full, rel, out);
+    else if (e.isFile()) out.push(rel);
+  }
+}
+
+function projectFiles(root) {
+  const out = [];
+  listFilesRec(root, "", out);
+  return out.sort();
+}
+
+/** Files/dirs/globs a check depends on. Explicit `inputs` + fields inferred from type. */
+export function inputSpecsForCheck(check) {
+  const specs = [];
+  const add = (v) => {
+    if (typeof v === "string" && v.trim()) specs.push(v.trim());
+    else if (Array.isArray(v)) for (const x of v) add(x);
+  };
+  add(check?.inputs);
+  if (check?.type === "file") add(check.path);
+  if (check?.type === "visual") {
+    add(check.baseline);
+    add(check.current);
+    if (!check.url) add(check.path);
+  }
+  if (["web", "http", "visual"].includes(check?.type)) add(check.auth?.storage_state);
+  return [...new Set(specs)];
+}
+
+function inputFilesForCheck(check, root) {
+  const specs = inputSpecsForCheck(check);
+  const files = new Set();
+  for (const spec of specs) {
+    if (/[*?]/.test(spec)) {
+      const re = globToRegExp(spec);
+      for (const rel of projectFiles(root)) if (re.test(rel)) files.add(rel);
+      continue;
+    }
+    const abs = path.resolve(root, spec);
+    let st;
+    try { st = fs.statSync(abs); } catch {
+      const norm = spec.replace(/\\/g, "/").replace(/^\.\//, "");
+      files.add(norm);
+      continue;
+    }
+    if (st.isDirectory()) {
+      const relBase = path.relative(root, abs).split(path.sep).join("/").replace(/^\.\//, "");
+      const out = [];
+      listFilesRec(abs, relBase, out);
+      for (const f of out) files.add(f);
+    } else if (st.isFile()) {
+      files.add(path.relative(root, abs).split(path.sep).join("/"));
+    }
+  }
+  return [...files].sort();
+}
+
+/** Hash a check's spec + the contents of its declared/inferred input files. */
+export function checkInputs(check, root) {
+  const specs = inputSpecsForCheck(check);
+  const files = inputFilesForCheck(check, root);
+  const entries = files.map((rel) => {
+    let digest = "missing";
+    try { digest = sha256File(path.resolve(root, rel)); } catch { /* missing stays missing */ }
+    return `${rel}:${digest}`;
+  });
+  const specHash = fingerprint(check);
+  const inputHash = crypto.createHash("sha256").update(`${specHash}\n${entries.join("\n")}`).digest("hex");
+  return { specHash, inputHash, specs, files };
+}
+
+/** `git diff --name-only <ref>` plus untracked files, repo-root-relative POSIX paths; null if git/ref fails. */
+export function changedFilesSince(root, ref) {
+  if (typeof ref !== "string" || !ref.trim() || ref.trim().startsWith("-")) return null;
+  const diff = spawnSync("git", ["diff", "--name-only", "--no-renames", ref.trim(), "--"], { cwd: root, encoding: "utf8", timeout: 15000 });
+  if (diff.error || diff.status !== 0) return null;
+  const untracked = spawnSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8", timeout: 15000 });
+  const lines = `${diff.stdout ?? ""}\n${untracked.status === 0 ? untracked.stdout ?? "" : ""}`
+    .split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => l.replace(/\\/g, "/"));
+  return [...new Set(lines)].sort();
+}
+
+function specMatchesChanged(spec, changed, root) {
+  if (/[*?]/.test(spec)) return globToRegExp(spec).test(changed);
+  if (path.isAbsolute(spec)) {
+    const rel = path.relative(root, spec).split(path.sep).join("/");
+    return changed === rel || changed.startsWith(`${rel.replace(/\/$/, "")}/`);
+  }
+  const norm = path.posix.normalize(spec.replace(/\\/g, "/").replace(/^\.\//, "")).replace(/\/$/, "");
+  return changed === norm || changed.startsWith(`${norm}/`);
+}
+
+function affectedByChanges(check, root, changedFiles) {
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) return false;
+  const specs = inputSpecsForCheck(check);
+  if (specs.length === 0) return true; // no declared inputs: any change could affect it
+  return changedFiles.some((file) => specs.some((spec) => specMatchesChanged(spec, file, root)));
+}
+
+function readVerifyCache(root) {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(stateDir(root), VERIFY_CACHE_FILE), "utf8"));
+    if (data && typeof data === "object" && data.checks && typeof data.checks === "object") return data;
+  } catch { /* no cache yet */ }
+  return { version: 1, checks: {} };
+}
+
+function writeVerifyCache(root, cache) {
+  try {
+    fs.mkdirSync(stateDir(root), { recursive: true });
+    fs.writeFileSync(path.join(stateDir(root), VERIFY_CACHE_FILE), `${JSON.stringify(cache, null, 2)}\n`);
+  } catch { /* best-effort: cache must never change a verdict */ }
+}
+
+export async function verifyContract(contract, root, { only, changedSince, toolCalls: auditToolCalls } = {}) {
   const startedAt = new Date().toISOString();
   const t0 = Date.now();
   const checks = only?.length ? contract.checks.filter((c) => only.includes(c.id)) : contract.checks;
+  const cache = readVerifyCache(root);
+  const changedFiles = typeof changedSince === "string" && changedSince.trim() ? changedFilesSince(root, changedSince) : null;
+  const useChanged = changedFiles !== null;
+  const withArtifacts = (r, c) => {
+    const arts = artifactsOf(c);
+    return arts.length ? { ...r, artifacts: arts } : r;
+  };
   const results = [];
   for (const c of checks) {
+    const inputs = checkInputs(c, root);
+    const cached = cache.checks[c.id];
+    if (useChanged && cached && cached.status === "pass"
+      && cached.specHash === inputs.specHash && cached.inputHash === inputs.inputHash
+      && !affectedByChanges(c, root, changedFiles)) {
+      const prevResult = cached.result && typeof cached.result === "object" ? cached.result : {};
+      const skip = withArtifacts({
+        ...prevResult,
+        id: c.id,
+        type: c.type || prevResult.type || "command",
+        label: prevResult.label ?? (c.run || c.url || c.path || c.baseline || c.id),
+        ms: 0,
+        status: "pass",
+        detail: `cached pass — inputs unchanged since ${changedSince}`,
+        cached: true,
+      }, c);
+      results.push(skip);
+      continue;
+    }
     // wave-30 (red-team (a) FIXED): a command that always succeeds no matter what
     // the agent did is refused at the check-spec level — it never runs, never
     // passes. The refusal is a fail with the reason as detail: the same channel
     // the denylist uses for self-rating (a reason, counted as a failure).
     const noop = noopCheckReason(c);
     if (noop) {
-      results.push({ id: c.id, type: c.type || "command", label: c.run, ms: 0, status: "fail", detail: noop });
+      const refused = withArtifacts({ id: c.id, type: c.type || "command", label: c.run, ms: 0, status: "fail", detail: noop }, c);
+      results.push(refused);
+      cache.checks[c.id] = { specHash: inputs.specHash, inputHash: inputs.inputHash, status: refused.status };
       continue;
     }
     const runOnce = () => c.type === "command" ? runCommand(c, root)
       : c.type === "file" ? runFile(c, root)
       : c.type === "http" ? runHttp(c, root)
       : c.type === "json" ? runJson(c, root)
+      : c.type === "visual" ? runVisual(c, root)
       : runWeb(c, root);
     // D5: flaky-network retries. `retry: 2` = up to 2 extra attempts on FAIL
     // only (never on pass/unverifiable), backoff retry_delay_ms doubling.
@@ -466,11 +840,64 @@ export async function verifyContract(contract, root, { only } = {}) {
     // contract itself was hollow, so a pass here would have proved nothing.
     const weak = weakCheckWarning(c);
     if (weak && (r.status === "pass" || r.status === "fail")) r.warning = weak;
-    results.push(r);
+    const finalResult = withArtifacts(r, c);
+    results.push(finalResult);
+    cache.checks[c.id] = {
+      specHash: inputs.specHash,
+      inputHash: inputs.inputHash,
+      status: finalResult.status,
+      ...(finalResult.status === "pass" ? { result: finalResult } : {}),
+    };
+  }
+  writeVerifyCache(root, cache);
+  // S2: audit-layer tool allowlist enforcement. When the run's evidence has
+  // recorded tool calls (explicit option or .steroids/tool-calls.jsonl), each
+  // call is matched against the contract allowlist; denials are violations
+  // that fail the verdict like a failed check. Deny-by-default when no list
+  // is declared, but only for calls actually recorded in this run.
+  const recordedCalls = Array.isArray(auditToolCalls)
+    ? auditToolCalls
+    : (() => {
+      try {
+        const file = path.join(stateDir(root), "tool-calls.jsonl");
+        if (!fs.existsSync(file)) return [];
+        return fs.readFileSync(file, "utf8").split(/\r?\n/).filter((l) => l.trim()).map((l) => {
+          try { return JSON.parse(l); } catch { return null; }
+        }).filter(Boolean);
+      } catch { return []; }
+    })();
+  if (recordedCalls.length) {
+    const allow = contractAllowlist(contract);
+    const enforcer = createAllowlistEnforcer({ allowlist: allow.list });
+    for (const call of recordedCalls) {
+      const name = typeof call === "string" ? call : (call?.tool ?? call?.name ?? "");
+      enforcer.check(name);
+    }
+    const violations = enforcer.violations();
+    if (violations.length) {
+      results.push({
+        id: "tool-allowlist", type: "policy", label: "contract tool allowlist", ms: 0,
+        status: "fail", detail: violations.map(violationLine).join("; "),
+      });
+    } else {
+      results.push({
+        id: "tool-allowlist", type: "policy", label: "contract tool allowlist", ms: 0,
+        status: "pass", detail: `${recordedCalls.length} tool call(s) within allowlist`,
+      });
+    }
   }
   const verdict = results.some((r) => r.status === "fail") ? "DONE_FAIL"
     : results.some((r) => r.status === "unverifiable") ? "DONE_UNVERIFIABLE" : "DONE_PASS";
-  return { verdict, results, startedAt, ms: Date.now() - t0 };
+  const report = { verdict, results, startedAt, ms: Date.now() - t0 };
+  // Non-enumerable so latest.json/JSON output stays unchanged, while
+  // renderFailure can resolve relative artifact paths against the project.
+  Object.defineProperty(report, "root", { value: root, enumerable: false });
+  return report;
+}
+
+/** D8 convenience wrapper for `done verify --changed-since <ref>`. */
+export function verifyChangedSince(contract, root, ref, opts = {}) {
+  return verifyContract(contract, root, { ...opts, changedSince: ref });
 }
 
 export function appendLedger(root, entry) {
@@ -579,13 +1006,31 @@ export function likelyCause(result) {
 
 const indent = (s) => s.split("\n").map((l) => `    ${l}`).join("\n");
 
+/** B9: one compact line describing why this report's failed checks failed. */
+export function failureSummaryLine(report) {
+  const failed = (report?.results ?? []).filter((r) => r.status === "fail");
+  const bits = failed.map((r) => {
+    const cause = likelyCause(r);
+    return `${r.id}: ${cause ? cause.cause : String(r.detail ?? "failed").slice(0, 120)}`;
+  });
+  return bits.join("; ").slice(0, 400);
+}
+
 /**
  * The message a blocked agent reads. It must answer the four questions it cannot
  * answer by re-reading its own scrollback: what failed, why, what changed since
  * last time, and the smallest next step. Every claim here comes from the report.
  */
-export function renderFailure(report, { goal, attempt, max, repeats = 1, verifyCmd, tampered = false, prev = null } = {}) {
+export function renderFailure(report, { goal, attempt, max, repeats = 1, verifyCmd, tampered = false, prev = null, checks = null, root = null, exists = null, history = null } = {}) {
   const lines = [`STEROIDS: NOT done — independent verification failed${attempt ? ` (attempt ${attempt} of ${max})` : ""}. The harness ran every check itself; its evidence is below.`];
+  const checkById = new Map((checks || report?.checks || []).map((c) => [c.id, c]));
+  const artifactBase = root || report?.root || process.cwd();
+  const artifactExists = typeof exists === "function"
+    ? exists
+    : (p) => {
+      const file = path.isAbsolute(p) ? p : path.resolve(artifactBase, p);
+      try { return fs.existsSync(file); } catch { return false; }
+    };
   if (goal) lines.push(`Goal: ${goal}`);
   if (tampered) lines.push("", "⚠ steroids.contract.json was changed after the human locked it. Restore the original contract (e.g. `git checkout -- steroids.contract.json`). Never edit or weaken the contract to make it pass.");
   // Explicit stage ladder: an agent must pass through the stages in order —
@@ -617,12 +1062,23 @@ export function renderFailure(report, { goal, attempt, max, repeats = 1, verifyC
     if (parts.length) lines.push("", `Since the previous attempt: ${parts.join(" · ")}.`);
   }
 
+  // B9: chain the last 3 failures into one hypothesis line (earlier attempts
+  // passed in `history` + this attempt's summary). One line, ordered "->".
+  const priorHistory = Array.isArray(history) ? history.filter((h) => typeof h === "string" && h.trim()) : [];
+  const currentSummary = failureSummaryLine(report);
+  if (priorHistory.length && currentSummary) {
+    const chainLine = combineFailureChain([...priorHistory, currentSummary], { limit: 3 });
+    if (chainLine) lines.push("", chainLine);
+  }
+
   if (failed.length) lines.push("", "FAILED:");
   for (const r of failed) {
     const cause = likelyCause(r);
     lines.push(`  ✗ ${r.id} — ${r.label}`, `    ${r.detail}`);
     if (r.evidence?.http_status != null) lines.push(`    server answered HTTP ${r.evidence.http_status} with ${r.evidence.bytes} bytes`);
     if (r.evidence?.file) lines.push(`    evidence: ${r.evidence.file}${r.evidence.sha256 ? ` (sha256 ${r.evidence.sha256.slice(0, 12)})` : ""}`);
+    const artSpec = Array.isArray(r.artifacts) && r.artifacts.length ? r : checkById.get(r.id) || r;
+    for (const line of artifactLines(artSpec, artifactExists)) lines.push(`    ${line}`);
     if (r.retries) lines.push(`    tried ${r.retries + 1} time(s) — still failing`);
     if (r.warning) lines.push(`    ⚠ ${r.warning} — and it still failed`);
     const decisive = decisiveLines(r.tail);

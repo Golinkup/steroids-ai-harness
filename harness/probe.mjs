@@ -23,6 +23,21 @@ const { parseTap, scoreSuite } = await importLib("evals/harness-score.mjs");
 export const PROBE_FILE = process.env.HARNESS_PROBE_FILE
   || path.join(process.env.HOME || "/home/TWIG", ".steroids/harness/state/probes.jsonl");
 
+/** Score raw command output with the gate's TAP parser/scorer. */
+export function scoreTap(output = "") {
+  const cases = parseTap(output);
+  const suite = cases.length ? scoreSuite(cases) : null;
+  const passed = cases.filter((c) => c.pass).length;
+  return {
+    tap: cases.length,
+    passed,
+    failed: cases.length - passed,
+    score: suite ? suite.minimum : 0,
+    complete: Boolean(suite?.complete),
+    scored: Boolean(suite),
+  };
+}
+
 /** Run one command, score what it actually reported. */
 export function evaluateRun({ cmd, cwd, timeoutMs = 600000, env } = {}) {
   const started = Date.now();
@@ -34,20 +49,18 @@ export function evaluateRun({ cmd, cwd, timeoutMs = 600000, env } = {}) {
     env: { ...process.env, ...env },
   });
   const output = `${res.stdout ?? ""}${res.stderr ?? ""}`;
-  const cases = parseTap(output);
-  const suite = cases.length ? scoreSuite(cases) : null;
-  const passed = cases.filter((c) => c.pass).length;
+  const tap = scoreTap(output);
   const exit = Number.isInteger(res.status) ? res.status : 1;
   return {
     cmd: String(cmd ?? ""),
     exit,
     ms: Date.now() - started,
-    tap: cases.length,
-    passed,
-    failed: cases.length - passed,
+    tap: tap.tap,
+    passed: tap.passed,
+    failed: tap.failed,
     // TAP is the stronger proof; a bare exit status is the fallback, and it
     // cannot score higher than a fully passing suite.
-    score: suite ? suite.minimum : exit === 0 ? 100 : 0,
+    score: tap.scored ? tap.score : exit === 0 ? 100 : 0,
     timedOut: res.error?.code === "ETIMEDOUT",
   };
 }

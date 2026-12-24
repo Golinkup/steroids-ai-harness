@@ -4,7 +4,7 @@
  * No external dependencies - uses stdlib only
  */
 import { randomUUID as uuidv4 } from 'node:crypto';
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, renameSync } from "node:fs";
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, renameSync, unlinkSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { HOME } from '../paths.mjs';
 
@@ -14,13 +14,47 @@ import { HOME } from '../paths.mjs';
 const CHECKPOINT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DEFAULT_GRAPH_DIR = process.env.HARNESS_GRAPH_DIR || join(HOME, '.local/state/steroids-graph');
 
+/**
+ * A checkpoint is PASSING when its own metadata says so or its state carries a
+ * passing gate/verification verdict. Kept independent of engine internals so
+ * old checkpoints (which only have gate verdicts) classify correctly.
+ */
+export function isPassingCheckpoint(checkpoint) {
+  if (!checkpoint) return false;
+  const meta = checkpoint.metadata || {};
+  if (meta.passing === true || meta.pass === true || meta.passed === true || meta.status === 'pass' || meta.status === 'passing') return true;
+  if (meta.passing === false || meta.pass === false || meta.passed === false) return false;
+  if (checkpoint.passing === true || checkpoint.passed === true) return true;
+  const state = checkpoint.state || {};
+  const verdict = meta.verdict ?? checkpoint.verdict ?? checkpoint.status
+    ?? state.gate?.verdict ?? state.gate?.status ?? state.verdict;
+  if (['DONE_PASS', 'local_pass', 'vm_pass', 'pass', 'PASS', 'passed'].includes(verdict)) return true;
+  if (state.gate?.passed === true) return true;
+  const evals = state.verification?.codeEvals;
+  if (Array.isArray(evals) && evals.length) {
+    const last = evals[evals.length - 1];
+    if (last?.passing === true || last?.verdict === 'DONE_PASS' || last?.status === 'pass') return true;
+  }
+  return false;
+}
+
 export class CheckpointStore {
-  constructor(dbPath = join(DEFAULT_GRAPH_DIR, 'checkpoints.db'), jsonlPath = null) {
+  constructor(dbPath = join(DEFAULT_GRAPH_DIR, 'checkpoints.db'), jsonlPath = null, options = {}) {
+    // Allow `new CheckpointStore(dbPath, { maxCheckpoints: N })` as well as
+    // the historical `(dbPath, jsonlPath)` signature.
+    if (jsonlPath && typeof jsonlPath === 'object' && !Array.isArray(jsonlPath)) {
+      options = jsonlPath;
+      jsonlPath = null;
+    }
     this.dbPath = dbPath;
     // Everything lives beside the index so a store rooted elsewhere (tests,
     // another checkout) never silently reads or writes the repo's .harness/.
     this.checkpointsDir = join(dirname(dbPath), 'checkpoints');
     this.jsonlPath = jsonlPath || join(dirname(dbPath), 'checkpoints.jsonl');
+    const configuredKeep = options.maxCheckpoints ?? options.keep ?? options.compactionKeep;
+    this.maxCheckpoints = configuredKeep != null && Number.isFinite(Number(configuredKeep))
+      ? Math.max(0, Math.trunc(Number(configuredKeep)))
+      : null;
     this.initialized = false;
   }
 
@@ -59,6 +93,7 @@ export class CheckpointStore {
       step: checkpoint.step,
       description: checkpoint.description,
       createdAt: checkpoint.createdAt,
+      metadata: checkpoint.metadata || {},
       stateFile: join(this.checkpointsDir, `${checkpoint.id}.json`),
     });
 
@@ -69,6 +104,11 @@ export class CheckpointStore {
 
     // Append to JSONL (for streaming/debug)
     await this.appendJsonl(checkpoint);
+
+    // Optional auto-compaction when configured on the store.
+    if (this.maxCheckpoints != null) {
+      await this.compact(checkpoint.state.sessionId, this.maxCheckpoints);
+    }
   }
 
   async get(id) {
@@ -89,7 +129,7 @@ export class CheckpointStore {
       step: meta.step ?? 0,
       description: meta.description ?? '',
       createdAt: meta.createdAt ?? new Date().toISOString(),
-      metadata: {},
+      metadata: meta.metadata ?? {},
     };
   }
 
@@ -166,23 +206,69 @@ export class CheckpointStore {
     })).join('\n');
   }
 
-  // Cleanup old checkpoints (keep last N per session)
-  async cleanup(sessionId, keep = 100) {
+  /**
+   * Checkpoint compaction: keep the last N checkpoints for a session AND
+   * always the most recent PASSING checkpoint, even if it falls outside the
+   * last N. Removed state files are deleted after the index is atomically
+   * rewritten (so a crash can only leave orphans, never dangling entries).
+   */
+  async compact(sessionId, keep = this.maxCheckpoints ?? 100) {
     await this.initialize();
     const index = JSON.parse(readFileSync(this.dbPath, 'utf8'));
-    const sessionCheckpoints = index.checkpoints
-      .filter(c => c.sessionId === sessionId)
-      .sort((a, b) => b.step - a.step);
-    const toDelete = sessionCheckpoints.slice(keep);
-    for (const cp of toDelete) {
-      const stateFile = join(this.checkpointsDir, `${cp.id}.json`);
-      if (existsSync(stateFile)) {
-        // Don't delete state files to avoid breaking other references
+    const keepN = Number.isFinite(Number(keep)) ? Math.max(0, Math.trunc(Number(keep))) : 100;
+    const stamp = (entry) => {
+      const t = Date.parse(entry.createdAt || '');
+      return Number.isFinite(t) ? t : 0;
+    };
+    const ordered = index.checkpoints
+      .map((entry, position) => ({ entry, position }))
+      .filter(({ entry }) => entry.sessionId === sessionId)
+      .sort((a, b) =>
+        (stamp(a.entry) - stamp(b.entry)) ||
+        ((Number(a.entry.step) || 0) - (Number(b.entry.step) || 0)) ||
+        (a.position - b.position));
+
+    const keepIds = new Set(keepN > 0 ? ordered.slice(-keepN).map(({ entry }) => entry.id) : []);
+
+    // Always retain the last checkpoint that passed verification/gate.
+    const viewOf = (entry) => {
+      let state;
+      try {
+        state = JSON.parse(readFileSync(entry.stateFile || join(this.checkpointsDir, `${entry.id}.json`), 'utf8'));
+      } catch { /* missing/corrupt state file: metadata alone decides */ }
+      return { ...entry, state };
+    };
+    for (let i = ordered.length - 1; i >= 0; i -= 1) {
+      const { entry } = ordered[i];
+      if (isPassingCheckpoint(viewOf(entry))) {
+        keepIds.add(entry.id);
+        break;
       }
     }
-    index.checkpoints = index.checkpoints.filter(c => !(c.sessionId === sessionId && toDelete.includes(c)));
-    writeFileSync(this.dbPath, JSON.stringify(index, null, 2));
+
+    const toDelete = ordered.filter(({ entry }) => !keepIds.has(entry.id));
+    if (!toDelete.length) return 0;
+    const deleteIds = new Set(toDelete.map(({ entry }) => entry.id));
+    index.checkpoints = index.checkpoints.filter((entry) => !deleteIds.has(entry.id));
+    const tmp = `${this.dbPath}.tmp`;
+    writeFileSync(tmp, JSON.stringify(index, null, 2));
+    renameSync(tmp, this.dbPath);
+
+    for (const { entry } of toDelete) {
+      const files = new Set([
+        entry.stateFile,
+        join(this.checkpointsDir, `${entry.id}.json`),
+      ].filter(Boolean));
+      for (const file of files) {
+        try { unlinkSync(file); } catch { /* already gone */ }
+      }
+    }
     return toDelete.length;
+  }
+
+  // Backward-compatible name for compaction (keep last N + last PASSING).
+  async cleanup(sessionId, keep = 100) {
+    return this.compact(sessionId, keep);
   }
 
   async close() {

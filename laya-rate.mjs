@@ -12,8 +12,75 @@ import { NODE } from './node-bin.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { scoreEvidence, scoreSuite, parseTap, THRESHOLD, LEDGER_FILE, HOME, verify, proofOf, tracedSkills } from './evals/harness-score.mjs';
 import { appendChained, evidenceManifestFor } from './evals/verdict-chain.mjs';
+
+// LA10: TAP score bands are advisory text only. Executed checks + the gate
+// decide done (Vega/Laya is vega-gated and never flips the verdict). The gate
+// imports these exports to print the band line; nothing here grants completion.
+export const SCORE_BANDS = Object.freeze([
+  Object.freeze({
+    id: 'low',
+    label: '0-59',
+    min: 0,
+    max: 59,
+    advisory: 'not ready — fix failing checks and rerun verification',
+  }),
+  Object.freeze({
+    id: 'mid',
+    label: '60-79',
+    min: 60,
+    max: 79,
+    advisory: 'partial progress — keep fixing failing checks and rerunning verification',
+  }),
+  Object.freeze({
+    id: 'high',
+    label: '80+',
+    min: 80,
+    max: 100,
+    advisory: 'close to target — verify remaining checks and evidence',
+  }),
+]);
+
+/** Map a 0-100 score to its advisory band (0-59 / 60-79 / 80+). */
+export function scoreBand(score) {
+  const n = Number(score);
+  const clamped = Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0;
+  if (clamped < 60) return SCORE_BANDS[0];
+  if (clamped < 80) return SCORE_BANDS[1];
+  return SCORE_BANDS[2];
+}
+
+/**
+ * Human-readable advisory line for a score. Purely advisory: it reports the
+ * band and threshold relation, and always says executed checks + the gate
+ * decide done (Laya/Vega never flips it).
+ */
+export function scoreAdvisory(score, { threshold = THRESHOLD } = {}) {
+  const band = scoreBand(score);
+  const n = Number(score);
+  const clamped = Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0;
+  const target = Number.isFinite(Number(threshold)) ? Number(threshold) : THRESHOLD;
+  const relation = clamped >= target ? 'at/above target' : 'below target';
+  return `ADVISORY (${band.label}, ${clamped}/${target} ${relation}): ${band.advisory}; executed checks + gate decide done, Vega never flips it`;
+}
+
+/**
+ * Deterministic rating verdict: the objective executed-check score decides
+ * completion; Laya's picked action is advisory and can never authorize a stop
+ * below the threshold. The gate still decides final done from executed checks.
+ */
+export function ratingDecision(score, laya = {}, { threshold = THRESHOLD } = {}) {
+  const n = Number(score);
+  const target = Number.isFinite(Number(threshold)) ? Number(threshold) : THRESHOLD;
+  const complete = Number.isFinite(n) && n >= target;
+  const picked = typeof laya?.picked === 'string' ? laya.picked : '';
+  const decision = complete
+    ? 'stop'
+    : (picked && picked !== 'stop' ? picked : 'fix failing checks and rerun');
+  return { complete, decision };
+}
 
 const PORT = Number(process.env.LOCAL_JEV_PORT || 8766);
 const URL = `http://127.0.0.1:${PORT}/v1/systemone`;
@@ -225,12 +292,13 @@ async function main() {
   // The no-screenshot gate only applies to the suite (auto-rate) path: a
   // direct evidence-path call with --screenshot knows what it is doing.
   const laya = await askLaya(evidenceText, Boolean(suiteFile) && noShot);
-  const complete = score >= THRESHOLD;
-  // The objective score is authoritative: Laya can never authorize a stop below 90.
-  const decision = complete ? 'stop' : (laya.picked === 'stop' ? 'fix failing checks and rerun' : laya.picked);
+  // The objective score is authoritative: Laya can never authorize a stop
+  // below the threshold; executed checks + the gate decide final done.
+  const { complete, decision } = ratingDecision(score, laya);
+  const advisory = scoreAdvisory(score);
   const row = {
     ...(sessionID ? { sessionID } : {}),
-    taskId, score, threshold: THRESHOLD, complete, decision,
+    taskId, score, threshold: THRESHOLD, complete, decision, advisory,
     source: suiteFile ? (autoRate ? 'auto-rate' : 'suite-file') : 'laya-router+deterministic-evidence',
     ...(autoRate ? { taskFingerprint: executionFingerprint, checkCount } : {}),
     ...(process.argv.includes('--skills') || process.argv.includes('--skills-expected')
@@ -244,8 +312,16 @@ async function main() {
 
   const out = { ...row, intent: complete ? 'complete' : 'continue', evidence: evidenceText, ledger: LEDGER_FILE };
   if (flag('--json')) console.log(JSON.stringify(out));
-  else console.log(`${taskId}: ${score}/100 -> ${complete ? 'COMPLETE (stop)' : `CONTINUE (${decision})`} | Laya ${laya.choice} ${(laya.confidence * 100).toFixed(0)}%${laya.escalated ? ' [escalated]' : ''}`);
+  else console.log(`${taskId}: ${score}/100 -> ${complete ? 'COMPLETE (stop)' : `CONTINUE (${decision})`} | Laya ${laya.choice} ${(laya.confidence * 100).toFixed(0)}%${laya.escalated ? ' [escalated]' : ''} | ${advisory}`);
   process.exit(complete ? 0 : 2);
 }
 
-main().catch((e) => { console.error(`[laya-rate] ${e.message}`); process.exit(1); });
+const invokedAsMain = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+  }
+})();
+if (invokedAsMain) main().catch((e) => { console.error(`[laya-rate] ${e.message}`); process.exit(1); });

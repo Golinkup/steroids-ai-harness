@@ -11,7 +11,8 @@
 //
 // probe exits 0 on a decisive winner and 3 on an honest tie.
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
@@ -27,6 +28,120 @@ export const HARNESS_DIR = process.env.HARNESS_DIR || "/opt/steroids/harness";
 export const LEDGER_FILE = process.env.LEDGER_FILE || path.join(HARNESS_DIR, ".harness-completion.jsonl");
 export const RATINGS_FILE = process.env.RATINGS_FILE || path.join(HARNESS_DIR, "ratings.jsonl");
 export const PROBE_FILE = process.env.PROBE_FILE || path.join(HARNESS_DIR, "probes.jsonl");
+
+// ---------------------------------------------------------------------------
+// M4: gate-cache integrity. vm-loop-status.json is a cached "done" claim, so
+// a plain JSON write lets anyone forge a green row. Sign the payload with
+// HMAC-SHA256 using a local key (env HARNESS_GATE_SECRET or a generated
+// 0600 key file) and verify on read; tampering or stripping the signature
+// makes the cache untrusted instead of a pass. Canonical key order means a
+// whitespace/key-order rewrite does not break the signature.
+// ---------------------------------------------------------------------------
+
+export const GATE_CACHE_SIG_FIELD = "sig";
+const GATE_CACHE_SIG_RE = /^[0-9a-f]{64}$/;
+
+function gateKeyFile(override) {
+  return override
+    || process.env.HARNESS_GATE_KEY
+    || path.join(process.env.HOME || "/home/TWIG", ".steroids/harness/state/gate-cache.key");
+}
+
+function canonicalizeGateCache(value) {
+  if (Array.isArray(value)) return value.map(canonicalizeGateCache);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const key of Object.keys(value).sort()) {
+      if (key === "sig" || key === "hmac" || key === "signature") continue;
+      out[key] = canonicalizeGateCache(value[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** Stable JSON payload covered by the HMAC (signature fields excluded). */
+export function gateCachePayload(cache) {
+  const base = cache && typeof cache === "object" && !Array.isArray(cache) ? cache : {};
+  return JSON.stringify(canonicalizeGateCache(base));
+}
+
+function resolveGateSecret({ secret, keyFile, create = false } = {}) {
+  if (secret !== undefined && secret !== null && String(secret)) return Buffer.from(String(secret));
+  if (process.env.HARNESS_GATE_SECRET) return Buffer.from(process.env.HARNESS_GATE_SECRET);
+  const file = gateKeyFile(keyFile);
+  try {
+    const raw = readFileSync(file, "utf8").trim();
+    if (raw) return Buffer.from(raw);
+  } catch (error) {
+    if (error?.code !== "ENOENT" || !create) return null;
+  }
+  if (!create) return null;
+  const key = randomBytes(32).toString("hex");
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, `${key}\n`, { mode: 0o600 });
+  return Buffer.from(key);
+}
+
+function signatureOf(cache) {
+  if (!cache || typeof cache !== "object" || Array.isArray(cache)) return null;
+  const raw = cache[GATE_CACHE_SIG_FIELD] ?? cache.hmac ?? cache.signature;
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  return raw.trim().replace(/^sha256=/i, "").toLowerCase();
+}
+
+/** Return a signed copy of a gate cache row (`sig: "sha256=<hex>"`). */
+export function signGateCache(cache, options = {}) {
+  if (!cache || typeof cache !== "object" || Array.isArray(cache)) {
+    throw new Error("gate cache must be an object");
+  }
+  const key = resolveGateSecret({ ...options, create: true });
+  if (!key) throw new Error("gate cache signing key unavailable");
+  const clean = { ...cache };
+  delete clean[GATE_CACHE_SIG_FIELD];
+  delete clean.hmac;
+  delete clean.signature;
+  const digest = createHmac("sha256", key).update(gateCachePayload(clean)).digest("hex");
+  return { ...clean, [GATE_CACHE_SIG_FIELD]: `sha256=${digest}` };
+}
+
+/**
+ * Verify a signed gate cache row. Returns { ok, signed, reason }; absent,
+ * malformed or mismatched signatures are false, never an exception.
+ */
+export function verifyGateCache(cache, options = {}) {
+  if (!cache || typeof cache !== "object" || Array.isArray(cache)) {
+    return { ok: false, signed: false, reason: "invalid cache object" };
+  }
+  const provided = signatureOf(cache);
+  if (!provided) return { ok: false, signed: false, reason: "unsigned" };
+  if (!GATE_CACHE_SIG_RE.test(provided)) return { ok: false, signed: true, reason: "malformed signature" };
+  const key = resolveGateSecret({ ...options, create: false });
+  if (!key) return { ok: false, signed: true, reason: "signing key unavailable" };
+  const clean = { ...cache };
+  delete clean[GATE_CACHE_SIG_FIELD];
+  delete clean.hmac;
+  delete clean.signature;
+  const expected = createHmac("sha256", key).update(gateCachePayload(clean)).digest("hex");
+  let ok = false;
+  try {
+    ok = timingSafeEqual(Buffer.from(provided, "hex"), Buffer.from(expected, "hex"));
+  } catch {
+    ok = false;
+  }
+  return ok
+    ? { ok: true, signed: true, reason: "ok" }
+    : { ok: false, signed: true, reason: "signature mismatch" };
+}
+
+/** Write a signed gate cache atomically enough for the diagnostic reader. */
+export function writeSignedGateCache(file, cache, options = {}) {
+  if (!file) throw new Error("gate cache path required");
+  mkdirSync(path.dirname(file), { recursive: true });
+  const signed = signGateCache(cache, options);
+  writeFileSync(file, `${JSON.stringify(signed, null, 2)}\n`);
+  return signed;
+}
 
 /** Parse a jsonl ledger, skipping blank, malformed and non-object lines. */
 export function readJsonl(file) {

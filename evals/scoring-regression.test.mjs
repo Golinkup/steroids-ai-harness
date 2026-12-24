@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseProof, proofOf, taskFingerprint } from './harness-score.mjs';
+import { parseProof, proofOf, taskFingerprint, scoreSession, verifyScoreFixtures, SCORING_SNAPSHOT } from './harness-score.mjs';
 import { readGateCache, describeGate, localGateOpen, localVerdict, vmVerdict } from '../harness/gate-cache.mjs';
 import { buildLessons, mineGateFails, recordGateFail, readJsonl } from '../harness/lessons.mjs';
 
@@ -186,4 +186,45 @@ test('taskFingerprint makes workdir + policy + checks part of the approval ident
 
 test('taskFingerprint trims the goal whitespace', () => {
   assert.equal(taskFingerprint(' do it ', [], ''), taskFingerprint('do it', [], ''));
+});
+
+// V2: recorded (session -> score) fixtures. CI fails if scoring drifts more
+// than 1 point without the fixture snapshot version being bumped/re-recorded.
+test('score regression fixtures: recorded session scores drift at most 1 point', () => {
+  const fixturePath = new URL('./fixtures/score-regression.json', import.meta.url);
+  const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
+  assert.equal(fixture.scoringVersion, SCORING_SNAPSHOT);
+  assert.ok(fixture.snapshot && typeof fixture.snapshot === 'string');
+  assert.ok(Array.isArray(fixture.pairs) && fixture.pairs.length >= 8);
+  for (const pair of fixture.pairs) {
+    assert.ok(pair.session && typeof pair.session.id === 'string', 'each pair records a session id');
+    assert.equal(typeof pair.score, 'number');
+  }
+  const result = verifyScoreFixtures(fixture);
+  assert.equal(result.ok, true, result.reason);
+  assert.equal(result.checked, fixture.pairs.length);
+});
+
+test('score fixtures fail on >1 point drift and on an unbumped scoring snapshot', () => {
+  const session = { id: 'drift-probe', suite: [{ name: 'x', pass: true }] };
+  const bumped = { scoringVersion: SCORING_SNAPSHOT, tolerance: 1, pairs: [{ session, score: 100 }] };
+  assert.equal(verifyScoreFixtures(bumped).ok, true);
+  // 1 point drift is inside tolerance, >1 point is a regression.
+  assert.equal(verifyScoreFixtures({ ...bumped, pairs: [{ session, score: 99 }] }).ok, true);
+  const drift = verifyScoreFixtures({ ...bumped, pairs: [{ session, score: 98.9 }] });
+  assert.equal(drift.ok, false);
+  assert.equal(drift.error, 'score-drift');
+  assert.match(drift.reason, /drifted >1 point/);
+  // A scoring algorithm change must bump SCORING_SNAPSHOT + fixture version.
+  const stale = verifyScoreFixtures({ ...bumped, scoringVersion: SCORING_SNAPSHOT - 1 });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.error, 'snapshot-not-bumped');
+});
+
+test('scoreSession supports suite, evidence, metrics and skills session shapes', () => {
+  assert.equal(scoreSession({ suite: [{ name: 'a', pass: true }] }).score, 100);
+  assert.equal(scoreSession({ suite: [{ name: 'a', pass: true }, { name: 'b', pass: false }] }).score, 0);
+  assert.equal(scoreSession({ skills: { expected: ['a', 'b'], used: ['a'] } }).score, 50);
+  assert.equal(scoreSession({ metrics: { taskCompletion: 1, toolCalls: { expected: ['a'], used: ['a'] }, arguments: { total: 1, correct: 1 } } }).score, 100);
+  assert.throws(() => scoreSession({}), /needs suite, evidence, metrics or skills/);
 });

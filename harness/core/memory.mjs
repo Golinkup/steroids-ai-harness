@@ -297,9 +297,9 @@ export function consolidateGlobalMemory({ home, file, project, threshold = 0.9 }
         const newest = bTime >= aTime ? b : a;
         const older = newest === b ? a : b;
         const decision = decideMemoryUpdate(String(newest.content ?? ''), [older]);
-        const conflictMerge = decision.conflict
-          && (decision.action === 'UPDATE' || decision.action === 'DELETE');
-        if (sim <= threshold && !conflictMerge) continue;
+        // Merge literal near-duplicates and UPDATE decisions (detail added,
+        // or a corrected/contradicting fact) instead of accumulating copies.
+        if (sim <= threshold && decision.action !== 'UPDATE' && !(decision.action === 'DELETE' && decision.conflict)) continue;
         const summary = summarizeMergedMemory([a, b], {
           now,
           ...(decision.conflict ? { preferContent: newest.content } : {}),
@@ -705,9 +705,9 @@ export class AgentMemory {
         const newest = bTime >= aTime ? b : a;
         const older = newest === b ? a : b;
         const decision = decideMemoryUpdate(String(newest.content ?? ''), [older]);
-        const conflictMerge = decision.conflict
-          && (decision.action === 'UPDATE' || decision.action === 'DELETE');
-        if (sim <= 0.9 && !conflictMerge) continue;
+        // Merge literal near-duplicates and UPDATE decisions (detail added,
+        // or a corrected/contradicting fact) instead of accumulating copies.
+        if (sim <= 0.9 && decision.action !== 'UPDATE' && !(decision.action === 'DELETE' && decision.conflict)) continue;
 
         const summary = summarizeMergedMemory([a, b], {
           now,

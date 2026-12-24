@@ -15,8 +15,14 @@
 //                                  image captions instead of the Pillow structural fallback.
 //   POST /v1/systemone           → Jev-compatible choice endpoint (z-ai chat). Backs
 //                                  laya-core askLaya/askChoice with real model decisions.
-//                                  Confidence is the model's self-report, not calibrated
-//                                  logprobs — it is returned as `confidence_source`.
+//                                  The model ranks EVERY option letter (A–D) and the
+//                                  answer carries per-choice `scores` for all options
+//                                  (`scores_source: "model-ranked-all-options"`), not
+//                                  just the winner's self-report. `answer_confidence`
+//                                  is the winning option's score, `confidence_source`
+//                                  stays "model-self-report" (not calibrated logprobs).
+//                                  Scores are advisory — executed checks and the gate
+//                                  decide done; they are never a gate input.
 //
 // Zero runtime dependencies. The z-ai SDK is resolved dynamically and is OPTIONAL:
 // without it, /health reports sdk:false and every POST returns a structured 503 so
@@ -106,8 +112,175 @@ function send(res, code, body) {
   res.end(`${json}\n`);
 }
 
+/** Race a model call against the gateway timeout and always clear the timer. */
+async function withTimeout(promise, ms = CALL_TIMEOUT_MS) {
+  let timer = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("gateway timeout")), ms); }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** Extract the first balanced JSON object from a model reply (handles nested objects). */
+function extractJsonObject(raw) {
+  const s = String(raw ?? "");
+  for (let start = s.indexOf("{"); start >= 0; start = s.indexOf("{", start + 1)) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < s.length; i++) {
+      const ch = s[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          try { return JSON.parse(s.slice(start, i + 1)); } catch { /* try the next { */ }
+          break;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function matchLetter(key, letters) {
+  const k = String(key ?? "").trim();
+  if (letters.includes(k)) return k;
+  const upper = k.toUpperCase();
+  return letters.find((l) => String(l).toUpperCase() === upper) ?? null;
+}
+
+function clampUnit(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(1, n));
+}
+
+/**
+ * Parse a /v1/systemone model reply into the Jev-shaped answer.
+ *
+ * LA5 confidence honesty: the prompt asks the model to score EVERY option
+ * letter, and the answer returns `scores` for all of them plus normalized
+ * `probabilities` derived from those scores. Legacy replies that only carry
+ * {choice, confidence} still parse (all other options get score 0) so the
+ * wire contract stays backward compatible; their `scores_source` marks them
+ * as single-option self-report. A reply with no valid choice is an error.
+ */
+export function parseSystemoneReply(raw, lettersInput = []) {
+  const letters = Array.isArray(lettersInput) ? lettersInput.map(String) : [];
+  if (!letters.length) return { error: "no options given" };
+  const parsed = extractJsonObject(raw);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { error: `unparseable model reply: ${String(raw ?? "").slice(0, 120)}` };
+  }
+
+  let scoreObj = null;
+  for (const field of ["scores", "probabilities"]) {
+    const candidate = parsed[field];
+    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+      scoreObj = candidate;
+      break;
+    }
+  }
+
+  const rawScores = {};
+  const values = [];
+  if (scoreObj) {
+    for (const [key, value] of Object.entries(scoreObj)) {
+      const letter = matchLetter(key, letters);
+      const n = Number(value);
+      if (!letter || !Number.isFinite(n) || n < 0) continue;
+      rawScores[letter] = n;
+      values.push(n);
+    }
+  }
+  // Tolerate a model that answers on the 0..100 scale instead of 0..1.
+  const scale = values.length && values.some((v) => v > 1) && values.every((v) => v <= 100) ? 100 : 1;
+
+  const scores = {};
+  let provided = 0;
+  for (const [letter, value] of Object.entries(rawScores)) {
+    scores[letter] = clampUnit(value / scale);
+    provided++;
+  }
+
+  const declaredChoice = matchLetter(parsed.choice, letters);
+  const declaredConfidence = clampUnit(parsed.confidence ?? parsed.answer_confidence);
+  let scoresSource;
+  if (provided) {
+    for (const letter of letters) {
+      if (!(letter in scores)) scores[letter] = 0;
+    }
+    scoresSource = "model-ranked-all-options";
+  } else if (declaredChoice) {
+    // Backward-compatible fallback for an old-shape reply: rank only the
+    // winner the model named and leave the other options explicitly unranked.
+    for (const letter of letters) scores[letter] = 0;
+    scores[declaredChoice] = declaredConfidence ?? 0.5;
+    scoresSource = "model-self-report-single";
+  } else {
+    return { error: `unparseable model reply: ${String(raw ?? "").slice(0, 120)}` };
+  }
+
+  // The highest-scoring option wins; a declared choice breaks exact ties.
+  let choice = null;
+  let best = -Infinity;
+  for (const letter of letters) {
+    const value = scores[letter];
+    if (value > best) {
+      best = value;
+      choice = letter;
+    } else if (value === best && declaredChoice === letter) {
+      choice = letter;
+    }
+  }
+  const confidence = clampUnit(best) ?? 0;
+  const total = letters.reduce((sum, l) => sum + scores[l], 0);
+  const probabilities = {};
+  for (const letter of letters) {
+    probabilities[letter] = total > 0 ? scores[letter] / total : 0;
+  }
+  return {
+    choice,
+    probabilities,
+    answer_confidence: confidence,
+    confidence_source: "model-self-report",
+    scores,
+    scores_source: scoresSource,
+  };
+}
+
+/** Build the strict decision-router prompt/criteria payload for one question. */
+export function systemonePrompt({ instructions, criteria, letters, stateText }) {
+  const mapping = `{${letters.map((l) => `"${l}":<0..1>`).join(",")}}`;
+  return [
+    String(instructions || "Choose the best option."),
+    "",
+    "Options:",
+    ...letters.map((l) => `${l}. ${criteria[l]}`),
+    "",
+    "Context:",
+    stateText || "(none)",
+    "",
+    `Score EVERY option letter (${letters.join(", ")}) independently from 0 to 1 by how well it fits the evidence.`,
+    'Reply with ONLY minified JSON:',
+    `{"scores":${mapping},"choice":"<one of ${letters.join("/")}>","confidence":<0..1>}`,
+  ].join("\n");
+}
+
 /** POST /v1/chat/completions — OpenAI-shaped vision call, answered by z-ai createVision. */
-async function handleChatCompletions(req, res, body) {
+async function handleChatCompletions(req, res, body, clientOverride = null) {
   // Validate the request shape BEFORE the backend check: a bad request is a 400
   // even when no model is installed; only a good request may learn about the 503.
   const messages = Array.isArray(body?.messages) ? body.messages : [];
@@ -115,15 +288,14 @@ async function handleChatCompletions(req, res, body) {
   const images = messages.flatMap((m) => imagesOf(m.content)).slice(0, 4);
   if (!text && !images.length) return send(res, 400, { error: { message: "no text or image in messages", type: "bad_request" } });
 
-  const client = await sdk();
+  const client = clientOverride ?? await sdk();
   if (!client) return send(res, 503, { error: { message: "no z-ai SDK on this machine — install it or point LAYA_VISION_URL elsewhere; the harness will fall back", type: "sdk_missing" } });
 
   const content = [{ type: "text", text: text || "Describe the attached image in one short factual sentence." },
     ...images.map((url) => ({ type: "image_url", image_url: { url } }))];
-  const out = await Promise.race([
+  const out = await withTimeout(
     client.chat.completions.createVision({ messages: [{ role: "user", content }], thinking: { type: "disabled" } }),
-    new Promise((_, rej) => setTimeout(() => rej(new Error("gateway timeout")), CALL_TIMEOUT_MS)),
-  ]);
+  );
   const answer = String(out?.choices?.[0]?.message?.content ?? "").trim();
   if (!answer) return send(res, 502, { error: { message: "empty vision response", type: "upstream" } });
   return send(res, 200, {
@@ -135,13 +307,13 @@ async function handleChatCompletions(req, res, body) {
 }
 
 /** POST /v1/systemone — Jev-shaped choice questions, answered by z-ai chat. */
-async function handleSystemone(req, res, body) {
+async function handleSystemone(req, res, body, clientOverride = null) {
   // Shape first (400), backend second (503) — see handleChatCompletions.
   const stateText = String(body?.state?.new_message?.text ?? "").slice(0, 12000);
   const questions = body?.questions && typeof body.questions === "object" ? body.questions : {};
   if (!Object.keys(questions).length) return send(res, 400, { error: { message: "no questions in request", type: "bad_request" } });
 
-  const client = await sdk();
+  const client = clientOverride ?? await sdk();
   if (!client) return send(res, 503, { error: { message: "no z-ai SDK on this machine — run laya-server.mjs with ~/laya for the real model, or install the SDK; the harness will fall back", type: "sdk_missing" } });
 
   const answers = {};
@@ -149,36 +321,22 @@ async function handleSystemone(req, res, body) {
     const criteria = q?.criteria && typeof q.criteria === "object" ? q.criteria : {};
     const letters = Object.keys(criteria);
     if (!letters.length) { answers[name] = { choice: null, probabilities: {}, answer_confidence: 0, error: "no options given" }; continue; }
-    const prompt = [
-      String(q.instructions || "Choose the best option."),
-      "",
-      "Options:",
-      ...letters.map((l) => `${l}. ${criteria[l]}`),
-      "",
-      "Context:",
-      stateText || "(none)",
-      "",
-      'Reply with ONLY minified JSON: {"choice":"<one letter>","confidence":<0..1>}',
-    ].join("\n");
+    const prompt = systemonePrompt({ instructions: q.instructions, criteria, letters, stateText });
     try {
-      const out = await Promise.race([
+      const out = await withTimeout(
         client.chat.completions.create({
           messages: [
-            { role: "assistant", content: 'You are a strict decision router. Output ONLY minified JSON {"choice":"X","confidence":<0..1>} — X must be exactly one of the given option letters, nothing else.' },
+            { role: "assistant", content: 'You are a strict decision router. Rank EVERY option independently. Output ONLY minified JSON {"scores":{"A":<0..1>,...},"choice":"X","confidence":<0..1>} where "scores" contains every option letter — X must be exactly one of the given option letters, nothing else.' },
             { role: "user", content: prompt },
           ],
           thinking: { type: "disabled" },
         }),
-        new Promise((_, rej) => setTimeout(() => rej(new Error("gateway timeout")), CALL_TIMEOUT_MS)),
-      ]);
+      );
       const raw = String(out?.choices?.[0]?.message?.content ?? "");
-      const m = raw.match(/\{[^{}]*\}/);
-      const parsed = m ? JSON.parse(m[0]) : null;
-      const choice = parsed && letters.includes(String(parsed.choice).trim().toUpperCase()) ? String(parsed.choice).trim().toUpperCase() : null;
-      const confidence = choice ? Math.min(1, Math.max(0, Number(parsed.confidence) || 0.5)) : 0;
-      answers[name] = choice
-        ? { choice, probabilities: { [choice]: confidence }, answer_confidence: confidence, confidence_source: "model-self-report" }
-        : { choice: null, probabilities: {}, answer_confidence: 0, error: `unparseable model reply: ${raw.slice(0, 120)}` };
+      const parsed = parseSystemoneReply(raw, letters);
+      answers[name] = parsed.error
+        ? { choice: null, probabilities: {}, answer_confidence: 0, error: parsed.error }
+        : parsed;
     } catch (e) {
       answers[name] = { choice: null, probabilities: {}, answer_confidence: 0, error: String(e.message || e) };
     }
@@ -190,7 +348,10 @@ async function handleSystemone(req, res, body) {
   });
 }
 
-export function startGateway({ port = PORT, host = HOST } = {}) {
+export function startGateway({ port = PORT, host = HOST, sdkClient = null } = {}) {
+  // `sdkClient` is a test seam: an injected z-ai-shaped client exercises the
+  // full wire contract hermetically (no real model, no network); production
+  // callers leave it null and take the optional-SDK path below.
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     let size = 0;
@@ -204,7 +365,7 @@ export function startGateway({ port = PORT, host = HOST } = {}) {
       return send(res, 200, {
         ok: true,
         service: "laya-local-gateway",
-        sdk: Boolean(await sdk()),
+        sdk: sdkClient ? true : Boolean(await sdk()),
         standin: true,
         note: "stand-in backends for Laya's wire contracts; the real model is ~/laya via laya-server.mjs",
       });
@@ -212,8 +373,8 @@ export function startGateway({ port = PORT, host = HOST } = {}) {
     let body = {};
     if (raw.trim()) { try { body = JSON.parse(raw); } catch { return send(res, 400, { error: { message: "invalid JSON body", type: "bad_request" } }); } }
     try {
-      if (req.method === "POST" && req.url === "/v1/chat/completions") return await handleChatCompletions(req, res, body);
-      if (req.method === "POST" && req.url === "/v1/systemone") return await handleSystemone(req, res, body);
+      if (req.method === "POST" && req.url === "/v1/chat/completions") return await handleChatCompletions(req, res, body, sdkClient);
+      if (req.method === "POST" && req.url === "/v1/systemone") return await handleSystemone(req, res, body, sdkClient);
       return send(res, 404, { error: { message: `no route ${req.method} ${req.url}`, type: "not_found" } });
     } catch (e) {
       return send(res, 500, { error: { message: String(e.message || e).slice(0, 200), type: "internal" } });

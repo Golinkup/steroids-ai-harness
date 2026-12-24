@@ -21,11 +21,13 @@
 //   {"action":"click","element":1,"label":"Departure","confidence":0.93,
 //    "probabilities":{...},"top":[...],"elapsedMs":148}
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { askChoice } from './core/laya-core.mjs';
 import { acceptVegaChoice } from './core/orchestrator-core.mjs';
+import { emitJson } from './cli/json-output.mjs';
 
 const DEFAULT_INSTRUCTIONS =
   'Pick the single next browser action that advances the goal. ' +
@@ -36,6 +38,9 @@ const asText = (value) => {
   if (typeof value === 'string') return value;
   return JSON.stringify(value ?? null);
 };
+
+export const MULTI_CANDIDATE_CONFIDENCE = 0.6;
+export const BROWSER_TRACE_SCHEMA = 'steroids.browser-trace.v1';
 
 // Laya learns "what to click" from the option list, not from a JSON blob in
 // the state. Keep the state to goal + page + history; put the full element
@@ -79,7 +84,17 @@ export function buildDecisionInput({
   return { stateText, criteria, options };
 }
 
-export async function decide(input = {}, { ask = askChoice, minConfidence = 0.5 } = {}) {
+function actionOfChoice(option, key, extra = {}) {
+  return {
+    action: key === 'done' ? 'done' : option?.element?.op === 'type' ? 'type' : 'click',
+    element: option?.index ?? null,
+    label: option?.label ?? key,
+    key: key ?? option?.key ?? null,
+    ...extra,
+  };
+}
+
+export async function decide(input = {}, { ask = askChoice, minConfidence = 0.5, multiCandidateConfidence = MULTI_CANDIDATE_CONFIDENCE } = {}) {
   const { stateText, criteria, options } = buildDecisionInput(input);
   let reply;
   try {
@@ -94,12 +109,13 @@ export async function decide(input = {}, { ask = askChoice, minConfidence = 0.5 
     return { action: 'error', error: String(e?.message ?? e), elapsedMs: undefined };
   }
 
-  const chosen = options.find((o) => o.key === reply?.choice);
+  const byKey = new Map(options.map((o) => [o.key, o]));
+  const chosen = byKey.get(reply?.choice);
   const ranked = Object.entries(reply?.probabilities || {})
     .sort((a, b) => Number(b[1]) - Number(a[1]))
     .slice(0, 5)
     .map(([key, probability]) => {
-      const o = options.find((x) => x.key === key);
+      const o = byKey.get(key);
       return { key, label: o?.label ?? key, probability: Number(probability) };
     });
 
@@ -121,11 +137,35 @@ export async function decide(input = {}, { ask = askChoice, minConfidence = 0.5 
     elapsedMs: reply?.elapsedMs,
   };
 
+  const confidence = Number(reply?.confidence ?? 0);
+  const main = actionOfChoice(chosen, chosen?.key ?? reply?.choice);
+  // LA9: low-confidence answers yield the probability-ranked top-2 actions so
+  // the executor can fall back when the first candidate is not actionable.
+  let candidates;
+  if (confidence < multiCandidateConfidence) {
+    const probs = reply?.probabilities && typeof reply.probabilities === 'object' ? reply.probabilities : {};
+    const ordered = Object.entries(probs)
+      .filter(([key]) => byKey.has(key))
+      .sort((a, b) => Number(b[1]) - Number(a[1]) || String(a[0]).localeCompare(String(b[0])))
+      .map(([key, probability]) => ({ key, probability: Number(probability) }));
+    const listed = [];
+    const push = (key, probability) => {
+      if (!byKey.has(key) || listed.some((c) => c.key === key)) return;
+      const p = Number(probability);
+      listed.push({
+        ...actionOfChoice(byKey.get(key), key),
+        probability: Number.isFinite(p) ? p : 0,
+        confidence,
+      });
+    };
+    push(main.key, probs[main.key]);
+    for (const item of ordered) push(item.key, item.probability);
+    if (listed.length > 1) candidates = listed.slice(0, 2);
+  }
+
   return {
-    action: chosen?.key === 'done' ? 'done' : chosen?.element?.op === 'type' ? 'type' : 'click',
-    element: chosen?.index ?? null,
-    label: chosen?.label ?? reply.choice,
-    confidence: reply.confidence,
+    ...main,
+    confidence,
     probabilities: reply.probabilities || {},
     top: ranked,
     model: reply.model ?? null,
@@ -135,6 +175,7 @@ export async function decide(input = {}, { ask = askChoice, minConfidence = 0.5 
     abstain: reply.abstain ?? false,
     predictionSet,
     why: 'route-auto-singleton',
+    ...(candidates ? { candidates, multiCandidate: true } : {}),
   };
 }
 
@@ -262,57 +303,210 @@ export function isStaleElementError(message = '') {
 
 const MAX_LOOKUP_RETRIES = 2;
 
+function writeTraceFile(file, trace) {
+  try {
+    const abs = path.resolve(file);
+    const json = `${JSON.stringify(trace, null, 2)}\n`;
+    mkdirSync(path.dirname(abs), { recursive: true });
+    const tmp = `${abs}.tmp-${process.pid}-${Date.now()}`;
+    try {
+      writeFileSync(tmp, json);
+      renameSync(tmp, abs);
+    } catch (error) {
+      try { rmSync(tmp, { force: true }); } catch { /* nothing to remove */ }
+      throw error;
+    }
+    return { ok: true, file: abs, bytes: Buffer.byteLength(json) };
+  } catch (error) {
+    return { ok: false, reason: `trace write failed: ${error?.message ?? error}` };
+  }
+}
+
+/** Machine-checkable trace verdict (E8): schema, step sequence, completion. */
+export function verifyBrowserTrace(trace, { requireDone = true } = {}) {
+  const checks = { schema: false, goal: false, steps: false, timestamps: false, completed: false };
+  const fail = (reason) => ({ ok: false, reason, checks });
+  if (!trace || typeof trace !== 'object') return fail('no trace object');
+  if (trace.schema !== BROWSER_TRACE_SCHEMA) return fail(`unknown trace schema: ${trace.schema}`);
+  checks.schema = true;
+  if (typeof trace.goal !== 'string' || !trace.goal.trim()) return fail('trace has no goal');
+  checks.goal = true;
+  const steps = Array.isArray(trace.steps) ? trace.steps : null;
+  if (!steps) return fail('trace steps must be an array');
+  if (!steps.length && !(trace.stopped === 'error' && trace.error)) return fail('trace has no steps');
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    if (!step || step.step !== i + 1) return fail(`step ${i + 1} has wrong step number`);
+    if (!['click', 'type', 'done'].includes(step.action)) return fail(`step ${i + 1} has invalid action: ${step.action}`);
+    if (typeof step.label !== 'string' || !step.label.length) return fail(`step ${i + 1} has no label`);
+    if (step.confidence != null && (!Number.isFinite(Number(step.confidence)) || Number(step.confidence) < 0 || Number(step.confidence) > 1)) {
+      return fail(`step ${i + 1} has invalid confidence`);
+    }
+  }
+  checks.steps = true;
+  const started = Date.parse(trace.startedAt ?? '');
+  const ended = Date.parse(trace.ts ?? '');
+  if (!Number.isFinite(started) || !Number.isFinite(ended) || ended < started) return fail('trace has invalid timestamps');
+  checks.timestamps = true;
+  if (typeof trace.ok !== 'boolean' || typeof trace.completed !== 'boolean') return fail('trace ok/completed must be booleans');
+  const last = steps[steps.length - 1];
+  const expectedCompleted = trace.stopped === 'done' && Boolean(last) && (last.action === 'done' || last.result?.done === true);
+  if (trace.completed !== expectedCompleted) {
+    return fail(`trace completed=${trace.completed} but stopped=${trace.stopped} last action=${last?.action ?? 'none'}`);
+  }
+  if (trace.ok !== trace.completed) return fail('trace ok must match completed');
+  if (requireDone && !trace.completed) {
+    return fail(`browser goal did not complete (stopped: ${trace.stopped ?? 'unknown'}${trace.error ? `: ${trace.error}` : ''})`);
+  }
+  checks.completed = true;
+  return {
+    ok: true,
+    completed: trace.completed,
+    stepCount: steps.length,
+    reason: `trace ${trace.schema}: ${steps.length} step(s), ${trace.completed ? 'done' : trace.stopped}`,
+    checks,
+  };
+}
+
 // `deps` lets a test drive the whole loop with fakes — no browser, no Laya, no
 // VM. Defaults are the real functions, so production behaviour is unchanged;
 // this exists only so the DOM-race retry below can be verified for real instead
 // of with a placeholder test that merely asserts the export exists.
-export async function runBrowserGoal({ goal = '', sessionId, url = '', text = '', maxSteps = 8, settleMs = 15000, deps = {} } = {}) {
+export async function runBrowserGoal({ goal = '', sessionId: initialSessionId = '', url = '', text = '', maxSteps = 8, settleMs = 15000, deps = {}, traceFile = '', traceDir = '' } = {}) {
   const { wd: navigate = wd, loadSession: load = loadSession, readPage: readOne = readPage, decide: decideAction = decide, act: doAct = act, waitForPage: waitPage = waitForPage } = deps;
   if (!goal) throw new Error('goal is required');
-  if (!sessionId) sessionId = await load();
-  if (url) await navigate('POST', `/session/${sessionId}/url`, { url });
-  const wait = async () => waitPage(sessionId, { timeoutMs: settleMs });
-  const read = async () => {
-    let page = await readOne(sessionId);
-    // A click that swaps the SPA view can briefly unmount everything; settle
-    // and retry once instead of crashing with "no elements to choose from".
-    if (!page?.elements?.length) {
-      await wait();
-      page = await readOne(sessionId);
-    }
-    return page;
-  };
+  let sessionId = initialSessionId;
+  const startedAt = new Date().toISOString();
   const history = [];
   const steps = [];
-  await wait();
-  let retries = 0;
-  for (let i = 0; i < maxSteps; i++) {
-    let page = await read();
-    if (!page?.elements?.length) {
-      throw new Error(`page has no interactive elements after waiting ${settleMs}ms (url=${page?.url ?? url}, title=${page?.title ?? ''})`);
-    }
-    let decision;
-    let result;
-    for (;;) {
-      decision = await decideAction({ goal, elements: page.elements, page: `${page.title}\n${page.url}\n${page.text}`, history });
-      if (decision.action === 'error') throw new Error(decision.error);
-      try {
-        result = await doAct(sessionId, decision, text);
-        break;
-      } catch (error) {
-        if (!isStaleElementError(error.message) || retries >= MAX_LOOKUP_RETRIES) throw error;
-        retries += 1;
-        history.push(`retry ${retries}: "${decision.label}" was replaced in the DOM before the click`);
-        page = await read();
-        if (!page?.elements?.length) throw error;
+  let traceInfo = null;
+  const targetTrace = traceFile || process.env.STEROIDS_BROWSER_TRACE || (traceDir ? path.join(traceDir, `browser-trace-${startedAt.replace(/[:.]/g, '-')}.json`) : '');
+  const finalize = (status, extra = {}) => {
+    const ts = new Date().toISOString();
+    const completed = status === 'done';
+    const trace = {
+      schema: BROWSER_TRACE_SCHEMA,
+      ts,
+      startedAt,
+      durationMs: Math.max(0, Date.parse(ts) - Date.parse(startedAt)),
+      goal: String(goal),
+      url: String(url ?? ''),
+      sessionId: sessionId || null,
+      ok: completed,
+      completed,
+      stopped: status,
+      stepCount: steps.length,
+      steps: [...steps],
+      history: [...history],
+      ...(extra.error ? { error: String(extra.error) } : {}),
+    };
+    if (targetTrace) {
+      const written = writeTraceFile(targetTrace, trace);
+      if (written.ok) {
+        traceInfo = written;
+        trace.traceFile = written.file;
+      } else {
+        trace.traceError = written.reason;
       }
     }
-    const step = { step: i + 1, action: decision.action, label: decision.label, confidence: decision.confidence, elapsedMs: decision.elapsedMs, url: page.url, result, retries };
-    steps.push(step);
-    history.push(`${decision.action} ${decision.label}`);
-    if (result.done || decision.action === 'done') break;
+    return trace;
+  };
+  try {
+    if (!sessionId) sessionId = await load();
+    if (url) await navigate('POST', `/session/${sessionId}/url`, { url });
+    const wait = async () => waitPage(sessionId, { timeoutMs: settleMs });
+    const read = async () => {
+      let page = await readOne(sessionId);
+      // A click that swaps the SPA view can briefly unmount everything; settle
+      // and retry once instead of crashing with "no elements to choose from".
+      if (!page?.elements?.length) {
+        await wait();
+        page = await readOne(sessionId);
+      }
+      return page;
+    };
+    await wait();
+    let retries = 0;
+    let completed = false;
+    for (let i = 0; i < maxSteps; i++) {
+      let page = await read();
+      if (!page?.elements?.length) {
+        throw new Error(`page has no interactive elements after waiting ${settleMs}ms (url=${page?.url ?? url}, title=${page?.title ?? ''})`);
+      }
+      let decision;
+      let result;
+      let chosenDecision;
+      let fallbacks = 0;
+      for (;;) {
+        decision = await decideAction({ goal, elements: page.elements, page: `${page.title}\n${page.url}\n${page.text}`, history });
+        if (decision.action === 'error') throw new Error(decision.error);
+        const attempts = Array.isArray(decision.candidates) && decision.candidates.length > 1 ? decision.candidates : [decision];
+        let applied = false;
+        let lastError = null;
+        for (let ci = 0; ci < attempts.length; ci++) {
+          const candidate = attempts[ci];
+          try {
+            result = await doAct(sessionId, candidate, text);
+            chosenDecision = candidate;
+            fallbacks = ci;
+            applied = true;
+            break;
+          } catch (error) {
+            lastError = error;
+            if (ci < attempts.length - 1) {
+              const next = attempts[ci + 1];
+              history.push(`fallback ${ci + 1}: "${candidate.label}" failed (${String(error?.message ?? error).slice(0, 120)}), trying "${next.label}"`);
+            }
+          }
+        }
+        if (applied) break;
+        if (!isStaleElementError(lastError?.message) || retries >= MAX_LOOKUP_RETRIES) throw lastError;
+        retries += 1;
+        history.push(`retry ${retries}: "${attempts[attempts.length - 1].label}" was replaced in the DOM before the click`);
+        page = await read();
+        if (!page?.elements?.length) throw lastError;
+      }
+      const step = {
+        step: i + 1,
+        action: chosenDecision.action,
+        label: chosenDecision.label,
+        confidence: chosenDecision.confidence ?? null,
+        element: chosenDecision.element ?? null,
+        elapsedMs: chosenDecision.elapsedMs,
+        url: page.url,
+        result,
+        retries,
+        ...(fallbacks ? { fallbacks, candidates: Array.isArray(decision.candidates) ? decision.candidates.length : 1 } : {}),
+        ts: new Date().toISOString(),
+      };
+      steps.push(step);
+      history.push(`${chosenDecision.action} ${chosenDecision.label}`);
+      if (result?.done || chosenDecision.action === 'done') {
+        completed = true;
+        break;
+      }
+    }
+    const status = completed ? 'done' : 'max_steps';
+    const trace = finalize(status);
+    const out = {
+      goal,
+      steps,
+      history,
+      ok: completed,
+      completed,
+      stopped: status,
+      ...(targetTrace ? { traceFile: traceInfo?.ok ? traceInfo.file : null } : {}),
+      ...(trace.traceError ? { traceError: trace.traceError } : {}),
+      trace,
+    };
+    return out;
+  } catch (error) {
+    const message = String(error?.message ?? error);
+    const trace = finalize('error', { error: message });
+    if (trace.traceFile) error.traceFile = trace.traceFile;
+    error.trace = trace;
+    throw error;
   }
-  return { goal, steps, history };
 }
 
 // --- CLI -------------------------------------------------------------------
@@ -324,32 +518,42 @@ if (isCLI) {
     return i >= 0 ? argv[i + 1] : undefined;
   };
   try {
-    let input = {};
-    if (argv.includes('--stdin')) {
-      input = JSON.parse(readFileSync(0, 'utf8'));
+    if (argv.includes('--verify-trace')) {
+      const tracePath = flag('verify-trace');
+      if (!tracePath) throw new Error('--verify-trace requires a trace file');
+      const trace = JSON.parse(readFileSync(tracePath, 'utf8'));
+      const verdict = verifyBrowserTrace(trace, { requireDone: !argv.includes('--allow-incomplete') });
+      emitJson(verdict);
+      if (!verdict.ok) process.exit(1);
     } else {
-      const elementsFile = flag('elements');
-      const historyFile = flag('history');
-      input = {
-        goal: flag('goal') || '',
-        page: flag('page') || '',
-        elements: elementsFile ? JSON.parse(readFileSync(elementsFile, 'utf8')) : [],
-        history: historyFile ? JSON.parse(readFileSync(historyFile, 'utf8')) : [],
-      };
-    }
-    if (argv.includes('--execute')) {
-      const result = await runBrowserGoal({
-        goal: input.goal || flag('goal') || '',
-        sessionId: flag('session') || process.env.WEBDRIVER_SESSION || '',
-        url: flag('url') || '',
-        text: flag('text') || '',
-        maxSteps: Number(flag('steps') || 8),
-      });
-      console.log(JSON.stringify(result, null, 2));
-    } else {
-      const result = await decide(input);
-      console.log(JSON.stringify(result, null, 2));
-      if (result.action === 'error') process.exit(1);
+      let input = {};
+      if (argv.includes('--stdin')) {
+        input = JSON.parse(readFileSync(0, 'utf8'));
+      } else {
+        const elementsFile = flag('elements');
+        const historyFile = flag('history');
+        input = {
+          goal: flag('goal') || '',
+          page: flag('page') || '',
+          elements: elementsFile ? JSON.parse(readFileSync(elementsFile, 'utf8')) : [],
+          history: historyFile ? JSON.parse(readFileSync(historyFile, 'utf8')) : [],
+        };
+      }
+      if (argv.includes('--execute')) {
+        const result = await runBrowserGoal({
+          goal: input.goal || flag('goal') || '',
+          sessionId: flag('session') || process.env.WEBDRIVER_SESSION || '',
+          url: flag('url') || '',
+          text: flag('text') || '',
+          maxSteps: Number(flag('steps') || 8),
+          traceFile: flag('trace') || '',
+        });
+        emitJson(result);
+      } else {
+        const result = await decide(input);
+        emitJson(result);
+        if (result.action === 'error') process.exit(1);
+      }
     }
   } catch (e) {
     console.error(`browser-agent: ${e.message}`);

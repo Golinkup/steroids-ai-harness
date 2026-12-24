@@ -648,3 +648,19 @@ test("CLI install: also wires SessionStart/UserPromptSubmit context hooks exactl
   assert.equal(s.hooks.UserPromptSubmit.length, 1);
   assert.match(s.hooks.UserPromptSubmit[0].hooks[0].command, /claude-context\.mjs/);
 });
+
+test("CLI init --web (B1): --selector and --no-console-errors plumb into the web assert", () => {
+  const d = project();
+  const r = cli(d, "init", "--web", "http://localhost:3000", "--selector", "#app", "--selector", ".cta", "--no-console-errors");
+  assert.equal(r.status, 0, r.stderr);
+  const c = loadContract(d);
+  const web = c.contract.checks.find((x) => x.type === "web");
+  assert.deepEqual(web.assert.selector, ["#app", ".cta"]);
+  assert.equal(web.assert.no_console_errors, true);
+});
+
+test("renderFailure (B9): chains the last 3 failure hypotheses into one line", () => {
+  const report = { verdict: "DONE_FAIL", results: [{ id: "t", status: "fail", label: "t", detail: "HTTP 500 boom" }] };
+  const out = renderFailure(report, { goal: "g", history: ["t: module missing", "t: HTTP 4xx wrong route"] });
+  assert.match(out, /Failure chain \(last 3\): t: module missing -> t: HTTP 4xx wrong route -> /);
+});

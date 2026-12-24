@@ -29,7 +29,61 @@ import { randomUUID as uuidv4 } from 'node:crypto';
  * @property {Object} [healthCheck]
  * @property {number} [healthCheck.interval]
  * @property {string} [healthCheck.endpoint]
+ * @property {Object} [reconnect]
+ * @property {boolean} [reconnect.enabled] - default true
+ * @property {number} [reconnect.baseDelayMs] - first backoff delay (default 500)
+ * @property {number} [reconnect.factor] - exponential multiplier (default 2)
+ * @property {number} [reconnect.maxDelayMs] - backoff cap (default 30000)
+ * @property {number} [reconnect.maxAttempts] - retries before giving up (default 5)
  */
+
+/**
+ * S1 reconnect policy defaults: exponential backoff with a cap. A server whose
+ * health check fails is retried base*factor^(n-1) ms (capped at maxDelayMs),
+ * up to maxAttempts times, then reported as gaveUp — never retried forever,
+ * never silently dropped. Config `reconnect` overrides any field; the timer is
+ * unref'd so a pending retry never holds the process open.
+ */
+export const DEFAULT_RECONNECT_POLICY = Object.freeze({
+  enabled: true,
+  baseDelayMs: 500,
+  factor: 2,
+  maxDelayMs: 30_000,
+  maxAttempts: 5,
+});
+
+function finiteOr(value, fallback, { min, max } = {}) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  let out = n;
+  if (min !== undefined) out = Math.max(min, out);
+  if (max !== undefined) out = Math.min(max, out);
+  return out;
+}
+
+/** Clamp a user reconnect policy over the defaults. Pure. */
+export function normalizeReconnectPolicy(policy) {
+  const p = policy && typeof policy === 'object' ? policy : {};
+  return {
+    enabled: p.enabled === false ? false : DEFAULT_RECONNECT_POLICY.enabled,
+    baseDelayMs: finiteOr(p.baseDelayMs, DEFAULT_RECONNECT_POLICY.baseDelayMs, { min: 1, max: 3_600_000 }),
+    factor: finiteOr(p.factor, DEFAULT_RECONNECT_POLICY.factor, { min: 1, max: 10 }),
+    maxDelayMs: finiteOr(p.maxDelayMs, DEFAULT_RECONNECT_POLICY.maxDelayMs, { min: 1, max: 3_600_000 }),
+    maxAttempts: finiteOr(p.maxAttempts, DEFAULT_RECONNECT_POLICY.maxAttempts, { min: 0, max: 1000 }),
+  };
+}
+
+/** Backoff delay for retry attempt n (1-based), capped at maxDelayMs. Pure. */
+export function backoffDelayMs(policy, attempt) {
+  const p = normalizeReconnectPolicy(policy);
+  const n = Math.max(1, Math.floor(Number(attempt) || 1));
+  const raw = p.baseDelayMs * Math.pow(p.factor, n - 1);
+  return Math.min(raw, p.maxDelayMs);
+}
+
+function freshReconnectState() {
+  return { attempts: 0, lastAttemptAt: null, nextRetryAt: null, lastError: null, gaveUp: false, timer: null };
+}
 
 /**
  * ServerConnection - server connection state
@@ -43,6 +97,11 @@ import { randomUUID as uuidv4 } from 'node:crypto';
  * @property {string[]} resources
  * @property {string[]} prompts
  * @property {any} client - MCP client instance
+ * @property {Object} [reconnect] - S1 backoff state
+ * @property {number} [reconnect.attempts]
+ * @property {number|null} [reconnect.nextRetryAt]
+ * @property {string|null} [reconnect.lastError]
+ * @property {boolean} [reconnect.gaveUp]
  */
 
 export class ServerRegistry {
@@ -68,6 +127,7 @@ export class ServerRegistry {
       resources: [],
       prompts: [],
       client: null,
+      reconnect: freshReconnectState(),
     };
 
     this.servers.set(config.name, connection);
@@ -89,8 +149,10 @@ export class ServerRegistry {
     return Array.from(this.servers.values()).filter(s => s.status === 'connected');
   }
 
-  // Connect to a server
-  async connect(name) {
+  // Connect to a server. `opts.internal` marks a reconnect-policy retry: the
+  // backoff attempt counter is preserved so a retry chain still gives up at
+  // maxAttempts; a public connect() always starts a fresh attempt chain.
+  async connect(name, opts = {}) {
     const server = this.servers.get(name);
     if (!server) throw new Error(`Server ${name} not registered`);
     if (server.status === 'connected') return server;
@@ -102,6 +164,10 @@ export class ServerRegistry {
 
     server.status = 'connecting';
     server.lastError = undefined;
+    if (!opts.internal) {
+      this.clearReconnectTimer(server);
+      server.reconnect = freshReconnectState();
+    }
 
     try {
       const client = await this.createClient(server.config);
@@ -118,6 +184,9 @@ export class ServerRegistry {
 
       server.status = 'connected';
       server.connectedAt = new Date().toISOString();
+      // A successful (re)connection is a fresh start for the backoff chain.
+      this.clearReconnectTimer(server);
+      server.reconnect = freshReconnectState();
 
       // Start health checks
       this.startHealthCheck(server);
@@ -126,6 +195,7 @@ export class ServerRegistry {
     } catch (error) {
       server.status = 'error';
       server.lastError = error instanceof Error ? error.message : String(error);
+      server.reconnect.lastError = server.lastError;
       // A failed handshake must not leave the spawned child (or a half-open
       // client) attached, or every retry leaks another process.
       this.stopHealthCheck(name);
@@ -145,8 +215,10 @@ export class ServerRegistry {
 
     server.status = 'disconnecting';
 
-    // Stop health checks
+    // Stop health checks and cancel any pending reconnect retry
     this.stopHealthCheck(name);
+    this.clearReconnectTimer(server);
+    server.reconnect = freshReconnectState();
 
     // Close MCP client
     if (server.client) {
@@ -504,16 +576,91 @@ export class ServerRegistry {
             id: uuidv4(),
             method: 'ping',
           });
+          // A healthy ping clears a previous health failure mark.
+          if (server.status === 'error' && !server.reconnect.timer && !server.reconnect.gaveUp) {
+            server.status = 'connected';
+            server.lastError = undefined;
+          }
         } catch (e) {
           server.status = 'error';
           server.lastError = e instanceof Error ? e.message : String(e);
+          server.reconnect.lastError = server.lastError;
           this.stopHealthCheck(server.config.name);
-          // Could attempt reconnect here
+          // S1: exponential capped reconnect policy — retry on backoff, give
+          // up honestly at maxAttempts instead of looping forever.
+          this.scheduleReconnect(server);
         }
       }, server.config.healthCheck.interval);
+      // A health interval must never keep the process alive on its own.
+      interval.unref?.();
 
       this.healthCheckIntervals.set(server.config.name, interval);
     }
+  }
+
+  /**
+   * S1: schedule the next reconnect attempt with exponential backoff.
+   * Attempts are counted before the retry fires, so a chain that keeps
+   * failing ends at maxAttempts with gaveUp=true — doctor can surface it.
+   * The timer is unref'd: a pending retry never holds the harness open.
+   */
+  scheduleReconnect(server) {
+    const policy = normalizeReconnectPolicy(server.config.reconnect);
+    const state = server.reconnect ?? (server.reconnect = freshReconnectState());
+    if (!policy.enabled || state.gaveUp || state.timer) return;
+    if (state.attempts >= policy.maxAttempts) {
+      state.gaveUp = true;
+      state.nextRetryAt = null;
+      return;
+    }
+    const delay = backoffDelayMs(policy, state.attempts + 1);
+    state.nextRetryAt = Date.now() + delay;
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      state.nextRetryAt = null;
+      state.attempts += 1;
+      state.lastAttemptAt = new Date().toISOString();
+      this.connect(server.config.name, { internal: true }).catch(() => {
+        // Still down: back off again (or give up at maxAttempts).
+        this.scheduleReconnect(server);
+      });
+    }, delay);
+    state.timer.unref?.();
+  }
+
+  clearReconnectTimer(server) {
+    if (server?.reconnect?.timer) {
+      clearTimeout(server.reconnect.timer);
+      server.reconnect.timer = null;
+    }
+    if (server?.reconnect) server.reconnect.nextRetryAt = null;
+  }
+
+  /** Plain per-server state for `server list` and doctor (no client refs). */
+  describeServers() {
+    return Array.from(this.servers.values()).map((s) => {
+      const policy = normalizeReconnectPolicy(s.config.reconnect);
+      const rc = s.reconnect ?? freshReconnectState();
+      return {
+        name: s.config.name,
+        transport: s.config.transport ?? null,
+        status: s.status,
+        tools: s.tools.length,
+        resources: s.resources.length,
+        prompts: s.prompts.length,
+        connectedAt: s.connectedAt ?? null,
+        lastError: s.lastError ?? null,
+        reconnect: {
+          enabled: policy.enabled,
+          attempts: rc.attempts,
+          maxAttempts: policy.maxAttempts,
+          lastAttemptAt: rc.lastAttemptAt,
+          nextRetryAt: rc.nextRetryAt,
+          lastError: rc.lastError,
+          gaveUp: rc.gaveUp === true,
+        },
+      };
+    });
   }
 
   stopHealthCheck(name) {

@@ -67,3 +67,29 @@ test('graph session roundtrip works with a ses_ id', () => {
   assert.equal(done.status, 0, done.stderr);
   assert.match(done.stdout, /Graph run completed/);
 });
+
+test('JSON output stays parseable with stable key order across repeated runs', () => {
+  const shape = (value) => {
+    if (Array.isArray(value)) return value.map(shape);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.keys(value).map((k) => [k, shape(value[k])]));
+    }
+    return typeof value;
+  };
+  const commands = [
+    ['mcp:capabilities'],
+    ['mcp:inspect'],
+    ['tools', 'stats'],
+    ['rag', 'maxsim', '--query', '[[1,0]]', '--doc', '[[1,0]]'],
+  ];
+  for (const args of commands) {
+    const first = run(args);
+    const second = run(args);
+    assert.equal(first.status, 0, `${args.join(' ')}: ${first.stderr}`);
+    assert.equal(second.status, 0, `${args.join(' ')}: ${second.stderr}`);
+    const a = JSON.parse(first.stdout);
+    const b = JSON.parse(second.stdout);
+    assert.deepEqual(shape(a), shape(b), `${args.join(' ')} key order changed between runs`);
+    assert.equal(first.stdout.endsWith('\n'), true, `${args.join(' ')} should end with a newline`);
+  }
+});

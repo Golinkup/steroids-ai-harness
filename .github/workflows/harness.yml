@@ -3,6 +3,7 @@ name: Steroids Harness CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
   schedule:
@@ -14,16 +15,34 @@ env:
 
 jobs:
   test:
-    name: Lint & Test
+    name: Lint & Test (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - run: npm install
+      - run: npx oxlint --deny-warnings
+      - run: npm run test:all
+
+  windows:
+    name: Windows Paths (Node 22)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
       - run: npm install
-      - run: npx oxlint --deny-warnings
-      - run: npm run test:all
+      - name: Windows path smoke (done install --dry-run)
+        run: node harness/run.mjs done install --dry-run
+      - name: Windows path tests (D9 / helpers / packaging)
+        run: node --test evals/hook-adapters.test.mjs evals/cli-surface.test.mjs evals/packaging.test.mjs
 
   smoke:
     name: CLI Smoke
@@ -46,3 +65,91 @@ jobs:
         run: |
           node harness/run.mjs doctor --json > doctor.json || true
           node -e "const d=require('./doctor.json'); if(!d.ready){console.error(d);process.exit(1)}"
+
+  verify:
+    name: Done Contract Verify + Evidence Pack
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: State dir guard (.steroids must stay local)
+        run: node harness/core/gitignore-guard.mjs
+      - run: npm install
+      - name: Run done verify against the locked contract
+        id: verify
+        shell: bash
+        run: |
+          set +e
+          node harness/run.mjs done verify --json > done-verify.json
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          node -e "const fs=require('fs');const r=JSON.parse(fs.readFileSync('done-verify.json','utf8'));console.log('done verify:',r.verdict,'('+(r.results||[]).length+' checks)');for(const c of r.results||[])console.log(c.status==='pass'?'PASS':'FAIL',c.id,c.detail);"
+          exit $code
+      - name: Build evidence pack
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$HOME/HARNESS-TASKS"
+          node harness/run.mjs evidence pack --json > evidence-pack.json
+      - name: Collect verify evidence bundle
+        if: always()
+        shell: bash
+        run: |
+          node - <<'NODE' > evidence-bundle.json
+          const fs = require('fs');
+          const crypto = require('crypto');
+          const file = '.steroids/evidence/evidence-bundle.zip';
+          if (fs.existsSync(file)) {
+            const buf = fs.readFileSync(file);
+            fs.copyFileSync(file, 'evidence-bundle.zip');
+            console.log(JSON.stringify({ present: true, bytes: buf.length, sha256: crypto.createHash('sha256').update(buf).digest('hex') }, null, 2));
+          } else {
+            console.log(JSON.stringify({ present: false }, null, 2));
+          }
+          NODE
+      - name: Compose PR evidence comment
+        if: always()
+        shell: bash
+        run: |
+          node - <<'NODE' > evidence-comment.md
+          const fs = require('fs');
+          const read = (f, fallback) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return fallback; } };
+          const v = read('done-verify.json', {});
+          const p = read('evidence-pack.json', {});
+          const b = read('evidence-bundle.json', {});
+          const lines = [`## Steroids done verify: ${v.verdict ?? 'UNKNOWN'}`, ''];
+          if (Array.isArray(v.results) && v.results.length) {
+            lines.push('| Check | Status | Detail |', '| --- | --- | --- |');
+            for (const r of v.results) {
+              lines.push(`| ${r.id} | ${r.status} | ${String(r.detail ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ')} |`);
+            }
+            lines.push('');
+          }
+          lines.push(`Evidence pack: ${p.count ?? 0} file(s)`);
+          for (const f of p.files || []) lines.push(`- \`${f.path}\` — ${f.bytes} bytes, sha256 \`${f.sha256}\``);
+          lines.push(b.present ? `Evidence bundle: ${b.bytes} bytes, sha256 \`${b.sha256}\`` : 'Evidence bundle: not produced');
+          console.log(lines.join('\n'));
+          NODE
+      - name: Post evidence comment on PR
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: gh pr comment "$PR_NUMBER" --body-file evidence-comment.md
+      - name: Upload done verify + evidence pack artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: steroids-done-verify
+          path: |
+            done-verify.json
+            evidence-pack.json
+            evidence-bundle.*
+            evidence-comment.md
+          if-no-files-found: error

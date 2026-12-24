@@ -4,10 +4,33 @@ import path from 'node:path';
 
 const HOME = process.env.HOME || '/home/TWIG';
 const STATE_DIR = `${HOME}/.steroids/harness/state`;
-fs.mkdirSync(STATE_DIR, { recursive: true });
 
 function statePath(sessionID) {
+  fs.mkdirSync(STATE_DIR, { recursive: true });
   return path.join(STATE_DIR, `${sessionID}.json`);
+}
+
+/**
+ * B9: chain the last few failure hypotheses into one actionable line.
+ * Pure: entries may be strings or objects with hypothesis/cause/detail/summary.
+ * Consecutive duplicates are collapsed; the result names the order with "->".
+ */
+export function combineFailureChain(entries = [], { limit = 3 } = {}) {
+  const clean = [];
+  for (const entry of Array.isArray(entries) ? entries : [entries]) {
+    let text = '';
+    if (typeof entry === 'string') text = entry.trim();
+    else if (entry && typeof entry === 'object') {
+      text = String(entry.hypothesis ?? entry.cause ?? entry.detail ?? entry.summary ?? '').trim();
+    }
+    if (!text) continue;
+    const norm = text.replace(/\s+/g, ' ').slice(0, 200);
+    if (clean[clean.length - 1] === norm) continue;
+    clean.push(norm);
+  }
+  const last = clean.slice(-Math.max(1, Number(limit) || 3));
+  if (!last.length) return null;
+  return `Failure chain (last ${last.length}): ${last.join(' -> ')}`;
 }
 
 export function recordToolResult(sessionID, toolName, toolInput, success, errorMsg = '') {

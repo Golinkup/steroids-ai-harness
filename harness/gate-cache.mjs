@@ -12,6 +12,9 @@ import { readFileSync, writeFileSync, statSync } from "node:fs";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { resolveLib } from "./paths.mjs";
+import { verifyGateCache, signGateCache, writeSignedGateCache } from "./vm-lessons.mjs";
+
+export { verifyGateCache, signGateCache, writeSignedGateCache };
 
 export const GATE_TTL_MS = 15 * 60 * 1000;
 export const REFRESH_THROTTLE_MS = 60 * 1000;
@@ -43,12 +46,44 @@ export function readGateCache(file = GATE_FILE) {
   if (!Number.isFinite(written)) {
     return { state, ageSeconds: null, stale: true, missing: true, file };
   }
+  const signature = verifyGateCache(state);
+  const signed = signature.signed;
+  const signatureValid = signature.ok;
+  const unsigned = !signed;
+  const forged = signed && !signatureValid && /mismatch|malformed/i.test(signature.reason);
+  const unverifiable = signed && !signatureValid && !forged;
+  const signatureState = signatureValid
+    ? "valid"
+    : forged
+      ? "invalid"
+      : unsigned
+        ? "unsigned"
+        : "unverifiable";
+  const sigMeta = {
+    signed,
+    signatureValid,
+    unsigned,
+    forged,
+    unverifiable,
+    signature: signatureState,
+    signatureReason: signature.reason,
+  };
   const ageMs = Date.now() - written;
   if (ageMs < -60_000) {
-    return { state, ageSeconds: 0, stale: true, missing: false, future: true, file };
+    return { state, ageSeconds: 0, stale: true, missing: false, future: true, file, ...sigMeta };
   }
   const ageSeconds = Math.max(0, Math.round(ageMs / 1000));
-  return { state, ageSeconds, stale: ageMs > GATE_TTL_MS, missing: false, future: false, file };
+  // A fresh unsigned or tampered row is never a pass: deleting/editing the
+  // signature must fail closed just like an expired cache.
+  return {
+    state,
+    ageSeconds,
+    stale: ageMs > GATE_TTL_MS || !signatureValid,
+    missing: false,
+    future: false,
+    file,
+    ...sigMeta,
+  };
 }
 
 /**
@@ -96,9 +131,21 @@ export function describeGate(cache) {
       stale: true,
     };
   }
+  if (cache.forged) {
+    return {
+      text: `VM GATE (${state.vm}): INVALID HMAC — cached ${state.score}/${state.threshold} was forged or modified and is NOT trusted; refresh with a signed cache`,
+      stale: true,
+    };
+  }
+  if (cache.unsigned) {
+    return {
+      text: `VM GATE (${state.vm}): UNSIGNED cache — cached ${state.score}/${state.threshold} is NOT trusted; sign vm-loop-status.json with HMAC`,
+      stale: true,
+    };
+  }
   if (stale) {
     return {
-      text: `VM GATE (${state.vm}): STALE ${formatAge(ageSeconds)} old — cached ${state.score}/${state.threshold} is NOT trusted; refresh queued`,
+      text: `VM GATE (${state.vm}): STALE ${formatAge(ageSeconds)} old (TTL ${formatAge(GATE_TTL_MS / 1000)}) — cached ${state.score}/${state.threshold} is NOT trusted; refresh queued`,
       stale: true,
     };
   }

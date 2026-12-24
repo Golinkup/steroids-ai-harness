@@ -14,10 +14,147 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadContract, lockStatus, lockInfo, stateDir } from "./contract.mjs";
-import { verifyContract, appendLedger, saveLatest, failureSignature, renderFailure, renderSummary } from "./verify.mjs";
+import { verifyContract, appendLedger, saveLatest, failureSignature, failureSummaryLine, renderFailure, renderSummary } from "./verify.mjs";
 
 const safe = (s) => String(s || "default").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
 const stateFile = (root, session) => path.join(stateDir(root), "state", `hook-${safe(session)}.json`);
+
+const str = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+// ─── D9: cross-platform hook command quoting ───
+
+/** Quote one argument for the shell a hook/check is spawned through. */
+export function shellQuote(value, platform = process.platform) {
+  const s = String(value ?? "");
+  if (!s) return '""';
+  if (platform === "win32") {
+    // cmd.exe expands %VAR% even inside double quotes; paths can contain spaces.
+    return `"${s.replace(/%/g, "%%").replace(/"/g, '\\"')}"`;
+  }
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/** The command string `done install` writes for the Stop hook. */
+export function hookCommand(runMjs, platform = process.platform) {
+  const file = platform === process.platform ? path.resolve(String(runMjs)) : String(runMjs);
+  return `node ${shellQuote(file, platform)} done hook`;
+}
+
+// ─── D10: finish-event payload adapters ───
+//
+// Every CLI sends a different finish-event JSON. Adapters only pick the
+// canonical fields (session id, cwd, event name) out of the native shape;
+// the decision itself stays CLI-agnostic in decideStop.
+
+const WRAPPER_KEYS = ["payload", "hook_input", "hookInput", "data"];
+
+function unwrapPayload(input) {
+  let leaf = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  const layers = [];
+  for (let depth = 0; depth < 3; depth++) {
+    const key = WRAPPER_KEYS.find((k) => leaf[k] && typeof leaf[k] === "object" && !Array.isArray(leaf[k]))
+      || (leaf.event && typeof leaf.event === "object" && !Array.isArray(leaf.event) ? "event" : null);
+    if (!key) break;
+    layers.push(leaf);
+    leaf = leaf[key];
+  }
+  return { leaf, layers };
+}
+
+function eventNameOf(node) {
+  return str(node.hook_event_name) || str(node.hookEventName) || str(node.hookEvent)
+    || str(node.event_name) || str(node.eventName)
+    || (typeof node.event === "string" ? str(node.event) : null)
+    || (typeof node.type === "string" ? str(node.type) : null)
+    || str(node.hookName) || str(node.name) || null;
+}
+
+/** Which CLI produced this finish-event payload. */
+export function detectCli(input) {
+  if (!input || typeof input !== "object") return "generic";
+  const { leaf, layers } = unwrapPayload(input);
+  const all = [...layers, leaf];
+  const markers = all.map((n) => str(n.cli) || str(n.agent) || str(n.client) || str(n.source) || str(n.harness) || str(n.adapter)).filter(Boolean).join(" ").toLowerCase();
+  if (/opencode|open[-_ ]?code/.test(markers)) return "opencode";
+  if (/gemini/.test(markers)) return "gemini";
+  if (/aider/.test(markers)) return "aider";
+  if (/codex/.test(markers)) return "codex";
+  if (/cline/.test(markers)) return "cline";
+  if (/claude/.test(markers)) return "claude";
+
+  const names = all.map(eventNameOf).filter(Boolean).map((s) => s.toLowerCase());
+  const has = (re) => names.some((n) => re.test(n));
+  const anyLeaf = (fn) => all.some((n) => fn(n) || (n.properties && typeof n.properties === "object" && fn(n.properties)));
+
+  if (has(/session\.(idle|completed?|finished|done|stop|end)\b/) || has(/^session_(idle|complete|done)$/)) return "opencode";
+  if (anyLeaf((n) => n.type === "session.status" && /idle|complete|finish/i.test(String(n.status?.type || n.properties?.status?.type || "")))) return "opencode";
+  if (anyLeaf((n) => n.sessionID && !n.session_id && !n["thread-id"])) return "opencode";
+  if (has(/afteragent|beforeagent|aftermodel|beforemodel|beforetool|aftertool|beforetoolselection/)) return "gemini";
+  if (anyLeaf((n) => n["thread-id"] !== undefined || n["turn-id"] !== undefined || n["last-assistant-message"] !== undefined || n["input-messages"] !== undefined || n.type === "agent-turn-complete")) return "codex";
+  if (has(/taskcomplete|task_complete/) || anyLeaf((n) => n.sessionContext?.rootSessionId || n.taskId)) return "cline";
+  if (has(/^aider([._:-]|$)/)) return "aider";
+  if (has(/^(stop|subagentstop)$/)) return "claude";
+  if (anyLeaf((n) => "stop_hook_active" in n || "transcript_path" in n)) return "claude";
+  if (has(/^(done|finished|finish|exit|exited|end|turn[_-]?done|response[_-]?complete|complete)$/)) return "aider";
+  return "generic";
+}
+
+function firstNested(nodes, keys) {
+  for (const node of nodes) {
+    if (!node || typeof node !== "object") continue;
+    for (const k of keys) {
+      const v = node[k];
+      if (typeof v === "string" && v.trim()) return v.trim();
+    }
+  }
+  return null;
+}
+
+function nestedObjects(leaf) {
+  const out = [leaf];
+  for (const key of ["properties", "context", "session", "sessionContext", "data", "metadata", "hook"]) {
+    const v = leaf?.[key];
+    if (v && typeof v === "object" && !Array.isArray(v)) out.push(v);
+    if (v && typeof v === "object" && v.properties && typeof v.properties === "object") out.push(v.properties);
+  }
+  return out;
+}
+
+const SESSION_KEYS = [
+  "session_id", "sessionId", "sessionID", "session-id", "thread-id", "thread_id", "threadId",
+  "conversation_id", "conversationId", "chat_id", "chatId", "taskId", "task_id",
+  "rootSessionId", "turn-id", "turn_id", "turnId",
+];
+const CWD_KEYS = [
+  "cwd", "workdir", "work_dir", "workingDirectory", "working_directory", "project_dir", "projectDir",
+  "directory", "workspace", "workspace_dir", "repo_root", "repoRoot", "root",
+];
+
+/** Map any supported CLI's finish-event payload to canonical fields. */
+export function normalizeHookPayload(input) {
+  const raw = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  const { leaf, layers } = unwrapPayload(raw);
+  const nodes = [...nestedObjects(leaf), ...layers.slice().reverse()];
+  const cli = detectCli(raw);
+  let sessionId = firstNested(nodes, SESSION_KEYS);
+  if (!sessionId) {
+    for (const n of nodes) {
+      const s = n.session;
+      if (typeof s === "string" && s.trim()) { sessionId = s.trim(); break; }
+      if (s && typeof s === "object") {
+        const id = str(s.id) || str(s.session_id) || str(s.sessionId) || str(s.sessionID);
+        if (id) { sessionId = id; break; }
+      }
+    }
+  }
+  const cwd = firstNested(nodes, CWD_KEYS);
+  const event = layers.map(eventNameOf).find(Boolean) || eventNameOf(leaf);
+  const out = { ...raw, cli };
+  if (event) out.event = event;
+  if (sessionId) out.session_id = sessionId;
+  if (cwd) out.cwd = cwd;
+  return out;
+}
 
 function readState(root, session) {
   try { return JSON.parse(fs.readFileSync(stateFile(root, session), "utf8")); }
@@ -84,6 +221,10 @@ function escalate(root, loaded, report, max, why) {
  * Returns { action: "allow" | "block", reason?, message?, verdict? }
  */
 export async function decideStop({ root, input = {}, verifyCmd }) {
+  // D10: the payload adapter picks the canonical fields (session id, cwd, event)
+  // out of whatever CLI shape arrived. decideStop itself stays CLI-agnostic —
+  // it only ever sees these canonical fields, never a CLI-specific branch.
+  const norm = normalizeHookPayload(input);
   const loaded = loadContract(root);
   // A locked project must fail closed: an agent could otherwise defeat the lock by
   // deleting or corrupting steroids.contract.json (no file / unparseable = no enforcement).
@@ -94,7 +235,7 @@ export async function decideStop({ root, input = {}, verifyCmd }) {
   if (!loaded.exists) return { action: "allow" };
   if (!loaded.ok) return { action: "allow", verdict: "CONTRACT_INVALID", message: `steroids: NOT_VERIFIED — contract is invalid and is NOT being enforced — ${loaded.errors.join("; ")}` };
 
-  const session = input.session_id;
+  const session = norm.session_id ?? input.session_id;
   const tampered = lockStatus(root, loaded.fingerprint) === "tampered";
   // A tampered contract must not get to pick its own escape hatch: the human's locked limit wins.
   const max = tampered ? (lockInfo(root)?.max_blocks ?? loaded.contract.limits.max_blocks) : loaded.contract.limits.max_blocks;
@@ -151,8 +292,14 @@ export async function decideStop({ root, input = {}, verifyCmd }) {
     return { action: "allow", verdict: "ESCALATED", message: `steroids: NOT_VERIFIED — ESCALATED after ${max} failed attempts (failing: ${failing.join(", ")}). Work is NOT verified. See .steroids/ESCALATED.md` };
   }
   appendLedger(root, { kind: "stop", session: sessionKey, verdict: report.verdict, failing, blocks: st.blocks });
+  // B9: carry prior failure hypotheses so renderFailure can chain the last 3.
+  const priorChain = Array.isArray(st.failureChain) ? st.failureChain : [];
+  const chainForPrompt = priorChain.slice(-2);
+  st.failureChain = [...priorChain, failureSummaryLine(report)].filter(Boolean).slice(-3);
   writeState(root, session, st);
-  return { action: "block", verdict: report.verdict, reason: renderFailure(report, { goal: loaded.contract.goal, attempt: st.blocks, max, repeats: st.repeats, verifyCmd, prev }) };
+  // checks + root let renderFailure resolve each failing check's `artifacts`
+  // (D6) against the contract and the project, not just against the report.
+  return { action: "block", verdict: report.verdict, reason: renderFailure(report, { goal: loaded.contract.goal, attempt: st.blocks, max, repeats: st.repeats, verifyCmd, prev, checks: loaded.contract.checks, root, history: chainForPrompt }) };
 }
 
 /** Translate a decision into what Claude Code's Stop hook protocol expects on stdout. */

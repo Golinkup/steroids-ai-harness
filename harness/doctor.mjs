@@ -1,10 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { readGateCache, describeGate } from "./gate-cache.mjs";
 import { probeLayaAb } from "./core/laya-ab.mjs";
 import { clmAvailability } from "./core/after-gate.mjs";
+import { getServerRegistry } from "./core/server-registry.mjs";
+import { emitJson, stableStringify } from "./cli/json-output.mjs";
 
 // doctor.mjs — one diagnosis command for the loop: can this machine run the
 // harness at all (node/files/MCP), and what is blocking a claim (gate cache,
@@ -36,6 +39,140 @@ function gateClosed(gate, mode) {
   return !(complete === true || Number(score) >= Number(threshold));
 }
 
+/**
+ * B3: reachability of the local stand-in gateway (laya-local-gateway.mjs,
+ * default :8767). Unlike the Vega probe, a reachable stand-in is a PASS — it
+ * is the designed fallback backend; doctor reports which one is answering.
+ */
+export async function probeGateway(base = `http://127.0.0.1:${process.env.LAYA_GATEWAY_PORT || 8767}/`, opts = {}) {
+  const fetchImpl = opts.fetchImpl || fetch;
+  try {
+    const url = new URL("/health", String(base)).href;
+    const res = await fetchImpl(url, { signal: AbortSignal.timeout(800) });
+    let info = null;
+    try { info = await res.json(); } catch { info = null; }
+    return {
+      probed: true,
+      ok: res.ok,
+      url,
+      status: res.status,
+      service: info && typeof info === "object" ? (info.service ?? null) : null,
+      standin: info && typeof info === "object" ? info.standin === true : null,
+      sdk: info && typeof info === "object" ? info.sdk ?? null : null,
+      error: res.ok ? undefined : `HTTP ${res.status}`,
+    };
+  } catch (e) {
+    return { probed: true, ok: false, url: String(base), error: String(e?.message ?? e).slice(0, 120) };
+  }
+}
+
+/**
+ * B3: laya-rate reachability — the auto-rater is a script, so "reachable"
+ * means present and non-empty. File-only check: no spawn, no network, instant.
+ */
+export function probeLayaRate({ root = ROOT, file = path.join(root, "laya-rate.mjs") } = {}) {
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile()) return { probed: true, ok: false, file, reason: "not a file" };
+    if (stat.size === 0) return { probed: true, ok: false, file, reason: "empty file" };
+    return { probed: true, ok: true, file, size: stat.size };
+  } catch (e) {
+    return { probed: true, ok: false, file, reason: e?.code === "ENOENT" ? "missing" : String(e?.message ?? e).slice(0, 120) };
+  }
+}
+
+/**
+ * R8 fix detection: can python3 import Pillow? The vision chain's structural
+ * fallback needs it (vision-core viaPillow). `spawnSync` is injectable for
+ * hermetic tests; the default runs a real (bounded) import check.
+ */
+export function detectPillow({ spawnSync: spawnImpl = spawnSync, timeoutMs = 3000 } = {}) {
+  try {
+    const r = spawnImpl("python3", ["-c", "import PIL; print(PIL.__version__)"], {
+      encoding: "utf8",
+      timeout: timeoutMs,
+    });
+    if (r.error) return { available: false, reason: `python3 unavailable (${r.error.code || r.error.message})` };
+    if (r.status !== 0) return { available: false, reason: "Pillow not importable" };
+    return { available: true, version: String(r.stdout || "").trim() || null };
+  } catch (e) {
+    return { available: false, reason: String(e?.message ?? e).slice(0, 120) };
+  }
+}
+
+/**
+ * R8 fix detection: is the OPTIONAL z-ai SDK resolvable? Mirrors vision-core's
+ * dynamic resolution (never a hard dependency). `requireFn` is injectable.
+ */
+export function detectZaiSdk({ root = ROOT, requireFn } = {}) {
+  const pkg = "z-ai-web-dev-sdk";
+  try {
+    const req = requireFn || createRequire(path.join(root, "doctor-probe.cjs"));
+    req.resolve(pkg);
+    return { available: true };
+  } catch {
+    return { available: false, reason: `${pkg} not installed (optional SDK)` };
+  }
+}
+
+/**
+ * R8: `doctor --fix` safe-fix hints. Doctor never installs anything — it
+ * reports the exact remediation for what it can safely point at:
+ *   * missing Pillow        -> pip hint (vision falls back to no structural analysis)
+ *   * no z-ai SDK           -> gateway hint (run the local stand-in gateway instead)
+ * Each hint is { id, issue, command?, hint }. Probes are injectable for tests.
+ */
+export function doctorFixHints({ pillow, zaiSdk, gateway } = {}) {
+  const fixes = [];
+  const p = pillow ?? detectPillow();
+  if (!p.available) {
+    fixes.push({
+      id: "pillow",
+      issue: `Pillow unavailable for vision fallback — ${p.reason ?? "unknown"}`,
+      command: "python3 -m pip install Pillow",
+      hint: "Install Pillow so vision-core's structural fallback works (pip install Pillow in the active env).",
+    });
+  }
+  const sdk = zaiSdk ?? detectZaiSdk();
+  if (!sdk.available) {
+    const gwUp = gateway?.ok === true;
+    fixes.push({
+      id: "zai-sdk",
+      issue: sdk.reason ?? "z-ai SDK not installed",
+      command: gwUp ? undefined : "node laya-local-gateway.mjs",
+      hint: gwUp
+        ? "Optional z-ai SDK absent, but the local gateway is up — vision/choices route through it without the SDK."
+        : "No z-ai SDK: start the local gateway (node laya-local-gateway.mjs) so vision and choice endpoints have a backend.",
+    });
+  }
+  return fixes;
+}
+
+/**
+ * B10: context-hygiene plugin metrics from the durable audit log. Reads one
+ * JSONL file (no spawn, no network); a missing file is an honest zero, not an
+ * error. Returns { probed, file, loads, injections, lastEventAt, lastSessionID }.
+ */
+export function contextHygieneMetrics({ auditFile = path.join(process.env.HOME || "/home/TWIG", ".opencode-audit.jsonl") } = {}) {
+  const out = { probed: true, file: auditFile, loads: 0, injections: 0, lastEventAt: null, lastSessionID: null };
+  let text;
+  try { text = fs.readFileSync(auditFile, "utf8"); } catch { return out; }
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let row;
+    try { row = JSON.parse(trimmed); } catch { continue; }
+    if (!row || row.id !== "context-hygiene") continue;
+    if (row.kind === "plugin-loaded") out.loads += 1;
+    if (row.kind === "context-injected") {
+      out.injections += 1;
+      out.lastSessionID = row.sessionID ?? out.lastSessionID;
+    }
+    if (typeof row.ts === "string") out.lastEventAt = row.ts;
+  }
+  return out;
+}
+
 export function buildDoctorReport({
   nodeVersion = process.version,
   files = {},
@@ -47,9 +184,18 @@ export function buildDoctorReport({
   rea = { ok: false },
   clm = { available: false, backend: "unavailable", reason: "not probed" },
   mode = "vm",
+  servers = [], // S1: per-server state from ServerRegistry.describeServers()
+  gateway = { probed: false }, // B3: stand-in gateway reachability
+  layaRate = { probed: false }, // B3: laya-rate reachability
+  contextHygiene = { probed: false }, // B10: plugin metrics
+  fixes = null, // R8: doctor --fix hints, or null when --fix not requested
 } = {}) {
   const present = CORE_FILES.filter((f) => files[f]);
   const missing = CORE_FILES.filter((f) => !files[f]);
+  const serverList = Array.isArray(servers) ? servers : [];
+  const gatewayInfo = gateway && typeof gateway === "object" ? gateway : { probed: false };
+  const layaRateInfo = layaRate && typeof layaRate === "object" ? layaRate : { probed: false };
+  const hygieneInfo = contextHygiene && typeof contextHygiene === "object" ? contextHygiene : { probed: false };
   const clmInfo = clm && typeof clm === "object"
     ? clm
     : { available: false, backend: "unavailable", reason: "not probed" };
@@ -112,6 +258,42 @@ export function buildDoctorReport({
         ? `CLM available (${clmField.backend}; advisory After-gate only — never the done gate)`
         : `CLM unavailable — ${clmField.reason || "files missing"} (advisory only; done-contract is the gate)`,
     },
+    // B3: stand-in gateway reachability (reported, never gated)
+    ...(gatewayInfo.probed ? [{
+      name: "gateway",
+      status: gatewayInfo.ok ? "pass" : "warn",
+      detail: gatewayInfo.ok
+        ? `stand-in gateway reachable at ${gatewayInfo.url}${gatewayInfo.sdk === false ? " (sdk:false — 503s, harness falls back)" : ""}`
+        : `stand-in gateway unreachable — ${gatewayInfo.error ?? "down"} (Vega-only or offline)`,
+    }] : []),
+    // B3: laya-rate reachability (the auto-rater script)
+    ...(layaRateInfo.probed ? [{
+      name: "laya_rate",
+      status: layaRateInfo.ok ? "pass" : "warn",
+      detail: layaRateInfo.ok
+        ? `laya-rate present (${layaRateInfo.file}, ${layaRateInfo.size} bytes)`
+        : `laya-rate unreachable — ${layaRateInfo.reason ?? "missing"} (auto-rate unavailable)`,
+    }] : []),
+    // S1: per-server MCP state, including reconnect backoff status
+    {
+      name: "mcp_servers",
+      status: serverList.some((s) => s.status === "error") ? "warn" : "pass",
+      detail: serverList.length === 0
+        ? "no MCP servers registered"
+        : serverList.map((s) => {
+            const rc = s.reconnect ?? {};
+            const backoff = rc.gaveUp ? ` gave-up after ${rc.attempts} attempts` : rc.attempts ? ` reconnect attempt ${rc.attempts}/${rc.maxAttempts ?? "?"}` : "";
+            return `${s.name}=${s.status}(${s.tools}t)${s.status === "error" && s.lastError ? ` err:${String(s.lastError).slice(0, 60)}` : ""}${backoff}`;
+          }).join(" "),
+    },
+    // B10: context-hygiene plugin metrics (only when actually probed)
+    ...(hygieneInfo.probed ? [{
+      name: "context_hygiene",
+      status: hygieneInfo.loads > 0 ? "pass" : "warn",
+      detail: hygieneInfo.loads > 0
+        ? `context-hygiene loaded ${hygieneInfo.loads}x, injected ${hygieneInfo.injections}x (last ${hygieneInfo.lastEventAt ?? "?"})`
+        : "context-hygiene plugin has no audit events yet (loads outside this CLI run)",
+    }] : []),
   ];
   const ready = checks.slice(0, 3).every((c) => c.status === "pass");
   const closed = gateClosed(gate, mode);
@@ -154,6 +336,37 @@ export function buildDoctorReport({
     // CLM After-gate verifier availability: pure file/venv checks, never
     // loads the model. Advisory only — never gates or approves.
     clm: clmField,
+    // B3: gateway + laya-rate reachability in the same JSON report.
+    gateway: gatewayInfo.probed
+      ? { probed: true, ok: gatewayInfo.ok === true, url: gatewayInfo.url ?? null, status: gatewayInfo.status ?? null, standin: gatewayInfo.standin ?? null, sdk: gatewayInfo.sdk ?? null, error: gatewayInfo.error ?? null }
+      : { probed: false, note: "not probed" },
+    laya_rate: layaRateInfo.probed
+      ? { probed: true, ok: layaRateInfo.ok === true, file: layaRateInfo.file ?? null, size: layaRateInfo.size ?? null, reason: layaRateInfo.reason ?? null }
+      : { probed: false, note: "not probed" },
+    // S1: per-server MCP state (status, tools, reconnect backoff).
+    servers: serverList.map((s) => ({
+      name: s.name ?? null,
+      status: s.status ?? null,
+      tools: s.tools ?? 0,
+      resources: s.resources ?? 0,
+      prompts: s.prompts ?? 0,
+      connectedAt: s.connectedAt ?? null,
+      lastError: s.lastError ?? null,
+      reconnect: s.reconnect ?? null,
+    })),
+    // B10: context-hygiene plugin metrics from the audit log.
+    context_hygiene: hygieneInfo.probed
+      ? {
+          probed: true,
+          file: hygieneInfo.file ?? null,
+          loads: hygieneInfo.loads ?? 0,
+          injections: hygieneInfo.injections ?? 0,
+          lastEventAt: hygieneInfo.lastEventAt ?? null,
+          lastSessionID: hygieneInfo.lastSessionID ?? null,
+        }
+      : { probed: false, note: "not probed" },
+    // R8: doctor --fix safe-fix hints (null unless --fix was requested).
+    fixes: Array.isArray(fixes) ? fixes : null,
     checks,
   };
 }
@@ -166,6 +379,10 @@ export function formatDoctorText(report) {
     lines.push(ab.agreement === null
       ? `- laya_ab: no comparison — ${ab.note ?? "backends unavailable"}`
       : `- laya_ab: agreement ${(ab.agreement * 100).toFixed(0)}% (${ab.agreed}/${ab.compared} on the recorded session)`);
+  }
+  // R8: safe-fix hints (only present with --fix)
+  for (const f of Array.isArray(report.fixes) ? report.fixes : []) {
+    lines.push(`- fix(${f.id}): ${f.issue}${f.command ? ` — run: ${f.command}` : ""}${f.hint ? ` (${f.hint})` : ""}`);
   }
   lines.push(`gate: ${report.gate.closed ? "CLOSED" : "open"} — ${String(report.gate.text).replace(/\s+/g, " ").trim()}`);
   return lines.join("\n");
@@ -250,7 +467,7 @@ function readQueueDoctor(home) {
   }
 }
 
-export async function runDoctor({ json = false, home = process.env.HOME || "/home/twig", mode, ...overrides } = {}) {
+export async function runDoctor({ json = false, fix = false, home = process.env.HOME || "/home/twig", mode, ...overrides } = {}) {
   const files = Object.fromEntries(CORE_FILES.map((f) => [f, fs.existsSync(path.join(ROOT, f))]));
   const mcp = overrides.mcp ?? await probeMcpTools();
   const cache = readGateCache();
@@ -262,6 +479,26 @@ export async function runDoctor({ json = false, home = process.env.HOME || "/hom
     threshold: cache.state?.threshold,
     complete: cache.state?.complete,
   };
+  // B3: gateway + laya-rate reachability, probed together with Vega so one
+  // report answers "which decision backends can this machine reach?".
+  const gateway = overrides.gateway ?? await probeGateway();
+  const layaRate = overrides.layaRate ?? probeLayaRate();
+  // S1: per-server MCP state from the global registry (empty unless something
+  // registered servers in this process; run.mjs's CLI registry is separate).
+  const servers = overrides.servers ?? getServerRegistry().describeServers();
+  // B10: context-hygiene plugin metrics from the durable audit log.
+  const contextHygiene = overrides.contextHygiene ?? contextHygieneMetrics({
+    auditFile: overrides.auditFile ?? path.join(home, ".opencode-audit.jsonl"),
+  });
+  // R8: safe-fix hints — computed only when --fix was asked for (the default
+  // doctor stays a pure diagnosis; nothing is ever installed or edited).
+  const fixes = overrides.fixes ?? (fix
+    ? doctorFixHints({
+        gateway,
+        pillow: overrides.pillow,
+        zaiSdk: overrides.zaiSdk,
+      })
+    : null);
   const report = buildDoctorReport({
     nodeVersion: overrides.nodeVersion,
     files,
@@ -280,7 +517,13 @@ export async function runDoctor({ json = false, home = process.env.HOME || "/hom
     rea: overrides.rea ?? { ok: fs.existsSync(path.join(home, ".local/bin/rea")) },
     clm: overrides.clm ?? clmAvailability({ env: overrides.env ?? process.env, home }),
     mode: mode ?? (process.env.HARNESS_LOCAL_GATE === "1" ? "local" : "vm"),
+    servers,
+    gateway,
+    layaRate,
+    contextHygiene,
+    fixes,
   });
-  console.log(json ? JSON.stringify(report, null, 2) : formatDoctorText(report));
+  if (json) emitJson(report);
+  else console.log(formatDoctorText(report));
   return report;
 }

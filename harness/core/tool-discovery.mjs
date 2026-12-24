@@ -32,6 +32,106 @@ import { StandardTool } from '../tools/standard-tool.mjs';
  * @property {ToolCatalogEntry[]} tools
  */
 
+// ─── S3: dry-run argument validation ─────────────────────────────────────────
+// Zero-dep validator for the common JSON Schema subset MCP tools use. Used by
+// `tools call --dry-run`: validate args against the tool's inputSchema WITHOUT
+// executing. Unknown schema types are errors (fail closed); unknown keywords
+// are ignored (the subset is a floor, not a ceiling).
+
+function typeOf(value) {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  const t = typeof value;
+  if (t === 'number') return Number.isInteger(value) ? 'integer' : 'number';
+  return t; // string | boolean | object | undefined | function
+}
+
+function matchesType(value, expected) {
+  const actual = typeOf(value);
+  if (expected === 'number') return actual === 'number' || actual === 'integer';
+  return actual === expected;
+}
+
+/**
+ * Validate `args` against an MCP tool `inputSchema`. Returns
+ * { valid, errors: [{ path, message }] } — errors are empty iff valid.
+ * Supports: object roots, type (string/number/integer/boolean/array/object/null),
+ * required, properties, enum, items, minItems/maxItems, minLength/maxLength,
+ * minimum/maximum, exclusiveMinimum/exclusiveMaximum (numeric).
+ */
+export function validateToolArgs(args, inputSchema) {
+  const errors = [];
+  const schema = inputSchema && typeof inputSchema === 'object' ? inputSchema : {};
+  const add = (path, message) => errors.push({ path, message });
+
+  const checkValue = (value, sch, path) => {
+    if (!sch || typeof sch !== 'object') return; // no constraints -> anything goes
+    if (sch.type !== undefined) {
+      const types = Array.isArray(sch.type) ? sch.type : [sch.type];
+      if (!types.some((t) => matchesType(value, t))) {
+        add(path, `expected type ${types.join('|')}, got ${typeOf(value)}`);
+        return; // type mismatch: property-level checks below would be noise
+      }
+    }
+    if (Array.isArray(sch.enum) && !sch.enum.some((v) => JSON.stringify(v) === JSON.stringify(value))) {
+      add(path, `value not in enum ${JSON.stringify(sch.enum)}`);
+    }
+    const t = typeOf(value);
+    if (t === 'object' && value !== null) {
+      for (const req of Array.isArray(sch.required) ? sch.required : []) {
+        if (!(req in value)) add(path ? `${path}.${req}` : req, 'missing required property');
+      }
+      const props = sch.properties && typeof sch.properties === 'object' ? sch.properties : null;
+      if (props) {
+        for (const [key, val] of Object.entries(value)) {
+          if (props[key]) checkValue(val, props[key], path ? `${path}.${key}` : key);
+        }
+        if (sch.additionalProperties === false) {
+          for (const key of Object.keys(value)) {
+            if (!props[key]) add(path ? `${path}.${key}` : key, 'additional property not allowed');
+          }
+        }
+      }
+    } else if (t === 'array') {
+      if (Number.isFinite(sch.minItems) && value.length < sch.minItems) {
+        add(path, `array has ${value.length} items, minItems is ${sch.minItems}`);
+      }
+      if (Number.isFinite(sch.maxItems) && value.length > sch.maxItems) {
+        add(path, `array has ${value.length} items, maxItems is ${sch.maxItems}`);
+      }
+      if (sch.items && typeof sch.items === 'object' && !Array.isArray(sch.items)) {
+        value.forEach((item, i) => checkValue(item, sch.items, `${path}[${i}]`));
+      }
+    } else if (t === 'string') {
+      if (Number.isFinite(sch.minLength) && value.length < sch.minLength) {
+        add(path, `string length ${value.length} < minLength ${sch.minLength}`);
+      }
+      if (Number.isFinite(sch.maxLength) && value.length > sch.maxLength) {
+        add(path, `string length ${value.length} > maxLength ${sch.maxLength}`);
+      }
+    } else if (t === 'integer' || t === 'number') {
+      if (Number.isFinite(sch.minimum) && value < sch.minimum) add(path, `value ${value} < minimum ${sch.minimum}`);
+      if (Number.isFinite(sch.maximum) && value > sch.maximum) add(path, `value ${value} > maximum ${sch.maximum}`);
+      if (Number.isFinite(sch.exclusiveMinimum) && value <= sch.exclusiveMinimum) {
+        add(path, `value ${value} <= exclusiveMinimum ${sch.exclusiveMinimum}`);
+      }
+      if (Number.isFinite(sch.exclusiveMaximum) && value >= sch.exclusiveMaximum) {
+        add(path, `value ${value} >= exclusiveMaximum ${sch.exclusiveMaximum}`);
+      }
+    }
+  };
+
+  if (schema.type !== undefined && !Array.isArray(schema.type)) {
+    // A declared root type must hold (e.g. a tool whose inputSchema is an array).
+    if (!matchesType(args, schema.type)) {
+      add('', `expected root type ${schema.type}, got ${typeOf(args)}`);
+      return { valid: false, errors };
+    }
+  }
+  checkValue(args, schema, '');
+  return { valid: errors.length === 0, errors };
+}
+
 export class ToolCatalog {
   constructor() {
     this.entries = new Map();
@@ -365,6 +465,57 @@ export class ToolDiscovery {
       data: `Result from ${toolName}`,
       requestId,
     };
+  }
+
+  /**
+   * S3: dry-run — validate arguments against the tool's inputSchema WITHOUT
+   * executing. Resolution order for the schema:
+   *   1. an explicitly passed `opts.schema` (caller fetched the real one),
+   *   2. the tool's registered `inputSchema` on the catalog/registry entry,
+   *   3. the discovered schema via getToolSchema() (mock for built-ins until
+   *      the server exposes real inputSchemas — honest placeholder, flagged).
+   * Never calls executeTool/callTool; `executed` is always false.
+   */
+  async dryRunCall(toolName, args = {}, opts = {}) {
+    const fail = (message) => ({
+      dryRun: true,
+      tool: toolName,
+      executed: false,
+      valid: false,
+      errors: [{ path: '', message }],
+    });
+    try {
+      let schema = opts.schema ?? null;
+      let source = opts.schema ? 'provided' : null;
+      if (!schema) {
+        const entry = this.catalog.get(toolName)
+          ?? this.registry.findServerForTool(toolName)?.tools?.find(
+            (t) => (typeof t === 'string' ? null : t?.name === toolName ? t : null),
+          );
+        if (entry && entry.inputSchema && typeof entry.inputSchema === 'object') {
+          schema = entry.inputSchema;
+          source = 'catalog';
+        }
+      }
+      if (!schema) {
+        const discovered = await this.getToolSchema(toolName);
+        schema = discovered?.inputSchema ?? null;
+        source = discovered?.inputSchema ? 'discovered' : null;
+      }
+      if (!schema) return fail(`no inputSchema available for tool ${toolName}; cannot validate`);
+      const { valid, errors } = validateToolArgs(args, schema);
+      return {
+        dryRun: true,
+        tool: toolName,
+        executed: false,
+        valid,
+        errors,
+        schemaSource: source,
+        schema,
+      };
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : String(error));
+    }
   }
 
   // Get catalog for model (progressive mode: lightweight)

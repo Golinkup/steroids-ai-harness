@@ -27,9 +27,10 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, rea
 import { formatAge, GATE_FILE, localGateOpen, localVerdict } from "./gate-cache.mjs";
 import { runDoctor } from "./doctor.mjs";
 import { findLib, importLib } from "./paths.mjs";
-import { buildLessons, renderLessons, readJsonl, GATE_FAIL_FILE, recordGateFail } from "./lessons.mjs";
+import { buildLessons, renderLessons, readJsonl, GATE_FAIL_FILE, LAYA_CHECKIN_FILE, recordGateFail } from "./lessons.mjs";
 import { probePair, recordProbe, describeProbe, PROBE_FILE } from "./probe.mjs";
-import { rulesSnippet } from "./core/rules-core.mjs";
+import { rulesSnippet, packContext } from "./core/rules-core.mjs";
+import { staleCacheAge } from "./core/gate-core.mjs";
 import { clmAvailability, afterGate, rankTrajectories } from "./core/after-gate.mjs";
 import { AgentMemory } from "./core/memory.mjs";
 import { createConsolidation } from "./core/consolidation.mjs";
@@ -39,10 +40,10 @@ import { basicMemoryStatus, basicMemoryConfig, connectBasicMemory, listMcpItems,
 import { spawnSync } from "node:child_process";
 import { checkSpec, pinStatus } from "./auto-rate.mjs";
 import path from "node:path";
-import { CONTRACT_FILE, loadContract, lockStatus, projectRoot } from "./done/contract.mjs";
-import { verifyContract, renderSummary } from "./done/verify.mjs";
+import { projectRoot } from "./done/contract.mjs";
 import { createCtx, contextEvent, promptEvent, runHooks } from "./ctx-shim.mjs";
 import { randomUUID as uuidv4 } from 'node:crypto';
+import { emitJson, stableStringify } from "./cli/json-output.mjs";
 
 // ../.. consumer: evals/ lives beside the harness on a host, beside harness/ here.
 const { activeState, verify, taskPolicy, taskFileFor, writeTask, taskFingerprint, LEDGER_FILE } =
@@ -299,6 +300,7 @@ function minedLessons(days, taskId = null) {
     ledger: readJsonl(LEDGER_FILE),
     probes: readJsonl(PROBE_FILE),
     gateFails: readJsonl(GATE_FAIL_FILE),
+    checkins: readJsonl(LAYA_CHECKIN_FILE),
     ...(Number(days) > 0 ? { days: Number(days) } : {}),
     ...(taskId ? { taskId } : {}),
   });
@@ -404,7 +406,7 @@ async function runGraphCommand(subcommand) {
       await graphEngine.checkpoint('Initial state after init');
       try { writeFileSync(pointerFile, `${JSON.stringify({ sessionId: state.sessionId, taskId: state.task.id, ts: new Date().toISOString() }, null, 2)}\n`); } catch { /* pointer is a convenience, checkpoints are the truth */ }
       console.log(`Initialized graph task: ${state.task.id} (session: ${sessionId})`);
-      console.log(`State: ${JSON.stringify(state.task, null, 2)}`);
+      console.log(`State: ${stableStringify(state.task)}`);
       break;
     }
     case 'step': {
@@ -477,12 +479,12 @@ async function runGraphCommand(subcommand) {
       const steps = [];
       const args = rest.slice(1);
       for (let i = 0; i < args.length; i += 1) {
-        if (args[i] === '--dot') continue; // boolean flag: no value to skip over
+        if (args[i] === '--dot' || args[i] === '--estimate') continue; // boolean flags: no value to skip over
         if (String(args[i]).startsWith('--')) { i += 1; continue; }
         steps.push(args[i]);
       }
       if (!steps.length) {
-        console.error('Usage: run.mjs graph plan "step 1" "step 2" ...');
+        console.error('Usage: run.mjs graph plan [--dot|--estimate] "step 1" "step 2" ...');
         process.exit(64);
       }
       const state = graphEngine.getState();
@@ -500,6 +502,12 @@ async function runGraphCommand(subcommand) {
       state.task.plan = plan;
       state.task.currentStep = 0;
       await graphEngine.checkpoint('Plan set');
+      // B6: --estimate prints the summed per-node timeout budget for the plan.
+      if (flag('estimate')) {
+        const { formatPlanEstimate } = await import("./core/graph-plan.mjs");
+        console.log(formatPlanEstimate(graphEngine.estimatePlan(plan), { verbose: true }));
+        break;
+      }
       if (flag('dot')) {
         const q = (s) => String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
         const lines = ['digraph plan {', '  rankdir=LR;', '  entry [shape=circle];'];
@@ -530,7 +538,7 @@ async function runToolsCommand(subcommand) {
         process.exit(64);
       }
       const results = await toolDiscovery.searchTools(query, Number(flag('limit')) || 10);
-      console.log(JSON.stringify(results, null, 2));
+      emitJson(results);
       break;
     }
     case 'schema': {
@@ -540,20 +548,27 @@ async function runToolsCommand(subcommand) {
         process.exit(64);
       }
       const schema = await toolDiscovery.getToolSchema(toolName);
-      console.log(JSON.stringify(schema, null, 2));
+      emitJson(schema);
       break;
     }
     case 'call': {
       const toolName = flag('tool') || rest[0];
       if (!toolName) {
-        console.error('Usage: run.mjs tools call --tool <name> --args \'{"key": "value"}\'');
+        console.error('Usage: run.mjs tools call --tool <name> --args \'{"key": "value"}\' [--dry-run]');
         process.exit(64);
       }
       const argsStr = flag('args') || '{}';
       let args;
       try { args = JSON.parse(argsStr); } catch { args = {}; }
+      // S3: --dry-run validates arguments against the tool schema without executing.
+      if (rest.includes('--dry-run')) {
+        const result = await toolDiscovery.dryRunCall(toolName, args);
+        emitJson(result);
+        if (!result.valid) process.exitCode = 1;
+        break;
+      }
       const result = await toolDiscovery.callTool(toolName, args, { requestId: uuidv4() });
-      console.log(JSON.stringify(result, null, 2));
+      emitJson(result);
       break;
     }
     case 'catalog': {
@@ -566,18 +581,18 @@ async function runToolsCommand(subcommand) {
         console.log('|---|---|---|');
         for (const t of catalog) console.log(`| ${cell(t.name)} | ${cell(t.server)} | ${cell(t.description)} |`);
       } else {
-        console.log(JSON.stringify(catalog, null, 2));
+        emitJson(catalog);
       }
       break;
     }
     case 'meta': {
       const metaTools = toolDiscovery.getMetaTools();
-      console.log(JSON.stringify(metaTools, null, 2));
+      emitJson(metaTools);
       break;
     }
     case 'stats': {
       const stats = toolDiscovery.getStats();
-      console.log(JSON.stringify(stats, null, 2));
+      emitJson(stats);
       break;
     }
     case 'progressive': {
@@ -625,7 +640,7 @@ async function runMemoryCommand(subcommand) {
         process.exit(64);
       }
       const results = await memory.retrieve(query);
-      console.log(JSON.stringify(results, null, 2));
+      emitJson(results);
       break;
     }
     case 'record': {
@@ -656,11 +671,11 @@ async function runMemoryCommand(subcommand) {
     case 'consolidate': {
       const result = await createConsolidation(memory).consolidate();
       await persist('Memory consolidated');
-      console.log(JSON.stringify(result, null, 2));
+      emitJson(result);
       break;
     }
     case 'stats': {
-      console.log(JSON.stringify(memory.getStats(), null, 2));
+      emitJson(memory.getStats());
       break;
     }
     default:
@@ -684,7 +699,7 @@ async function runEvalCommand(subcommand) {
         // Exit 0 iff the pre-registered criteria pass (see pilot-run.mjs).
         const { runPilot, renderPilotTable } = await import(path.join(HERE, '..', 'evals', 'pilot-run.mjs'));
         const pilot = await runPilot({ vega: process.env.STEROIDS_PILOT_VEGA !== '0' && !rest.includes('--no-vega') });
-        console.log(rest.includes('--json') ? JSON.stringify(pilot, null, 2) : renderPilotTable(pilot));
+        console.log(rest.includes('--json') ? stableStringify(pilot) : renderPilotTable(pilot));
         process.exit(pilot.criteria.passed ? 0 : 1);
       }
       if (evalFlag('suite') === 'compare') {
@@ -694,10 +709,30 @@ async function runEvalCommand(subcommand) {
         try {
           const { runComparison } = await import(path.join(HERE, '..', 'evals', 'compare-harnesses.mjs'));
           const report = await runComparison();
-          console.log(rest.includes('--json') ? JSON.stringify(report, null, 2) : report.markdown);
+          console.log(rest.includes('--json') ? stableStringify(report) : report.markdown);
           process.exit(0);
         } catch (e) {
           console.error(`eval run --suite compare: ${e?.message ?? e}`);
+          process.exit(2);
+        }
+      }
+      // B7: eval matrix runner + id/tag filter (evals/harness-eval.mjs).
+      const matrixPath = evalFlag('matrix');
+      if (matrixPath || evalFlag('filter')) {
+        try {
+          const { loadEvalMatrix, runEvalMatrix, renderLeaderboardTable } =
+            await import(path.join(HERE, '..', 'evals', 'harness-eval.mjs'));
+          if (!matrixPath) throw new Error('eval run --filter requires --matrix <file.yaml>');
+          const report = await runEvalMatrix(loadEvalMatrix(path.resolve(matrixPath)), {
+            filter: evalFlag('filter'),
+            workRoot: evalFlag('work-root'),
+            stateDir: evalFlag('state-dir'),
+            sessionId: evalFlag('session'),
+          });
+          console.log(rest.includes('--json') ? stableStringify(report) : renderLeaderboardTable(report));
+          process.exit(report.ok ? 0 : 1);
+        } catch (e) {
+          console.error(`eval run --matrix: ${e?.message ?? e}`);
           process.exit(2);
         }
       }
@@ -723,7 +758,7 @@ async function runEvalCommand(subcommand) {
       console.log(profileNote);
       console.log(`ABC checklist: ${report.passedChecks}/${report.totalChecks} passed — verdict ${report.verdict}`);
       console.log(`  outcome validity ${report.outcomeValidity.passed}/${report.outcomeValidity.total} · task validity ${report.taskValidity.passed}/${report.taskValidity.total} · reporting ${report.reporting.passed}/${report.reporting.total}`);
-      if (rest.includes('--json')) console.log(JSON.stringify(report, null, 2));
+      if (rest.includes('--json')) emitJson(report);
       process.exit(report.verdict === 'PASS' ? 0 : 1);
       break;
     }
@@ -789,7 +824,7 @@ async function runEvalCommand(subcommand) {
         const judge = agentJudge(rows);
         const loopArms = judge.arms.filter((a) => a.arm === 'loop');
         const loopAgree = loopArms.every((a) => a.agree);
-        if (rest.includes('--json')) console.log(JSON.stringify(judge, null, 2));
+        if (rest.includes('--json')) emitJson(judge);
         else {
           console.log(`agent-judge (executed evidence): ${judge.agreed}/${judge.totalArms} verdicts agree with executed truth (score ${judge.overallScore.toFixed(2)})`);
           console.log(`loop arms agree: ${loopAgree ? 'ALL ✓' : 'NO ✗'} | alone false-done arms: ${judge.arms.filter((a) => a.arm === 'alone' && !a.agree).length}`);
@@ -834,7 +869,7 @@ async function runEvalCommand(subcommand) {
         if (metric === 'pass-at-k') {
           const out = { n: intFlag('n'), c: intFlag('c'), k: intFlag('k') };
           out.passAtK = passAtK(out.n, out.c, out.k);
-          console.log(JSON.stringify(out, null, 2));
+          emitJson(out);
         } else if (metric === 'bootstrap-ci') {
           const values = evalFlag('values');
           if (values === undefined) toolkitUsage(usage);
@@ -846,25 +881,25 @@ async function runEvalCommand(subcommand) {
             alpha: evalFlag('alpha') !== undefined ? Number(evalFlag('alpha')) : undefined,
             seed: evalFlag('seed') !== undefined ? Number(evalFlag('seed')) : undefined,
           }));
-          console.log(JSON.stringify(out, null, 2));
+          emitJson(out);
         } else if (metric === 'normalize') {
-          console.log(JSON.stringify({ normalized: normalizeText(textFlag('text')) }, null, 2));
+          emitJson({ normalized: normalizeText(textFlag('text')) });
         } else if (metric === 'exact-match') {
-          console.log(JSON.stringify({ exactMatch: exactMatch(textFlag('pred'), textFlag('ref')) }, null, 2));
+          emitJson({ exactMatch: exactMatch(textFlag('pred'), textFlag('ref')) });
         } else if (metric === 'token-f1') {
-          console.log(JSON.stringify(tokenF1(textFlag('pred'), textFlag('ref')), null, 2));
+          emitJson(tokenF1(textFlag('pred'), textFlag('ref')));
         } else if (metric === 'answer-correctness') {
-          console.log(JSON.stringify(answerCorrectness(textFlag('pred'), textFlag('ref')), null, 2));
+          emitJson(answerCorrectness(textFlag('pred'), textFlag('ref')));
         } else if (metric === 'rubric') {
           const items = evalFlag('items');
           if (items === undefined) toolkitUsage(usage);
           let parsed;
           try { parsed = JSON.parse(items); } catch (e) { console.error(`eval metrics rubric: --items must be JSON: ${e.message}`); process.exit(64); }
-          console.log(JSON.stringify(rubricScore(parsed), null, 2));
+          emitJson(rubricScore(parsed));
         } else if (metric === 'faithfulness') {
           const threshold = evalFlag('threshold') !== undefined ? Number(evalFlag('threshold')) : 0.6;
           if (!Number.isFinite(threshold)) { console.error('eval metrics faithfulness: --threshold must be a number'); process.exit(64); }
-          console.log(JSON.stringify(faithfulness(textFlag('answer'), textFlag('context'), threshold), null, 2));
+          emitJson(faithfulness(textFlag('answer'), textFlag('context'), threshold));
         } else {
           toolkitUsage(usage);
         }
@@ -875,7 +910,7 @@ async function runEvalCommand(subcommand) {
       break;
     }
     default:
-      console.error('Usage: run.mjs eval <run|abc|code|llm-judge|agent-judge|metrics>\n  eval run --suite pilot [--json] [--no-vega]     measured weak-executor pilot (alone vs done-loop), exit 0 iff pre-registered criteria pass\n  eval run --suite compare [--json]                cross-harness comparison (bare vs steroids, scripted), exit 0 on a completed run\n  eval agent-judge --results <pilot.json> [--json]  executed-evidence judge over pilot results\n  eval abc [--benchmark <profile.json>] [--json]   exit 0 only if every ABC check passes\n  eval code [--json] [--explain]                    validate the project contract deterministically\n  eval metrics <metric> ...                        text metrics: pass-at-k, bootstrap-ci, exact-match, token-f1, answer-correctness, rubric, faithfulness\n  eval llm-judge --rubric <file> --task <text> --output <text> [--json] [--explain]   Vega-routed rubric judge (exit 3 unverifiable)');
+      console.error('Usage: run.mjs eval <run|abc|code|llm-judge|agent-judge|metrics>\n  eval run --suite pilot [--json] [--no-vega]     measured weak-executor pilot (alone vs done-loop), exit 0 iff pre-registered criteria pass\n  eval run --suite compare [--json]                cross-harness comparison (bare vs steroids, scripted), exit 0 on a completed run\\n  eval run --matrix <yaml> [--filter <expr>] [--json] [--state-dir <dir>] [--session <id>]  N scenarios x M agents leaderboard with id/tag filter and resumable checkpoints\n  eval agent-judge --results <pilot.json> [--json]  executed-evidence judge over pilot results\n  eval abc [--benchmark <profile.json>] [--json]   exit 0 only if every ABC check passes\n  eval code [--json] [--explain]                    validate the project contract deterministically\n  eval metrics <metric> ...                        text metrics: pass-at-k, bootstrap-ci, exact-match, token-f1, answer-correctness, rubric, faithfulness\n  eval llm-judge --rubric <file> --task <text> --output <text> [--json] [--explain]   Vega-routed rubric judge (exit 3 unverifiable)');
       process.exit(64);
   }
 }
@@ -883,14 +918,8 @@ async function runEvalCommand(subcommand) {
 async function runServerCommand(subcommand) {
   switch (subcommand) {
     case 'list': {
-      const servers = serverRegistry.getAll();
-      console.log(JSON.stringify(servers.map(s => ({
-        name: s.config.name,
-        status: s.status,
-        tools: s.tools.length,
-        resources: s.resources.length,
-        prompts: s.prompts.length,
-      })), null, 2));
+      // S1: per-server state including reconnect/backoff state from the registry.
+      emitJson(serverRegistry.describeServers());
       break;
     }
     case 'connect': {
@@ -984,7 +1013,7 @@ async function runRagCommand() {
         const { tokenize } = await import("./core/bm25.mjs");
         const text = toolkitTextInput();
         const opts = rest.includes("--no-stopwords") ? { stopwords: [] } : {};
-        console.log(JSON.stringify(tokenize(text, opts), null, 2));
+        emitJson(tokenize(text, opts));
         break;
       }
       case "bm25": {
@@ -1009,7 +1038,7 @@ async function runRagCommand() {
         if (!Array.isArray(rankings)) toolkitUsage(usage);
         const k = flag("k") !== undefined ? Number(flag("k")) : undefined;
         const weights = toolkitJsonFlag("weights", undefined);
-        console.log(JSON.stringify(reciprocalRankFusion(rankings, definedOnly({ k, weights })), null, 2));
+        emitJson(reciprocalRankFusion(rankings, definedOnly({ k, weights })));
         break;
       }
       case "chunk": {
@@ -1018,14 +1047,14 @@ async function runRagCommand() {
         const size = flag("size") !== undefined ? Number(flag("size")) : 1000;
         const overlap = flag("overlap") !== undefined ? Number(flag("overlap")) : 200;
         const chunks = chunkText(text, { size, overlap });
-        console.log(JSON.stringify({ count: chunks.length, chunks }, null, 2));
+        emitJson({ count: chunks.length, chunks });
         break;
       }
       case "rank": {
         const { lostInTheMiddle } = await import("./core/rankers.mjs");
         const items = toolkitJsonFlag("items", null);
         if (!Array.isArray(items)) toolkitUsage(usage);
-        console.log(JSON.stringify(lostInTheMiddle(items, { scoreKey: flag("score-key") || "score" }), null, 2));
+        emitJson(lostInTheMiddle(items, { scoreKey: flag("score-key") || "score" }));
         break;
       }
       case "maxsim": {
@@ -1033,7 +1062,7 @@ async function runRagCommand() {
         const query = toolkitJsonFlag("query", null);
         const doc = toolkitJsonFlag("doc", null);
         if (!Array.isArray(query) || !Array.isArray(doc)) toolkitUsage(usage);
-        console.log(JSON.stringify({ score: maxSim(query, doc) }, null, 2));
+        emitJson({ score: maxSim(query, doc) });
         break;
       }
       case "embed": {
@@ -1041,7 +1070,7 @@ async function runRagCommand() {
         const embedSub = rest[1];
         if (sub === "embed" && embedSub === "status") {
           const status = embeddingStatus();
-          console.log(JSON.stringify(status, null, 2));
+          emitJson(status);
           process.exit(status.available ? 0 : 3);
         }
         const single = flag("text");
@@ -1052,7 +1081,7 @@ async function runRagCommand() {
         if (!texts || !texts.length) toolkitUsage(usage);
         const timeoutMs = flag("timeout") !== undefined ? Number(flag("timeout")) : 30000;
         const out = await embed(texts, { timeoutMs });
-        console.log(JSON.stringify(out, null, 2));
+        emitJson(out);
         process.exit(out.ok ? 0 : 3);
       }
       case "help":
@@ -1080,11 +1109,11 @@ async function runModelCommand() {
     if (sub === "gguf") {
       const { readGgufHeader, ggufSummary } = await import("./core/gguf.mjs");
       const out = rest.includes("--full") ? readGgufHeader(abs) : ggufSummary(abs);
-      console.log(JSON.stringify(out, null, 2));
+      emitJson(out);
     } else if (sub === "safetensors") {
       const { parseSafetensors, safetensorsSummary } = await import("./core/safetensors.mjs");
       const out = rest.includes("--full") ? parseSafetensors(abs) : safetensorsSummary(abs);
-      console.log(JSON.stringify(out, null, 2));
+      emitJson(out);
     } else {
       const { summarizeTokenizer, tokenizerVocabTokens } = await import("./core/tokenizer.mjs");
       const summary = summarizeTokenizer(abs);
@@ -1099,7 +1128,7 @@ async function runModelCommand() {
       } else if (rest.includes("--full")) {
         summary.vocabTokens = tokenizerVocabTokens(abs, 10);
       }
-      console.log(JSON.stringify(summary, null, 2));
+      emitJson(summary);
     }
   } catch (e) {
     console.error(`model ${sub}: ${e?.message ?? e}`);
@@ -1115,16 +1144,16 @@ async function runExecutorsCommand() {
   try {
     switch (sub) {
       case "names":
-        console.log(JSON.stringify(mod.executorNames(), null, 2));
+        emitJson(mod.executorNames());
         break;
       case "list":
-        console.log(JSON.stringify(mod.listExecutors(), null, 2));
+        emitJson(mod.listExecutors());
         break;
       case "check": {
         if (!nameArg || String(nameArg).startsWith("--")) toolkitUsage(usage);
         if (!mod.isValidExecutor(nameArg)) toolkitUsage(`executors check: unknown executor "${nameArg}" (known: ${mod.executorNames().join(", ")})`);
         const result = mod.checkExecutor(nameArg);
-        console.log(JSON.stringify(result, null, 2));
+        emitJson(result);
         process.exit(result.available ? 0 : 1);
         break;
       }
@@ -1139,7 +1168,7 @@ async function runExecutorsCommand() {
           model: flag("model"),
           extraArgs,
         }));
-        console.log(JSON.stringify(invocation, null, 2));
+        emitJson(invocation);
         break;
       }
       default:
@@ -1180,7 +1209,7 @@ async function runTripwiresCommand() {
       toolkitUsage("tripwires check: --phase must be pre or post");
     }
     const result = mod.checkTripwires(action, phase ? { phase } : {});
-    if (rest.includes("--json")) console.log(JSON.stringify(result, null, 2));
+    if (rest.includes("--json")) emitJson(result);
     else console.log(mod.formatTripwireResult(result));
     process.exit(result.ok ? 0 : 1);
   } catch (e) {
@@ -1227,14 +1256,14 @@ async function runProtocolCommand() {
       const body = provider === "openai"
         ? mod.buildChatCompletionRequest(definedOnly({ ...common, responseFormat: toolkitJsonFlag("response-format", undefined) }))
         : mod.buildMessagesRequest(definedOnly({ ...common, system: flag("system") }));
-      console.log(JSON.stringify(body, null, 2));
+      emitJson(body);
       return;
     }
     if (sub === "tool") {
       const tool = toolkitJsonFlag("tool", null);
       if (!tool || typeof tool !== "object" || Array.isArray(tool)) toolkitUsage(usage);
       const normalized = provider === "openai" ? mod.normalizeTool(tool) : mod.normalizeAnthropicTool(tool);
-      console.log(JSON.stringify(normalized, null, 2));
+      emitJson(normalized);
       return;
     }
     if (sub === "sse" || sub === "collect") {
@@ -1242,7 +1271,7 @@ async function runProtocolCommand() {
       let out;
       if (provider === "openai") out = sub === "sse" ? mod.parseSse(text) : mod.collectOpenAiStream(text);
       else out = sub === "sse" ? mod.parseAnthropicSse(text) : mod.collectAnthropicStream(text);
-      console.log(JSON.stringify(out, null, 2));
+      emitJson(out);
       return;
     }
     if (sub === "retry") {
@@ -1253,7 +1282,7 @@ async function runProtocolCommand() {
         baseMs: optNumber("base-ms"),
         maxMs: optNumber("max-ms"),
       }));
-      console.log(JSON.stringify({ delayMs }, null, 2));
+      emitJson({ delayMs });
       return;
     }
     toolkitUsage(usage);
@@ -1302,6 +1331,10 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
     doctor          environment + integration health; exit code is CI-safe
     audit           self-audit battery: chain + docs + pool + worker + ledger
     after           advisory CLM After-gate (advisory ranking; never flips the contract verdict) (alias: after-gate)
+    watch           re-run done verify on file changes (--once for a single run)
+    queue           render queue state with task ages and stuck-task warnings
+    init-all        write per-package contracts + a root contract of contracts for a monorepo
+    json-audit      check that --json CLI output is parseable and deterministic
 
   Start here:
     steroids done init --preset node      # write a contract for this project
@@ -1312,6 +1345,11 @@ const HELP = `steroids — an AI agent cannot say "done" until independent, exec
 
 switch (command) {
   case "done": {
+    // B2: `done status --watch` re-verifies and reprints the verdict on change.
+    if (rest[0] === "status" && (rest.includes("--watch") || rest.includes("-w"))) {
+      const { cmdDoneStatusWatch } = await import("./cli/done-status-watch.mjs");
+      process.exit(await cmdDoneStatusWatch(rest, { root }));
+    }
     const { main: doneMain } = await import("./done/cli.mjs");
     process.exit(await doneMain(rest));
   }
@@ -1332,14 +1370,26 @@ switch (command) {
     if (!st.active) break;
     // Owner-visible-surface check: a screenshot alone never proved the page
     // the owner actually watches changed (4173 404 / 3600s cache / clone shell).
-    console.log("\nPRE-DONE (owner-visible surface): owner URL 200 + marker text; live JS sha256 == local dist (or no-cache + ignoreCache tab reload); grep proves the real component is mounted, not a clone. Screenshot alone is not proof.");
-    const memory = simMemory(5, st.task?.id ?? null);
-    if (memory) console.log(`\n${memory}`);
     // Invariant + domain rules, then the lessons the ledgers actually support.
     // Both are read fresh, so an edit to rules-domain.md lands on the next call.
     const rules = rulesSnippet({ domain: true });
+    const lessons = renderLessons(minedLessons(undefined, st.task?.id ?? null)) ?? "";
+    const cacheInfo = staleCacheAge();
+    const gateLine = [
+      `GATE ${st.task?.id ?? "task"} ${st.score}/${st.threshold}${st.below ? " (below)" : ""}`,
+      cacheInfo.stale ? cacheInfo.text : null,
+    ].filter(Boolean).join(" | ");
+    // M5: --max-tokens packs rules + lessons + gate into a token budget.
+    const maxTokens = Number(flag("max-tokens"));
+    if (Number.isFinite(maxTokens) && maxTokens > 0) {
+      const packed = packContext({ rules, lessons, gate: gateLine }, maxTokens);
+      if (packed.text) console.log(`\n${packed.text}`);
+      break;
+    }
+    console.log("\nPRE-DONE (owner-visible surface): owner URL 200 + marker text; live JS sha256 == local dist (or no-cache + ignoreCache tab reload); grep proves the real component is mounted, not a clone. Screenshot alone is not proof.");
+    const memory = simMemory(5, st.task?.id ?? null);
+    if (memory) console.log(`\n${memory}`);
     if (rules) console.log(`\n${rules}`);
-    const lessons = renderLessons(minedLessons(undefined, st.task?.id ?? null));
     if (lessons) console.log(`\n${lessons}`);
     break;
   }
@@ -1347,7 +1397,7 @@ switch (command) {
   case "lessons": {
     const lessons = minedLessons(Number(flag("days")));
     if (rest.includes("--json")) {
-      console.log(JSON.stringify(lessons, null, 2));
+      emitJson(lessons);
       break;
     }
     console.log(renderLessons(lessons) ?? "no lessons yet: the ledgers record no failed checks");
@@ -1486,7 +1536,7 @@ switch (command) {
       for (const e of evidenceFiles) {
         try { for (const s of (JSON.parse(readFileSync(e, "utf8"))?.screenshots || [])) if (s?.path) add(s.path); } catch { /* not json */ }
       }
-      console.log(JSON.stringify({ files, count: files.length }, null, 2));
+      emitJson({ files, count: files.length });
       break;
     }
     // Tool contract: capture a REAL screenshot and consult Laya in one command,
@@ -1836,7 +1886,11 @@ switch (command) {
   }
 
   case "doctor": {
-    const report = await runDoctor({ json: rest.includes("--json") });
+    const report = await runDoctor({
+      json: rest.includes("--json"),
+      fix: rest.includes("--fix"),
+      servers: serverRegistry.describeServers(),
+    });
     process.exit(report.exitCode);
   }
 
@@ -1846,7 +1900,7 @@ switch (command) {
   case "audit": {
     const { runAudit, sinceMsOf } = await import("./audit.mjs");
     const report = runAudit({ sinceMs: sinceMsOf(flag("since")) });
-    console.log(JSON.stringify(report, null, 2));
+    emitJson(report);
     process.exit(report.exitCode);
   }
 
@@ -1897,14 +1951,29 @@ switch (command) {
     ].filter(Boolean).join(" | ");
 
     const localV = localVerdict({ task, policy, pin: pinCheck, below, proseOpen, pendingHuman, evidence, parity });
+    // B8: exact stale-cache age + 15-minute TTL when the cache is not fresh.
+    const cacheInfo = staleCacheAge();
+
+    // LA10 rating authority: advisory band text from laya-rate.mjs
+    // (0-59 / 60-79 / 80+). Purely advisory — executed checks + this gate
+    // decide done; the band never flips the verdict. Best-effort import:
+    // a missing/broken rater must never crash or close the gate.
+    let advisoryLine = null;
+    if (task.active) {
+      try {
+        const { scoreAdvisory } = await import("../laya-rate.mjs");
+        advisoryLine = scoreAdvisory(Number(task.score), { threshold: policy.threshold });
+      } catch { /* advisory is optional */ }
+    }
 
     if (command === "status") {
-      console.log(`${localV.label}${localV.reason ? ` (${localV.reason})` : ""} | ${local}${evidenceLine ? ` | ${evidenceLine}` : ""} | ${simSummary()}`);
+      console.log(`${localV.label}${localV.reason ? ` (${localV.reason})` : ""} | ${local}${evidenceLine ? ` | ${evidenceLine}` : ""}${advisoryLine ? ` | ${advisoryLine}` : ""}${cacheInfo.stale ? ` | ${cacheInfo.text}` : ""} | ${simSummary()}`);
       break;
     }
 
     console.log(`LOCAL: ${local}`);
     console.log(`LOCAL_VERDICT: ${localV.label}${localV.reason ? ` — ${localV.reason}` : localV.taskId ? ` — task ${localV.taskId} ${localV.score}/${localV.threshold}` : ""}`);
+    if (advisoryLine) console.log(advisoryLine);
     // Reflexion: a LOCAL_FAIL is written down once, here, so the next context
     // injects the reason instead of the agent rediscovering it. Recording
     // never changes the verdict and never throws into the gate.
@@ -1924,6 +1993,7 @@ switch (command) {
     const verdict = localGateOpen({ task, policy, pin: pinCheck, below, proseOpen, pendingHuman, evidence, parity });
     if (!verdict.open) {
       console.log(`GATE CLOSED (local verdict): ${verdict.reason}`);
+      if (cacheInfo.stale) console.log(cacheInfo.text);
       if (evidence && !evidence.ok) console.log(`RUN: node "$HOME/.steroids/harness/run.mjs" evidence${pinned.sessionID ? ` --session ${pinned.sessionID}` : ""}`);
       if (parity && !parity.ok) console.log(`RUN: node "$HOME/.steroids/harness/run.mjs" compare --target <url> --build <url>${pinned.sessionID ? ` --session ${pinned.sessionID}` : ""}`);
       if (proseOpen) console.log(`RUN: node ~/bin/steroids-queue.mjs ack <task-id>${pinned.sessionID ? `   # session ${pinned.sessionID}` : ""}`);
@@ -2020,7 +2090,7 @@ switch (command) {
     if (statusMode) {
       // Availability only: pure file/venv checks, no model load, exit 0/3.
       const availability = clmAvailability({ env: process.env, home: HOME });
-      console.log(JSON.stringify(availability, null, 2));
+      emitJson(availability);
       process.exit(availability.available ? 0 : 3);
     }
     const backend = flag("backend") || "auto";
@@ -2066,11 +2136,11 @@ switch (command) {
         process.exit(64);
       }
       const out = await afterGate({ state, candidates, contractResult, backend, timeoutMs: 300000, env: process.env });
-      console.log(JSON.stringify(out, null, 2));
+      emitJson(out);
       process.exit(out.ranking ? 0 : 3);
     }
     const out = rankTrajectories({ state, candidates, backend, env: process.env });
-    console.log(JSON.stringify(out, null, 2));
+    emitJson(out);
     process.exit(out.ranked ? 0 : 3);
     break;
   }
@@ -2123,7 +2193,7 @@ switch (command) {
 
     if (sub === "status") {
       const status = basicMemoryStatus(joinOpts);
-      console.log(JSON.stringify(status, null, 2));
+      emitJson(status);
       process.exit(status.available ? 0 : 3);
     }
     if (!["capabilities", "tools", "resources", "prompts", "templates", "call", "read", "snapshot"].includes(sub)) {
@@ -2231,7 +2301,7 @@ switch (command) {
           warn(e);
         }
       }
-      if (payload !== null) console.log(JSON.stringify(payload, null, 2));
+      if (payload !== null) emitJson(payload);
       if (reason) console.error(`mcp:join ${sub}: ${reason}`);
       await shutdown();
       process.exit(exitCode);
@@ -2245,19 +2315,19 @@ switch (command) {
 
   case "mcp:capabilities": {
     const { getMCPCapabilities } = await importLib("mcp/resources.mjs");
-    console.log(JSON.stringify(getMCPCapabilities(), null, 2));
+    emitJson(getMCPCapabilities());
     break;
   }
 
   case "mcp:inspect": {
     const { getServerVersion } = await importLib("mcp/resources.mjs");
-    console.log(JSON.stringify(getServerVersion(), null, 2));
+    emitJson(getServerVersion());
     break;
   }
 
   case "browser": {
     if (argv.includes("--help") || argv.includes("-h")) {
-      console.log('usage: run.mjs browser --goal "..." [--page <name>] [--elements <file.json>] [--history <file.json>] [--stdin]\n       run.mjs browser --execute --goal "..." --url <url> --text <text> [--session <id>] [--steps <n>]   (needs a driver)');
+      console.log('usage: run.mjs browser --goal "..." [--page <name>] [--elements <file.json>] [--history <file.json>] [--stdin]\n       run.mjs browser --execute --goal "..." --url <url> --text <text> [--session <id>] [--steps <n>] [--trace <file>]   (needs a driver)');
       break;
     }
     const { decide, runBrowserGoal } = await import("./browser-agent.mjs");
@@ -2277,34 +2347,39 @@ switch (command) {
         url: flag("url") || "",
         text: flag("text") || "",
         maxSteps: Number(flag("steps") || 8),
+        traceFile: flag("trace") || "",
       });
-      console.log(JSON.stringify(result, null, 2));
+      emitJson(result);
       break;
     }
     const result = await decide(input);
-    console.log(JSON.stringify(result, null, 2));
+    emitJson(result);
     if (result.action === "error") process.exit(1);
     break;
   }
 
   case "watch": {
-    const once = rest.includes("--once");
-    if (!once) {
-      console.error("usage: run.mjs watch --once   # run done verify once, exit 0 on DONE_PASS, 1 on DONE_FAIL");
-      process.exit(64);
-    }
-    // --once runs done verify exactly once and exits. No long-running watcher
-    // is started, so this is safe to use in scripts and CI.
-    const loaded = loadContract(root);
-    if (!loaded.exists) { console.error(`No ${CONTRACT_FILE} here. Create one: done init`); process.exit(2); }
-    if (!loaded.ok) { console.error(`Invalid contract:\n  - ${loaded.errors.join("\n  - ")}`); process.exit(2); }
-    const report = await verifyContract(loaded.contract, root);
-    const tampered = lockStatus(root, loaded.fingerprint) === "tampered";
-    const verdict = tampered ? "DONE_TAMPERED" : report.verdict;
-    console.log(renderSummary(report));
-    console.log(`\n${verdict}`);
-    process.exit(tampered ? 4 : { DONE_PASS: 0, DONE_FAIL: 1 }[verdict] ?? 1);
-    break;
+    // X3: `watch` re-runs done verify on file changes (--once: single run).
+    const { cmdWatch } = await import("./cli/watch.mjs");
+    process.exit(await cmdWatch(rest, { root }));
+  }
+
+  case "queue": {
+    // X5: read-only queue viewer with task ages and stuck-task warnings.
+    const { cmdQueueView } = await import("./cli/queue-view.mjs");
+    process.exit(await cmdQueueView(rest, { root }));
+  }
+
+  case "init-all": {
+    // X6: monorepo walk — per-package contracts + a root contract of contracts.
+    const { cmdInitAll } = await import("./cli/init-all.mjs");
+    process.exit(await cmdInitAll(rest, { root }));
+  }
+
+  case "json-audit": {
+    // X4: verify --json outputs are parseable and stable across repeated runs.
+    const { cmdJsonAudit } = await import("./cli/json-audit.mjs");
+    process.exit(await cmdJsonAudit(rest, { env: process.env }));
   }
 
   case "help":
