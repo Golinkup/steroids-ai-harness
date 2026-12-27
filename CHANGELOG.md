@@ -61,6 +61,48 @@
 
 ## Unreleased
 
+- feat(wave) (2026-12-21): scout wiring wave — 7 workstreams + integration on
+  top of v0.1.4; per-item status with test counts in
+  `docs/scout-status-2026-12-21.md`. Executed contract checks remain the done
+  authority; CLM ranking and Vega judging are advisory everywhere.
+  - CLI wiring in `harness/run.mjs`: `after --status` / `after --after
+    <verify.json>` (advisory CLM After-gate — echoes the executed contract
+    verdict, never flips it; `harness/core/after-gate.mjs`, doctor `clm`
+    field, `evals/clm-after.test.mjs` 16 + `evals/clm-trajectory.test.mjs` 3,
+    `docs/after-gate.md`); `mcp:join status/capabilities/tools/resources/
+    prompts/templates/call/read/snapshot` (basic-memory over MCP stdio,
+    AGPL join-only — no Basic Memory code copied; `evals/mcp-join.test.mjs`
+    7, `evals/mcp-snapshots.test.mjs` 7, `evals/mcp-server.test.mjs` 8,
+    `docs/mcp-join.md`); `skill import`/`skill export` (A12;
+    `evals/skill-import-export.test.mjs` 9); `eval run --suite compare`
+    (`evals/compare-harnesses.test.mjs` 6, `docs/compare-harnesses.md`);
+    `eval llm-judge` (Vega-routed rubric judge, fail-closed — V1/A13) and
+    `eval code --explain` / `eval llm-judge --explain` score explain (V6;
+    `evals/score-explain.mjs`, `evals/llm-judge-vega.test.mjs` 11,
+    `docs/llm-judge.md`).
+  - Memory (A04–A06): importance scoring + mem0-style ADD/UPDATE/DELETE/NOOP
+    decisions in consolidation, Letta-style memory blocks + MemFS layout,
+    temporal graph edges (validAt/invalidAt, asOf, history) —
+    `evals/memory-importance.test.mjs` 7, `evals/memory-blocks.test.mjs` 5,
+    `evals/graph-temporal.test.mjs` 5; `docs/memory-tools.md`.
+  - CLI/DX (A17): real debounced `watch` loop, `NO_COLOR`/`--plain`, zsh +
+    bash completions, `--json` shape consistency —
+    `evals/cli-polish.test.mjs` 11, `evals/completions.test.mjs` 7;
+    `docs/watch-mode.md`.
+  - Release gates (A15): `scripts/quality/release-check.mjs` (VERSION /
+    CHANGELOG / docs-links) — `evals/release-check.test.mjs` 8. Clone policy
+    (A18): `docs/clone-policy.md` + `docs/SCOUT-2026-12-19.md` §1c amendment.
+    package.json scripts: `test:compare`, `compare:harnesses`, widened
+    `test:clm`.
+- caveat (2026-12-21): CI/Docker files (`.github/workflows/harness.yml`
+  Node [22,24] matrix + locked `done verify` job + Docker runtime job,
+  `Dockerfile`, `.dockerignore`) are added locally but NOT committed/pushed —
+  CI will not run until the push; the A14 "green CI" claim is not yet real.
+  The live basic-memory join was verified on the dev machine via
+  `mcp:join status`/`capabilities` (19 tools / 84 resources / 4 prompts);
+  `call`/`read`/`snapshot` server paths are exercised by hermetic tests.
+  No "smartest harness" or same-model-win claims are made anywhere in this
+  wave.
 - feat(skills) (2026-12-21): real skill discovery (`harness/core/skills.mjs`) over project
   `.steroids/skills` / `.agents/skills` and global `~/.steroids/skills`,
   `~/.agents/skills`, `~/.config/opencode/skills`, `~/.claude/skills`;

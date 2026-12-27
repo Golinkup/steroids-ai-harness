@@ -1,0 +1,31 @@
+import { chromium } from 'playwright'
+import { mkdirSync } from 'node:fs'
+const out = '/home/twigrapper/Work/nazobets/screenshots'
+mkdirSync(out, { recursive: true })
+const browser = await chromium.launch()
+const ctx = await browser.newContext({ viewport: { width: 430, height: 900 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })
+const page = await ctx.newPage()
+const errs = []
+page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()) })
+page.on('pageerror', (e) => errs.push(e.message))
+await page.goto('http://localhost:5200/', { waitUntil: 'networkidle' })
+await page.waitForTimeout(600)
+await page.screenshot({ path: `${out}/10-feed-header.png` })
+await page.getByRole('button', { name: 'More' }).click()
+await page.waitForTimeout(400)
+await page.screenshot({ path: `${out}/11-more.png` })
+await page.getByRole('button', { name: 'Glass components' }).click()
+await page.waitForTimeout(500)
+await page.screenshot({ path: `${out}/12-kit-top.png` })
+await page.mouse.wheel(0, 700)
+await page.waitForTimeout(500)
+await page.screenshot({ path: `${out}/13-kit-mid.png` })
+await page.mouse.wheel(0, 700)
+await page.waitForTimeout(500)
+await page.screenshot({ path: `${out}/14-kit-low.png` })
+// live segmented
+await page.getByRole('button', { name: 'Live', exact: false }).first().click()
+await page.waitForTimeout(500)
+await page.screenshot({ path: `${out}/15-live.png` })
+console.log(errs.length ? errs : 'no console errors')
+await browser.close()

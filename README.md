@@ -307,6 +307,33 @@ node harness/run.mjs watch --once              # one-shot verify for scripts/CI
 node harness/run.mjs evidence pack --json      # sha256 manifest of captured evidence
 ```
 
+## Scout wiring wave (2026-12-21)
+
+Seven workstreams landed on top of v0.1.4 — CLM After-gate, skill
+import/export, memory upgrades (importance scoring, Letta-style blocks,
+temporal graph edges), a same-LLM cross-harness compare runner, a
+basic-memory MCP join, a Vega-routed LLM judge with score explain, and
+CLI/CI polish. Per-item status with test counts:
+[`docs/scout-status-2026-12-21.md`](docs/scout-status-2026-12-21.md).
+
+| New command | What it does | Doc |
+| --- | --- | --- |
+| `run.mjs after --status` / `after --after <verify.json>` | Advisory CLM trajectory ranking attached to an executed contract result — echoes the verdict, never flips it | [`docs/after-gate.md`](docs/after-gate.md) |
+| `run.mjs mcp:join status` (+ `capabilities`, `tools`, `resources`, `prompts`, `call`, `read`, `snapshot`) | Join Basic Memory over MCP stdio — AGPL join-only, no Basic Memory code copied | [`docs/mcp-join.md`](docs/mcp-join.md) |
+| `run.mjs skill export <name>` / `skill import <bundle>` | Portable skill bundles between `.steroids/skills`, `.agents/skills` and plugin dirs | [`docs/skills-authoring.md`](docs/skills-authoring.md) · [`docs/skills-shortlist.md`](docs/skills-shortlist.md) |
+| `run.mjs eval run --suite compare` | Same-LLM cross-harness comparison (bare vs steroids, shared fixtures, markdown leaderboard) | [`docs/compare-harnesses.md`](docs/compare-harnesses.md) |
+| `run.mjs eval llm-judge` · `eval code --explain` | Vega-routed rubric judge (fail-closed exit 3) + score explanation | [`docs/llm-judge.md`](docs/llm-judge.md) |
+| `run.mjs watch` | Debounced re-verify loop (`--once`/`--debounce`/`--max-runs`/`--json`), `NO_COLOR`/`--plain` | [`docs/watch-mode.md`](docs/watch-mode.md) |
+
+Authority is unchanged: **executed contract checks decide done.** CLM
+ranking and Vega judging are advisory — neither approves, overrides, nor
+flips a contract verdict. The live basic-memory join was verified on the dev
+machine (`mcp:join status`/`capabilities`: 19 tools, 84 resources, 4 prompts
+listed, exit 0); the join's other subcommands are covered by hermetic tests.
+CI/Docker files (`.github/workflows/harness.yml` Node [22,24] matrix +
+locked `done verify` job + Docker runtime job, `Dockerfile`) are added
+locally but not pushed — the CI green claim is not yet real.
+
 ## Documentation map
 
 | Need | Where |
@@ -322,8 +349,15 @@ node harness/run.mjs evidence pack --json      # sha256 manifest of captured evi
 | Vega-only gating audit + verdict shape | [`docs/vega-gating-audit.md`](docs/vega-gating-audit.md) |
 | Steroids bridge (same LLM, both directions) | [`docs/steroids-bridge.md`](docs/steroids-bridge.md) |
 | Scout inventory + machine-readable actions | [`docs/SCOUT-2026-12-19.md`](docs/SCOUT-2026-12-19.md) · [`docs/scout-actions.json`](docs/scout-actions.json) |
+| Scout wave status (A01–A18, 2026-12-21) | [`docs/scout-status-2026-12-21.md`](docs/scout-status-2026-12-21.md) |
 | Evidence-based comparison matrix + pins | [`docs/COMPARISON-2026-12-19.md`](docs/COMPARISON-2026-12-19.md) · [`COMPETITORS.md`](COMPETITORS.md) |
-| Watch mode (`watch --once`) | [`docs/watch-mode.md`](docs/watch-mode.md) |
+| Same-LLM cross-harness compare runner | [`docs/compare-harnesses.md`](docs/compare-harnesses.md) |
+| Watch mode (debounced loop + `--once`) | [`docs/watch-mode.md`](docs/watch-mode.md) |
+| After-gate: advisory CLM trajectory ranking | [`docs/after-gate.md`](docs/after-gate.md) |
+| Basic Memory MCP join + evidence snapshots | [`docs/mcp-join.md`](docs/mcp-join.md) |
+| Vega-routed LLM judge + score explain | [`docs/llm-judge.md`](docs/llm-judge.md) |
+| Skill shortlist + authoring/import/export | [`docs/skills-shortlist.md`](docs/skills-shortlist.md) · [`docs/skills-authoring.md`](docs/skills-authoring.md) |
+| Clone policy (stop cloning, start wiring) | [`docs/clone-policy.md`](docs/clone-policy.md) |
 | What it takes (space/compute) + deployed inventory | [`docs/inventory-2026-12-11.md`](docs/inventory-2026-12-11.md) |
 | See agents work live (room + cursor tour) | [`scripts/agent-visibility/room.html`](scripts/agent-visibility/room.html) · [`scripts/agent-visibility/cursor-tour.mjs`](scripts/agent-visibility/cursor-tour.mjs) |
 

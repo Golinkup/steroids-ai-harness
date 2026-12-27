@@ -12,6 +12,8 @@ Status legend: `[ ]` open · `[x]` shipped (feature exists AND has a test; see C
 
 Also shipped in v0.1.4 outside the numbered items below: `steroids bridge` (read-only provider env + MCP connect plan — `docs/steroids-bridge.md`, `evals/steroids-bridge.test.mjs`), the scout source inventory + machine-readable actions (`docs/SCOUT-2026-12-19.md`, `docs/scout-actions.json`), and the evidence-based comparison matrix (`docs/COMPARISON-2026-12-19.md`, updated `COMPETITORS.md`, `evals/superiority.test.mjs`).
 
+Shipped 2026-12-21 (scout wiring wave, scout actions A01–A18): skill import/export CLI (A12), MCP resource/prompts evidence snapshots (S4/A11), Vega-routed llm-judge + score explain (V1/V6/A13), real watch loop + zsh completions + NO_COLOR/--plain (X3/X2/X7/A17), CLM After-gate wiring (advisory), basic-memory MCP join (A03), same-LLM compare runner (A10), memory importance scoring / Letta-style blocks / temporal graph edges (A04–A06), release gates (A15) and clone policy (A18). Per-item status with test counts: `docs/scout-status-2026-12-21.md`. Caveat: the CI/Docker files (`.github/workflows/harness.yml`, `Dockerfile`, `.dockerignore`) are added locally but NOT pushed — no CI green claim yet.
+
 ## 1. Done-contract — enforcement layer (`harness/done/`)
 
 - [x] D1. `http` check type — status / `body_contains` / `header_equals`, optional `start` server, no browser (`verify.mjs runHttp`) · S · H
@@ -81,19 +83,19 @@ Also shipped in v0.1.4 outside the numbered items below: `steroids bridge` (read
 
 ## 7. Eval & scoring (`evals/harness-score.mjs`, `harness-eval.mjs`, `code-evaluators.mjs`, `llm-judge.mjs`, `agent-judge.mjs`, `abc-checklist.mjs`)
 
-- [ ] V1. Judge disconnection: make `llm-judge` consume the Laya gateway contracts directly (same askChoice plumbing) so judging is swappable · M · H
+- [x] V1. Judge disconnection: make `llm-judge` consume the Laya gateway contracts directly (same askChoice plumbing) so judging is swappable — shipped (A13): `evals/llm-judge.mjs` consumes `askChoice` from `harness/core/laya-core.mjs` (`model:"vega"` to the local gateway), structured rubrics, fail-closed exit 3; `evals/llm-judge-vega.test.mjs` (11); `docs/llm-judge.md` · M · H
 - [x] V2. Score regression fixtures: record (session → score) pairs as JSON fixtures; CI fails if scoring drifts >1 point without a bumped snapshot · M · H
 - [x] V3. Rubric versioning: abc-checklist items versioned; old sessions pin the rubric they were scored with · S · M
 - [ ] V4. Eval matrix runner: one YAML → N scenarios × M agents → leaderboard table (`harness-eval.mjs`) · L · H
 - [x] V5. Cheap-first judging: deterministic evidence checks run before any LLM judge call; skip the judge when the checks already decide · S · H
-- [ ] V6. Score explain: `eval code --explain` prints which evidence moved the score and by how much · M · M
+- [x] V6. Score explain: `eval code --explain` prints which evidence moved the score and by how much — shipped (A13): `evals/score-explain.mjs` (`explainScore` + `explainCodeEval`), wired as `eval code --explain` and `eval llm-judge --explain`; tested in `evals/llm-judge-vega.test.mjs` · M · M
 
 ## 8. MCP, servers, tools (`server-registry.mjs`, `tool-discovery.mjs`, `mcp-core.test.mjs`, `paths.mjs`)
 
 - [ ] S1. `server connect` health checks with reconnect policy (exponential, capped) and `doctor` surfacing per-server state · M · M
 - [x] S2. Tool allowlist per contract: a contract can declare which tools the agent may call; violations recorded like failed checks. Priority raised by the COMPETITORS.md study: subagent and MCP hook blocks are silently dropped by hook systems — outcome-side enforcement is the fix · M · H
 - [ ] S3. `tools call` dry-run mode that validates arguments against schema without executing · S · M
-- [ ] S4. MCP resource snapshots: capture server resources into evidence for reproducibility · M · M
+- [x] S4. MCP resource snapshots: capture server resources into evidence for reproducibility — shipped (A11): `snapshotMcpServer`/`verifyMcpSnapshot`/`readMcpSnapshot` in `harness/evidence.mjs` + `mcp:join snapshot` CLI; `evals/mcp-snapshots.test.mjs` (7) · M · M
 - [x] S5. Denylist tests for tool-arg injection patterns (`denylist.mjs`) — adversarial corpus in `evals/` · M · H
 
 ## 9. Clone & connect — the repo mesh
@@ -101,28 +103,28 @@ Also shipped in v0.1.4 outside the numbered items below: `steroids bridge` (read
 - [x] R1. Upstream Laya cloned & wired: `setup-laya-upstream.sh` clones `NandhaKishorM/laya` → `~/laya`, runs its `setup_laya.sh`, health-checks 8766, and `laya-server.mjs` takes over from the stand-in gateway automatically · M · H
 - [ ] R2. OpenCode integration repo: clone opencode, run its plugin tests against `plugins/opencode/*` in one CI job; pin the API surface · M · H
 - [ ] R3. Cline watcher e2e: `cline-watcher.mjs` against a scripted Cline session fixture; make CLINE-PLUGIN.md verifiable · M · M
-- [~] R4. Harness-on-harness CI: `.github/workflows/harness.yml` already runs lint + full suite + CLI smoke + doctor on every PR and daily; remaining: run `done verify` against the locked contract and post the evidence pack as a PR comment · M · H
+- [~] R4. Harness-on-harness CI: `.github/workflows/harness.yml` already runs lint + full suite + CLI smoke + doctor on every PR and daily; the `done verify` piece (A14) now exists as the locked `contract` job (+ `release` gate job) in the same file — but the workflow is added locally and NOT pushed, so CI has not run; remaining: post the evidence pack as a PR comment · M · H
 - [x] R5. Example target repos: `examples/targets/` with 2 tiny apps (Node + Python) that carry pre-made contracts — both targets shipped by the queue (tasks 06, 07), and `examples/targets/demo.mjs` runs `done verify` in each and exits 0 only when all pass, shipped by the queue (task 16) · M · M
 - [ ] R6. Cross-repo contracts: `remote_checks: [{ repo: "path-or-url", run: "npm test" }]` — a contract that gates on another checkout's verify · M · H
 - [x] R7. Contract marketplace shape: `done init --preset nextjs|node|python-uv|rust` — condition-gated presets in `harness/done/presets.mjs` (`if`/`if_any`/`unless`/`script` evaluated against the real project; an inapplicable preset is an error, never an empty contract) — **shipped in v0.1.3**, the opener `askChoice` picked
 - [ ] R8. `doctor` grows a `--fix` path for what it can safely fix (missing Pillow → pip hint, no SDK → gateway hint) · S · M
 - [ ] R9. npm publish pipeline: `prepublishOnly` runs `npm run ci`, then `npm publish` + GitHub release from the tag · S · M
-- [ ] R10. Docker image with the harness + playwright + laya-gateway preinstalled; `compose` file mirrors upstream laya's compose pattern · M · M
+- [~] R10. Docker image with the harness + playwright + laya-gateway preinstalled; `compose` file mirrors upstream laya's compose pattern · M · M — partial (A14): minimal runtime `Dockerfile` (node:22 + git, no npm install — zero runtime deps) + `.dockerignore` + CI `docker` build/smoke job in `.github/workflows/harness.yml`, added locally and NOT pushed; no playwright/laya-gateway preinstall, no compose file
 
 ## 10. CLI surface & DX (`run.mjs`, `bin/steroids-queue.mjs`, `queue-once.mjs`)
 
 - [x] X1. `steroids --help` top-level command index with one-liners · S · M — shipped: `HELP` in `harness/run.mjs`; unknown commands exit 64 with the usage text (cli-surface test)
-- [~] X2. Shell completions (bash/zsh) for `done|gate|graph|tools|memory|eval|server` subcommands — bash shipped: `completions/steroids-completion.bash` offers every top-level command and the second level of `done|graph|tools|memory|eval|server`, word lists taken from the CLI's dispatch tables (`done` includes `unlock` and `reset`), shipped by the queue (tasks 12, 15); remaining: zsh, which cannot be verified by execution in this environment · S · M
-- [~] X3. `steroids watch`: re-run verify on file change, print one-line verdict (dev-loop mode) · M · M — partial: `watch --once` shipped (`docs/watch-mode.md`); no file-change watcher / dedicated test
-- [~] X4. One JSON output mode everywhere: `--json` consistently machine-readable, stable key order (cli-surface test asserts it) · M · M — partial: `--json` on several subcommands; no stable-key-order guarantee/test
+- [x] X2. Shell completions (bash/zsh) for `done|gate|graph|tools|memory|eval|server` subcommands — shipped (A17): bash (`completions/steroids-completion.bash`, queue tasks 12/15) + zsh (`completions/steroids-completion.zsh`, `#compdef` + all top-level and second-level subcommands); both checked against the real CLI surface by `evals/completions.test.mjs` (7) and `evals/cli-polish.test.mjs` — content checks, not executed under a real zsh · S · M
+- [x] X3. `steroids watch`: re-run verify on file change, print one-line verdict (dev-loop mode) — shipped (A17): real debounced loop (`harness/watch.mjs`: `createDebouncer`/`watchLoop`/`parseWatchArgs`; `--once`/`--debounce`/`--interval`/`--max-runs`/`--json`), `evals/cli-polish.test.mjs` (11); `docs/watch-mode.md` · M · M
+- [~] X4. One JSON output mode everywhere: `--json` consistently machine-readable, stable key order (cli-surface test asserts it) · M · M — partial (A17): `--json` shape tests across `status`/`gate`/`lessons`/`doctor`/`skill list`/`eval abc`/`watch` (`evals/cli-polish.test.mjs`); key-order stability still not asserted
 - [ ] X5. Queue viewer: `steroids queue` renders `steroids-queue.mjs` state with task ages and stuck-task warnings · S · M
 - [x] X6. `steroids init-all`: walk a monorepo, write per-package contracts + one root contract of contracts · M · H
-- [ ] X7. Colored + plain output modes driven by `NO_COLOR`/`--plain` for CI logs · S · M
+- [x] X7. Colored + plain output modes driven by `NO_COLOR`/`--plain` for CI logs — shipped (A17): `harness/cli-color.mjs` (NO_COLOR/`--plain`/FORCE_COLOR/TTY), ANSI stripping asserted on real `status` output; `evals/cli-polish.test.mjs` · S · M
 
 ## 11. Packaging, portability, hygiene
 
 - [ ] P1. Windows CI job (the path fixes in D9 land verified, not hoped) · M · M
-- [ ] P2. Node 22 LTS + 24 matrix in CI · S · M
+- [~] P2. Node 22 LTS + 24 matrix in CI · S · M — partial (A14): matrix `[22, 24]` written in `.github/workflows/harness.yml`, but the workflow file is added locally and NOT pushed — CI has not run and no test parses the YAML; see `docs/scout-status-2026-12-21.md`
 - [x] P3. Zero-dependency audit as a test: `evals/deps.test.mjs` walks the module specifiers imported by `harness/**` and fails on any bare specifier beyond node: builtins (8 tests, part of `npm run test:all`) · S · H
 - [ ] P4. `.steroids/` gitignore guard test: a project that commits state dir gets a warning (state must stay local) · S · M
 - [ ] P5. CHANGELOG.md generated from conventional commits on tag; VERSION + package.json checked for agreement by CI · S · M

@@ -111,14 +111,38 @@ hand-copying frontmatter:
   bundles, symlinked destinations, and targets outside the project root are
   errors.
 
-The `run.mjs skill` CLI does not expose these helpers yet; call the module
-directly until the CLI wiring lands. A typical roundtrip:
+The `run.mjs skill` CLI exposes both helpers:
 
-```js
-import { exportSkill, importSkills } from "./harness/core/skills.mjs";
-const bundle = exportSkill("review-pr", { root: process.cwd() });
-importSkills(bundle, { root: "/tmp/other-project", target: ".steroids/skills" });
+```bash
+node harness/run.mjs skill export review-pr                    # bundle JSON on stdout
+node harness/run.mjs skill export review-pr --out bundle.json  # ...also written to file
+node harness/run.mjs skill import bundle.json                  # -> .steroids/skills
+node harness/run.mjs skill import /path/to/plugin --target .agents/skills --dry-run
 ```
+
+- `skill export <name> [--out <file>] [--json]` — prints the bundle JSON to
+  stdout; `--out` also writes it to the named file. Unknown skill or invalid
+  export: exit 2.
+- `skill import <bundle.json|plugin-dir> [--target <dir>] [--overwrite]
+  [--dry-run] [--json]` — accepts a bundle JSON file or a plugin directory
+  containing `skills/<slug>/SKILL.md`; default target `.steroids/skills`.
+  Existing files are conflicts unless `--overwrite`; `--dry-run` writes
+  nothing. Exit 0 when everything imported, 1 when items were skipped,
+  2 on conflicts or a total failure (reason on stderr).
+- Both stay fail-closed: unknown skills, unsafe slugs such as `../x`, invalid
+  bundles, symlinked destinations, and targets outside the project root are
+  errors.
+
+A typical roundtrip:
+
+```bash
+node harness/run.mjs skill export review-pr --out /tmp/review-pr.json
+node harness/run.mjs skill import /tmp/review-pr.json --dry-run   # preview
+node harness/run.mjs skill import /tmp/review-pr.json             # land it
+```
+
+The module helpers (`exportSkill` / `importSkills` from
+`harness/core/skills.mjs`) remain available for programmatic use.
 
 ## Shortlist
 
