@@ -1,0 +1,61 @@
+# docker-compose.yml — mirrors upstream Laya's compose pattern (build args and
+# environment with ${VAR:-default} interpolation, named cache volume, init: true)
+# for the Steroids harness image: the done-contract CLI plus the local Laya
+# stand-in gateway on :8767.
+#
+#   docker compose build
+#   docker compose up laya-gateway          # gateway on http://127.0.0.1:8767
+#   docker compose run --rm harness        # node /opt/steroids/harness/run.mjs status
+#   docker compose run --rm harness /opt/steroids/harness/run.mjs evidence pack --json
+
+services:
+  laya-gateway:
+    build:
+      context: .
+      args:
+        NODE_VERSION: "${NODE_VERSION:-22}"
+        PLAYWRIGHT_VERSION: "${PLAYWRIGHT_VERSION:-1.65.2}"
+    image: steroids-ai-harness:${STEROIDS_IMAGE_TAG:-latest}
+    init: true
+    environment:
+      NODE_ENV: production
+      LAYA_GATEWAY_HOST: "0.0.0.0"
+      LAYA_GATEWAY_PORT: "${LAYA_GATEWAY_PORT:-8767}"
+    ports:
+      - "${LAYA_GATEWAY_PORT:-8767}:${LAYA_GATEWAY_PORT:-8767}"
+    command: ["laya-local-gateway.mjs"]
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:'+(process.env.LAYA_GATEWAY_PORT||8767)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    volumes:
+      - harness-home:/home/node/.steroids
+
+  harness:
+    build:
+      context: .
+      args:
+        NODE_VERSION: "${NODE_VERSION:-22}"
+        PLAYWRIGHT_VERSION: "${PLAYWRIGHT_VERSION:-1.65.2}"
+    image: steroids-ai-harness:${STEROIDS_IMAGE_TAG:-latest}
+    init: true
+    depends_on:
+      laya-gateway:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HARNESS_LOCAL_GATE: "1"
+      LAYA_GATEWAY_HOST: "laya-gateway"
+      LAYA_GATEWAY_PORT: "${LAYA_GATEWAY_PORT:-8767}"
+      STEROIDS_HOME: /home/node/.steroids
+    working_dir: /work
+    volumes:
+      - .:/work
+      - harness-home:/home/node/.steroids
+    command: ["/opt/steroids/harness/run.mjs", "status"]
+
+volumes:
+  harness-home:
+    name: "${STEROIDS_CACHE_VOLUME:-${COMPOSE_PROJECT_NAME}_harness-home}"

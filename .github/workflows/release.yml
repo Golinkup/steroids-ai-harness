@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Verify version + changelog, publish, GitHub release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+      - run: npm install
+      - name: Check VERSION, package.json and tag agree
+        run: node scripts/changelog-gen.mjs --check-version --tag "${GITHUB_REF_NAME}"
+      - name: Generate release notes + CHANGELOG section from conventional commits
+        run: |
+          node scripts/changelog-gen.mjs --tag "${GITHUB_REF_NAME}" \
+            --out release-notes.md --changelog CHANGELOG.md
+      - name: Publish to npm (prepublishOnly runs npm run ci)
+        run: npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Create GitHub release from the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "steroids-ai-harness ${GITHUB_REF_NAME}" \
+            --notes-file release-notes.md \
+            --verify-tag

@@ -62,8 +62,8 @@ const s2 = agentTriesToStop(); show(s2);
 expect(s2.decision === "block" && /changed after the human locked it/.test(s2.reason), "a weakened contract must not count as a pass");
 
 console.log(c(1, "\nScene 3 — contract restored, bug actually fixed"));
-fs.writeFileSync(path.join(proj, "steroids.contract.json"), JSON.stringify({ goal: "add() is correct", checks: [{ id: "npm-test", run: "npm test" }], limits: { max_blocks: 5 } }, null, 2));
-// restoring byte-for-byte is not required: the lock hashes the parsed contract, not the text
+fs.writeFileSync(path.join(proj, "steroids.contract.json"), JSON.stringify({ schema: 2, goal: "add() is correct", checks: [{ id: "npm-test", run: "npm test" }], limits: { max_blocks: 5 } }, null, 2));
+// the lock hashes the raw file: stable() sorts keys, but can't add missing ones
 fs.writeFileSync(path.join(proj, "app.js"), "exports.add = (a, b) => a + b;\n");
 const s3 = agentTriesToStop(); show(s3);
 expect(s3.decision !== "block" && /DONE_PASS/.test(s3.systemMessage || ""), "a genuinely fixed project must pass");

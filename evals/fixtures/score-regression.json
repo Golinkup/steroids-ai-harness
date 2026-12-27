@@ -1,0 +1,118 @@
+{
+  "snapshot": "2026-12-23-score-fixtures-v1",
+  "scoringVersion": 1,
+  "unit": "points (0-100)",
+  "tolerance": 1,
+  "pairs": [
+    {
+      "session": {
+        "id": "suite-all-pass",
+        "suite": [
+          { "name": "alpha", "pass": true },
+          { "name": "beta", "pass": true }
+        ]
+      },
+      "score": 100
+    },
+    {
+      "session": {
+        "id": "suite-one-fail",
+        "suite": [
+          { "name": "alpha", "pass": true },
+          { "name": "beta", "pass": false }
+        ]
+      },
+      "score": 0
+    },
+    {
+      "session": {
+        "id": "evidence-verified-full",
+        "evidence": {
+          "total": 5,
+          "passed": 5,
+          "errors": 0,
+          "verified": { "ok": true },
+          "screenshot": { "required": true, "exists": true, "bytes": 10 },
+          "skills": { "expected": ["a"], "used": ["a"] }
+        }
+      },
+      "score": 100
+    },
+    {
+      "session": {
+        "id": "evidence-unverified-capped",
+        "evidence": {
+          "total": 4,
+          "passed": 4,
+          "errors": 0,
+          "verified": { "ok": false },
+          "screenshot": { "required": false }
+        }
+      },
+      "score": 80
+    },
+    {
+      "session": {
+        "id": "evidence-errors-and-no-skills",
+        "evidence": {
+          "total": 4,
+          "passed": 3,
+          "errors": 2,
+          "verified": { "ok": true },
+          "screenshot": { "required": true, "exists": true, "bytes": 3 }
+        }
+      },
+      "score": 73
+    },
+    {
+      "session": {
+        "id": "evidence-required-screenshot-missing",
+        "evidence": {
+          "total": 5,
+          "passed": 4,
+          "errors": 1,
+          "verified": { "ok": true },
+          "skills": { "used": ["x"] },
+          "screenshot": { "required": true, "exists": false, "bytes": 0 }
+        }
+      },
+      "score": 66
+    },
+    {
+      "session": {
+        "id": "evidence-metrics-min",
+        "evidence": {
+          "total": 4,
+          "passed": 4,
+          "errors": 0,
+          "verified": { "ok": true },
+          "skills": { "expected": ["s"], "used": ["s"] },
+          "metrics": {
+            "taskCompletion": 0.8,
+            "toolCalls": { "expected": ["a", "b", "c"], "used": ["a", "b"] },
+            "arguments": { "total": 4, "correct": 3 }
+          }
+        }
+      },
+      "score": 67
+    },
+    {
+      "session": {
+        "id": "metrics-only",
+        "metrics": {
+          "taskCompletion": 0.8,
+          "toolCalls": { "expected": ["a", "b", "c"], "used": ["a", "b"] },
+          "arguments": { "total": 4, "correct": 3 }
+        }
+      },
+      "score": 67
+    },
+    {
+      "session": {
+        "id": "skills-only",
+        "skills": { "expected": ["a", "b"], "used": ["a"] }
+      },
+      "score": 50
+    }
+  ]
+}

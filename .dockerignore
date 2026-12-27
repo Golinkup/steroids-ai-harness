@@ -1,0 +1,25 @@
+# Keep the Docker build context to what the image runs: no local state, deps,
+# VCS metadata, backups, proof scratch or host-specific mirrors.
+.git
+.github
+node_modules
+.steroids
+.harness
+harness/state
+harness/hook-debug
+harness/vision-cache
+shots
+screenshots
+infra
+docs
+examples
+*.log
+*.log.*
+*.bak-*
+*.bak2-*
+*-proof.txt
+.env
+.env.*
+.DS_Store
+__pycache__
+*.pyc
