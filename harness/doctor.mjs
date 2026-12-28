@@ -229,8 +229,12 @@ export function buildDoctorReport({
     },
     {
       name: "gate",
-      status: gate.stale ? "warn" : "pass",
-      detail: `${mode}: ${String(gate.text ?? "unknown").replace(/\s+/g, " ").trim()}`,
+      status: mode === "local"
+        ? "pass"  // VM gate is opt-in; local-first mode doesn't use it
+        : (gate.stale ? "warn" : "pass"),
+      detail: mode === "local"
+        ? "local-first (VM gate opt-in via VM_HOST)"
+        : `${mode}: ${String(gate.text ?? "unknown").replace(/\s+/g, " ").trim()}`,
     },
     {
       name: "queue",

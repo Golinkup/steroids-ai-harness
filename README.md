@@ -303,10 +303,10 @@ Every relative link in these documents is checked by
 
 ## Honest limits
 
-- The Stop hook follows the standard agent Stop-hook protocol (stdin/stdout JSON, block/allow decisions) — tested at the protocol level, not inside a live agent session.
-- The lock stops lazy shortcuts. The block counter is floored by the append-only verdict ledger, so deleting or forging the hook state file no longer resets it (`done reset` is the legitimate way to clear counters) — but an agent with full shell access can still delete `.steroids/` wholesale or the lock file itself. That remaining boundary is documented in the tests.
-- `DONE_PASS` only proves your checks passed. Weak checks mean a weak guarantee; write checks that execute evidence, not vibes. Trivially-true commands (`true`, bare `echo`) now pass with a visible **weak-check warning** instead of failing silently — strengthen them.
-- A fresh install is local-first: the optional VM gate is opt-in via `VM_HOST` and fails closed when unreachable (see `INSTALL.md`).
+- **The Stop hook follows the standard agent Stop-hook protocol** (stdin/stdout JSON, block/allow decisions) — tested at the protocol level, not inside a live agent session.
+- **The lock stops lazy shortcuts.** The block counter is floored by the append-only verdict ledger, so deleting or forging the hook state file no longer resets it (`done reset` is the legitimate way to clear counters) — but an agent with full shell access can still delete `.steroids/` wholesale or the lock file itself. That remaining boundary is documented in the tests.
+- **`DONE_PASS` only proves your checks passed.** Weak checks mean a weak guarantee; write checks that execute evidence, not vibes. Trivially-true commands (`true`, bare `echo`) now pass with a visible **weak-check warning** instead of failing silently — strengthen them.
+- **The VM gate is optional.** A fresh install is local-first: the optional VM gate is opt-in via `VM_HOST` and fails closed when unreachable (see [`INSTALL.md`](INSTALL.md)). In local-first mode, the gate uses the local verdict (active pin, score threshold, evidence) and does not query a remote VM status.
 
 ## License
 
